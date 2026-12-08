@@ -1,0 +1,37 @@
+name: Moderate issues and comments
+
+# Removes issues and comments that try to get readers to download or run
+# code (download-and-execute one-liners, encoded commands, links to
+# executables on file hosts). Maintainers are never touched. See
+# .github/moderation/scan.py for the rules.
+
+on:
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: moderate-${{ github.event.comment.id || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: >-
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+                github.event.comment.author_association || github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: .github/moderation
+          persist-credentials: false
+      - name: Scan and act
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -I .github/moderation/scan.py "$GITHUB_EVENT_PATH"

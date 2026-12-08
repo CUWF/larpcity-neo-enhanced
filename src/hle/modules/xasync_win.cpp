@@ -1,0 +1,792 @@
+// XTaskQueue and XAsync (port of larp-hle modules/xasync.rs).
+#include "larp/hle/modules/xasync.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+
+#include "larp/core/platform.h"
+#include "larp/hle/modules/placement.h"
+
+namespace larp::hle::xasync {
+
+namespace {
+
+using xgameruntime::Interface;
+using xgameruntime::kOk;
+using xgameruntime::Methods;
+using xgameruntime::Object;
+
+constexpr u32 kWork = 0;
+constexpr u32 kCompletion = 1;
+constexpr u32 kInfinite = 0xFFFF'FFFFu;
+
+// A counted reference to a `T` that carries its own count (`refs`), so a
+// reference can be taken from the raw pointer a title holds as a handle.
+template <class T>
+class Ref {
+ public:
+  Ref() noexcept = default;
+  // Takes over one reference.
+  static Ref adopt(T* p) noexcept {
+    Ref r;
+    r.p_ = p;
+    return r;
+  }
+  // Takes a new reference.
+  static Ref share(T* p) noexcept {
+    if (p != nullptr) p->refs.fetch_add(1, std::memory_order_relaxed);
+    return adopt(p);
+  }
+  static void drop(T* p) noexcept {
+    if (p != nullptr && p->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) delete p;
+  }
+  Ref(const Ref& o) noexcept : p_(o.p_) {
+    if (p_ != nullptr) p_->refs.fetch_add(1, std::memory_order_relaxed);
+  }
+  Ref(Ref&& o) noexcept : p_(std::exchange(o.p_, nullptr)) {}
+  Ref& operator=(Ref o) noexcept {
+    std::swap(p_, o.p_);
+    return *this;
+  }
+  ~Ref() { drop(p_); }
+
+  [[nodiscard]] T* get() const noexcept { return p_; }
+  T* operator->() const noexcept { return p_; }
+  explicit operator bool() const noexcept { return p_ != nullptr; }
+  // Gives the reference up to the caller (a handle).
+  [[nodiscard]] T* into_raw() noexcept { return std::exchange(p_, nullptr); }
+  [[nodiscard]] usize count() const noexcept { return p_->refs.load(std::memory_order_acquire); }
+
+ private:
+  T* p_ = nullptr;
+};
+
+enum class Mode : u8 { Manual, ThreadPool, Serialized, Immediate };
+
+std::optional<Mode> mode_from_raw(u32 mode) noexcept {
+  if (mode > 3) return std::nullopt;
+  return static_cast<Mode>(mode);
+}
+
+// A title callback and its context.
+struct Task {
+  void* context;
+  Callback* callback;
+
+  void run(bool canceled) const { callback(context, canceled); }
+};
+
+// The thread pool behind thread-pool ports: idle workers are reused, and a
+// new one starts whenever more tasks wait than workers idle, so a callback
+// that blocks on another never starves it. Workers stay for reuse.
+struct Pool {
+  std::mutex lock;
+  std::deque<Task> tasks;
+  usize idle = 0;
+  std::condition_variable ready;
+
+  void submit(Task task) {
+    const std::lock_guard guard(lock);
+    tasks.push_back(task);
+    if (tasks.size() > idle) {
+      std::thread([this] {
+        larp::thread::set_name("xasync: worker");
+        placement::title_thread();
+        work();
+      }).detach();
+    } else {
+      ready.notify_one();
+    }
+  }
+
+  void work() {
+    std::unique_lock guard(lock);
+    for (;;) {
+      while (tasks.empty()) {
+        ++idle;
+        ready.wait(guard);
+        --idle;
+      }
+      const Task task = tasks.front();
+      tasks.pop_front();
+      guard.unlock();
+      task.run(false);
+      guard.lock();
+    }
+  }
+};
+
+// Never destroyed: its workers live as long as the process.
+Pool& pool() {
+  static Pool& instance = *new Pool;
+  return instance;
+}
+
+struct Port {
+  std::atomic<usize> refs{1};
+  const Mode mode;
+  std::mutex lock;
+  std::deque<Task> tasks;
+  std::condition_variable ready;
+
+  explicit Port(Mode m) : mode(m) {}
+
+  static Ref<Port> create(Mode mode) {
+    Ref<Port> port = Ref<Port>::adopt(new Port(mode));
+    if (mode == Mode::Serialized) {
+      // The worker ends once it holds the last reference (every queue using
+      // the port is closed) and nothing is left to run.
+      std::thread([worker = port] {
+        larp::thread::set_name("xasync: serialized port");
+        placement::title_thread();
+        for (;;) {
+          if (const std::optional<Task> task = worker->take(1000, [] { return false; })) {
+            task->run(false);
+          } else if (worker.count() == 1) {
+            break;
+          }
+        }
+      }).detach();
+    }
+    return port;
+  }
+
+  void submit(Task task) {
+    switch (mode) {
+      case Mode::Immediate:
+        task.run(false);
+        break;
+      case Mode::ThreadPool:
+        pool().submit(task);
+        break;
+      case Mode::Manual:
+      case Mode::Serialized: {
+        {
+          const std::lock_guard guard(lock);
+          tasks.push_back(task);
+        }
+        ready.notify_one();
+        break;
+      }
+    }
+  }
+
+  // The next queued task, waiting up to `timeout_ms`, or until `ended`
+  // (checked whenever the port is woken) says no task will come.
+  template <class Ended>
+  std::optional<Task> take(u32 timeout_ms, Ended ended) {
+    std::unique_lock guard(lock);
+    const auto over = [&] { return !tasks.empty() || ended(); };
+    if (timeout_ms == kInfinite) {
+      ready.wait(guard, over);
+    } else {
+      ready.wait_for(guard, std::chrono::milliseconds(timeout_ms), over);
+    }
+    if (tasks.empty()) return std::nullopt;
+    const Task task = tasks.front();
+    tasks.pop_front();
+    return task;
+  }
+};
+
+struct Monitor {
+  u64 id;
+  void* context;
+  MonitorCallback* callback;
+};
+
+}  // namespace
+
+struct Queue {
+  std::atomic<usize> refs{1};
+  Ref<Port> ports[2];
+  std::mutex monitors_lock;
+  std::vector<Monitor> monitors;
+  std::atomic<bool> terminated{false};
+};
+
+namespace {
+
+Ref<Queue> make_queue(Ref<Port> work, Ref<Port> completion) {
+  Ref<Queue> queue = Ref<Queue>::adopt(new Queue);
+  queue->ports[kWork] = std::move(work);
+  queue->ports[kCompletion] = std::move(completion);
+  return queue;
+}
+
+void deliver(const Ref<Queue>& queue, u32 port, Task task) {
+  queue->ports[port]->submit(task);
+  // Copied out: a monitor may unregister itself.
+  std::vector<Monitor> monitors;
+  {
+    const std::lock_guard guard(queue->monitors_lock);
+    monitors = queue->monitors;
+  }
+  for (const Monitor& monitor : monitors) monitor.callback(monitor.context, queue.get(), port);
+}
+
+Hresult submit(const Ref<Queue>& queue, u32 port, u32 delay_ms, Task task) {
+  if (port > kCompletion) return kInvalidArg;
+  if (queue->terminated.load(std::memory_order_acquire)) return kAbort;
+  if (delay_ms == 0) {
+    deliver(queue, port, task);
+  } else {
+    std::thread([queue, port, delay_ms, task] {
+      // (It delivers: the title's monitor callbacks, and an immediate port's task.)
+      placement::title_thread();
+      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+      deliver(queue, port, task);
+    }).detach();
+  }
+  return kOk;
+}
+
+// The process queue: not `set` until first used (then a thread-pool queue),
+// `set` and null once the title clears it.
+struct ProcessQueue {
+  std::mutex lock;
+  bool set = false;
+  Ref<Queue> queue;
+};
+
+ProcessQueue& process_state() {
+  static ProcessQueue& instance = *new ProcessQueue;
+  return instance;
+}
+
+Ref<Queue> process_queue() {
+  ProcessQueue& state = process_state();
+  const std::lock_guard guard(state.lock);
+  if (!state.set) {
+    Ref<Port> work = Port::create(Mode::ThreadPool);
+    Ref<Port> completion = Port::create(Mode::ThreadPool);
+    state.queue = make_queue(std::move(work), std::move(completion));
+    state.set = true;
+  }
+  return state.queue;
+}
+
+// A new reference to the queue behind `handle` (null: the process queue).
+Ref<Queue> open_queue(Queue* handle) {
+  if (handle == nullptr) return process_queue();
+  // A handle we returned, which the title has not closed.
+  return Ref<Queue>::share(handle);
+}
+
+// One call in flight, until its result is taken or it fails.
+struct Call {
+  Provider* provider = nullptr;
+  void* context = nullptr;
+  const void* identity = nullptr;
+  std::mutex lock;
+  bool done = false;
+  std::condition_variable finished;
+
+  Hresult invoke(u32 op, AsyncBlock* block, usize size, void* buffer) const {
+    const ProviderData data{block, size, buffer, context};
+    return provider(op, &data);
+  }
+};
+
+// Calls by block address.
+struct Calls {
+  std::mutex lock;
+  std::unordered_map<AsyncBlock*, std::shared_ptr<Call>> map;
+};
+
+Calls& calls() {
+  static Calls& instance = *new Calls;
+  return instance;
+}
+
+std::shared_ptr<Call> find_call(AsyncBlock* block) {
+  Calls& all = calls();
+  const std::lock_guard guard(all.lock);
+  const auto it = all.map.find(block);
+  return it == all.map.end() ? nullptr : it->second;
+}
+
+// The block's status and result-size words: the title's block outlives the
+// call; its system area is ours.
+std::atomic_ref<usize> status_word(AsyncBlock* block) noexcept { return std::atomic_ref<usize>(block->internal[1]); }
+std::atomic_ref<usize> size_word(AsyncBlock* block) noexcept { return std::atomic_ref<usize>(block->internal[2]); }
+
+usize status_bits(Hresult hr) noexcept { return static_cast<usize>(static_cast<u32>(hr)); }
+
+Hresult status(AsyncBlock* block) noexcept {
+  return static_cast<Hresult>(static_cast<u32>(status_word(block).load(std::memory_order_acquire)));
+}
+
+void release(AsyncBlock* block) {
+  // Unlocked before the provider runs: it may call back into us.
+  std::shared_ptr<Call> removed;
+  {
+    Calls& all = calls();
+    const std::lock_guard guard(all.lock);
+    const auto it = all.map.find(block);
+    if (it != all.map.end()) {
+      removed = std::move(it->second);
+      all.map.erase(it);
+    }
+  }
+  if (removed) removed->invoke(kOpCleanup, block, 0, nullptr);
+}
+
+void scheduled_work(void* context, bool canceled) {
+  AsyncBlock* block = static_cast<AsyncBlock*>(context);
+  const std::shared_ptr<Call> call = find_call(block);
+  if (!call) return;
+  const Hresult hr = canceled ? kAbort : call->invoke(kOpDoWork, block, 0, nullptr);
+  if (hr != kPending) XAsyncComplete(block, hr, 0);
+}
+
+void run_completion(void* context, bool) {
+  AsyncBlock* block = static_cast<AsyncBlock*>(context);
+  if (CompletionRoutine* routine = block->callback) routine(block);
+}
+
+}  // namespace
+
+Hresult XTaskQueueCreate(u32 work, u32 completion, Queue** out) {
+  const std::optional<Mode> work_mode = mode_from_raw(work);
+  const std::optional<Mode> completion_mode = mode_from_raw(completion);
+  if (!work_mode || !completion_mode) return kInvalidArg;
+  if (out == nullptr) return kInvalidArg;
+  Ref<Port> work_port = Port::create(*work_mode);
+  Ref<Port> completion_port = Port::create(*completion_mode);
+  *out = make_queue(std::move(work_port), std::move(completion_port)).into_raw();
+  return kOk;
+}
+
+Hresult XTaskQueueGetPort(Queue* handle, u32 port, void** out) {
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue) return kInvalidArg;
+  if (port > kCompletion || out == nullptr) return kInvalidArg;
+  *out = queue->ports[port].get();
+  return kOk;
+}
+
+Hresult XTaskQueueCreateComposite(void* work, void* completion, Queue** out) {
+  if (work == nullptr || completion == nullptr || out == nullptr) return kInvalidArg;
+  // Port handles from `XTaskQueueGetPort`, whose queues are open.
+  Ref<Port> work_port = Ref<Port>::share(static_cast<Port*>(work));
+  Ref<Port> completion_port = Ref<Port>::share(static_cast<Port*>(completion));
+  *out = make_queue(std::move(work_port), std::move(completion_port)).into_raw();
+  return kOk;
+}
+
+Hresult XTaskQueueDuplicateHandle(Queue* handle, Queue** out) {
+  Ref<Queue> queue = open_queue(handle);
+  if (!queue || out == nullptr) return kInvalidArg;
+  *out = queue.into_raw();
+  return kOk;
+}
+
+void XTaskQueueCloseHandle(Queue* handle) {
+  // A handle we returned; this drops its reference.
+  if (handle != nullptr) Ref<Queue>::drop(handle);
+}
+
+bool XTaskQueueDispatch(Queue* handle, u32 port, u32 timeout_ms) {
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue) return false;
+  if (port > kCompletion) return false;
+  Port* target = queue->ports[port].get();
+  if (target->mode != Mode::Manual) return false;
+  const std::optional<Task> task =
+      target->take(timeout_ms, [&] { return queue->terminated.load(std::memory_order_acquire); });
+  if (!task) return false;
+  task->run(false);
+  return true;
+}
+
+Hresult XTaskQueueSubmitDelayedCallback(Queue* handle, u32 port, u32 delay_ms, void* context, Callback* callback) {
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue || callback == nullptr) return kInvalidArg;
+  return submit(queue, port, delay_ms, Task{context, callback});
+}
+
+Hresult XTaskQueueTerminate(Queue* handle, bool, void* context, TerminatedCallback* callback) {
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue) return kInvalidArg;
+  queue->terminated.store(true, std::memory_order_release);
+  for (const Ref<Port>& port : queue->ports) {
+    std::vector<Task> pending;
+    {
+      const std::lock_guard guard(port->lock);
+      pending.assign(port->tasks.begin(), port->tasks.end());
+      port->tasks.clear();
+    }
+    // Dispatches waiting on this queue end: nothing more will come. (Those
+    // of other queues on the port see theirs is open and wait on.) After
+    // the lock above, so none misses both flag and wake.
+    port->ready.notify_all();
+    for (const Task& task : pending) task.run(true);
+  }
+  if (callback != nullptr) callback(context);
+  return kOk;
+}
+
+Hresult XTaskQueueRegisterMonitor(Queue* handle, void* context, MonitorCallback* callback, u64* token) {
+  static std::atomic<u64> next_token{1};
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue || callback == nullptr) return kInvalidArg;
+  if (token == nullptr) return kInvalidArg;
+  const u64 id = next_token.fetch_add(1, std::memory_order_relaxed);
+  {
+    const std::lock_guard guard(queue->monitors_lock);
+    queue->monitors.push_back(Monitor{id, context, callback});
+  }
+  *token = id;
+  return kOk;
+}
+
+void XTaskQueueUnregisterMonitor(Queue* handle, u64 token) {
+  const Ref<Queue> queue = open_queue(handle);
+  if (!queue) return;
+  const std::lock_guard guard(queue->monitors_lock);
+  std::erase_if(queue->monitors, [token](const Monitor& m) { return m.id == token; });
+}
+
+bool XTaskQueueGetCurrentProcessTaskQueue(Queue** out) {
+  Ref<Queue> found = process_queue();
+  const bool any = static_cast<bool>(found);
+  if (out != nullptr) *out = found.into_raw();
+  return any;
+}
+
+void XTaskQueueSetCurrentProcessTaskQueue(Queue* handle) {
+  Ref<Queue> replacement;
+  if (handle != nullptr) replacement = open_queue(handle);
+  ProcessQueue& state = process_state();
+  const std::lock_guard guard(state.lock);
+  state.queue = std::move(replacement);
+  state.set = true;
+}
+
+Hresult XAsyncBegin(AsyncBlock* block, void* context, const void* identity, const char*, Provider* provider) {
+  if (provider == nullptr) return kInvalidArg;
+  if (block == nullptr || find_call(block)) return kInvalidArg;
+  status_word(block).store(status_bits(kPending), std::memory_order_release);
+  size_word(block).store(0, std::memory_order_release);
+  const std::shared_ptr<Call> call = std::make_shared<Call>();
+  call->provider = provider;
+  call->context = context;
+  call->identity = identity;
+  {
+    Calls& all = calls();
+    const std::lock_guard guard(all.lock);
+    all.map.insert_or_assign(block, call);
+  }
+  // A failed begin fails the call, so the completion routine still runs.
+  const Hresult hr = call->invoke(kOpBegin, block, 0, nullptr);
+  if (hr < 0) XAsyncComplete(block, hr, 0);
+  return kOk;
+}
+
+Hresult XAsyncSchedule(AsyncBlock* block, u32 delay_ms) {
+  if (block == nullptr || !find_call(block)) return kInvalidArg;
+  // A block in flight is valid.
+  const Ref<Queue> queue = open_queue(block->queue);
+  if (!queue) return kInvalidArg;
+  return submit(queue, kWork, delay_ms, Task{block, &scheduled_work});
+}
+
+void XAsyncComplete(AsyncBlock* block, Hresult result, usize required_size) {
+  const std::shared_ptr<Call> call = find_call(block);
+  if (!call) return;
+  if (result == kPending) return;
+  std::unique_lock done(call->lock);
+  if (call->done) return;
+  // Read before publishing: once the status is set, the title may free the
+  // block. A block in flight is valid.
+  Queue* const handle = block->queue;
+  CompletionRoutine* const routine = block->callback;
+  if (result < 0 || required_size == 0) release(block);
+  size_word(block).store(required_size, std::memory_order_release);
+  status_word(block).store(status_bits(result), std::memory_order_release);
+  call->done = true;
+  call->finished.notify_all();
+  done.unlock();
+  if (routine != nullptr) {
+    const Task task{block, &run_completion};
+    const Ref<Queue> queue = open_queue(handle);
+    if (!queue || submit(queue, kCompletion, 0, task) != kOk) task.run(true);
+  }
+}
+
+Hresult XAsyncGetStatus(AsyncBlock* block, bool wait) {
+  if (block == nullptr) return kInvalidArg;
+  if (wait) {
+    if (const std::shared_ptr<Call> call = find_call(block)) {
+      std::unique_lock done(call->lock);
+      call->finished.wait(done, [&] { return call->done; });
+    }
+  }
+  return status(block);
+}
+
+Hresult XAsyncGetResultSize(AsyncBlock* block, usize* out) {
+  if (block == nullptr || out == nullptr) return kInvalidArg;
+  const Hresult hr = status(block);
+  // Any nonnegative completion carries a result, not just S_OK: S_FALSE is
+  // a success code too and a provider may return data with it.
+  if (hr >= 0) *out = size_word(block).load(std::memory_order_acquire);
+  return hr;
+}
+
+void XAsyncCancel(AsyncBlock* block) {
+  if (const std::shared_ptr<Call> call = find_call(block)) {
+    call->invoke(kOpCancel, block, 0, nullptr);
+    XAsyncComplete(block, kAbort, 0);
+  }
+}
+
+Hresult XAsyncGetResult(AsyncBlock* block, const void* identity, usize buffer_size, void* buffer, usize* used) {
+  if (block == nullptr) return kInvalidArg;
+  const Hresult hr = status(block);
+  const usize size = size_word(block).load(std::memory_order_acquire);
+  if (hr < 0 || size == 0) {
+    if (hr >= 0 && used != nullptr) *used = 0;
+    return hr;
+  }
+  const std::shared_ptr<Call> call = find_call(block);
+  if (!call) return kIllegalMethodCall;
+  if (call->identity != identity) return kInvalidArg;
+  if (buffer_size < size || buffer == nullptr) return kNotSufficientBuffer;
+  const Hresult got = call->invoke(kOpGetResult, block, buffer_size, buffer);
+  if (used != nullptr) *used = size;
+  release(block);
+  return got;
+}
+
+Hresult finished(AsyncBlock* block, const void* identity, Hresult hr) {
+  if (hr < 0) return finished_with(block, identity, std::unexpected(hr));
+  return finished_with(block, identity, std::vector<u8>());
+}
+
+namespace {
+
+Hresult finished_provider(u32 op, const ProviderData* data) {
+  // The runtime passes valid provider data; the context is the boxed result
+  // until cleanup frees it.
+  AsyncData* result = static_cast<AsyncData*>(data->context);
+  switch (op) {
+    case kOpCleanup:
+      // Boxed in finished_with(); nothing runs after cleanup.
+      delete result;
+      break;
+    case kOpBegin: {
+      // Copied out: completing may clean up.
+      const Hresult hr = result->has_value() ? kOk : result->error();
+      const usize len = result->has_value() ? (*result)->size() : 0;
+      XAsyncComplete(data->block, hr, len);
+      break;
+    }
+    case kOpGetResult:
+      // The runtime checked the buffer's size.
+      if (result->has_value() && !(*result)->empty()) {
+        std::memmove(data->buffer, (*result)->data(), (*result)->size());
+      }
+      break;
+    default:
+      break;
+  }
+  return kOk;
+}
+
+struct PendingState {
+  std::mutex lock;
+  std::function<AsyncData()> work;
+  std::vector<u8> bytes;
+};
+
+Hresult pending_provider(u32 op, const ProviderData* data) {
+  // The runtime passes valid provider data; the context is the boxed state
+  // until cleanup frees it.
+  PendingState* state = static_cast<PendingState*>(data->context);
+  switch (op) {
+    case kOpCleanup:
+      // Boxed in pending_with(); nothing runs after cleanup.
+      delete state;
+      break;
+    case kOpBegin: {
+      // Cleanup waits for completion.
+      std::function<AsyncData()> work;
+      {
+        const std::lock_guard guard(state->lock);
+        work = std::move(state->work);
+        state->work = nullptr;
+      }
+      AsyncBlock* const block = data->block;
+      std::thread([block, state, work = std::move(work)] {
+        larp::thread::set_name("xasync: asynchronous work");
+        // (Its completion can run the title's callback on this thread.)
+        placement::title_thread();
+        AsyncData result = work ? work() : AsyncData(std::unexpected(kAbort));
+        Hresult hr = kOk;
+        usize len = 0;
+        if (result.has_value()) {
+          len = result->size();
+          // The call is pending, so its state lives.
+          const std::lock_guard guard(state->lock);
+          state->bytes = std::move(*result);
+        } else {
+          hr = result.error();
+        }
+        XAsyncComplete(block, hr, len);
+      }).detach();
+      break;
+    }
+    case kOpGetResult: {
+      // The runtime checked the buffer's size.
+      const std::lock_guard guard(state->lock);
+      if (!state->bytes.empty()) std::memmove(data->buffer, state->bytes.data(), state->bytes.size());
+      break;
+    }
+    default:
+      break;
+  }
+  return kOk;
+}
+
+Hresult run_provider(u32 op, const ProviderData* data) {
+  // The runtime passes valid provider data.
+  switch (op) {
+    case kOpBegin:
+      return XAsyncSchedule(data->block, 0);
+    case kOpDoWork: {
+      // The context is the `Work` given to `XAsyncRun`.
+      Work* work = reinterpret_cast<Work*>(data->context);
+      return work(data->block);
+    }
+    default:
+      return kOk;
+  }
+}
+
+}  // namespace
+
+Hresult finished_with(AsyncBlock* block, const void* identity, AsyncData result) {
+  AsyncData* context = new AsyncData(std::move(result));
+  const Hresult hr = XAsyncBegin(block, context, identity, nullptr, &finished_provider);
+  if (hr < 0) {
+    // Refused before the call existed, so no cleanup will come; still ours.
+    delete context;
+  }
+  return hr;
+}
+
+Hresult pending_with(AsyncBlock* block, const void* identity, std::function<AsyncData()> work) {
+  PendingState* context = new PendingState;
+  context->work = std::move(work);
+  const Hresult hr = XAsyncBegin(block, context, identity, nullptr, &pending_provider);
+  if (hr < 0) {
+    // Refused before the call existed; still ours.
+    delete context;
+  }
+  return hr;
+}
+
+Hresult XAsyncRun(AsyncBlock* block, Work* work) {
+  if (work == nullptr) return kInvalidArg;
+  const void* identity = reinterpret_cast<const void*>(&XAsyncRun);
+  return XAsyncBegin(block, reinterpret_cast<void*>(work), identity, nullptr, &run_provider);
+}
+
+namespace {
+
+using This = const Object*;
+
+Hresult m_get_status(This, AsyncBlock* b, u8 wait) { return XAsyncGetStatus(b, wait != 0); }
+Hresult m_get_result_size(This, AsyncBlock* b, usize* out) { return XAsyncGetResultSize(b, out); }
+void m_cancel(This, AsyncBlock* b) { XAsyncCancel(b); }
+Hresult m_run(This, AsyncBlock* b, Work* work) { return XAsyncRun(b, work); }
+Hresult m_begin(This, AsyncBlock* b, void* context, const void* identity, const char* name, Provider* provider) {
+  return XAsyncBegin(b, context, identity, name, provider);
+}
+Hresult m_schedule(This, AsyncBlock* b, u32 delay) { return XAsyncSchedule(b, delay); }
+void m_complete(This, AsyncBlock* b, Hresult hr, usize size) { XAsyncComplete(b, hr, size); }
+Hresult m_get_result(This, AsyncBlock* b, const void* identity, usize size, void* buffer, usize* used) {
+  return XAsyncGetResult(b, identity, size, buffer, used);
+}
+Hresult m_create(This, u32 work, u32 completion, Queue** out) { return XTaskQueueCreate(work, completion, out); }
+Hresult m_create_composite(This, void* work, void* completion, Queue** out) {
+  return XTaskQueueCreateComposite(work, completion, out);
+}
+Hresult m_get_port(This, Queue* q, u32 port, void** out) { return XTaskQueueGetPort(q, port, out); }
+Hresult m_duplicate(This, Queue* q, Queue** out) { return XTaskQueueDuplicateHandle(q, out); }
+bool m_dispatch(This, Queue* q, u32 port, u32 timeout) { return XTaskQueueDispatch(q, port, timeout); }
+void m_close(This, Queue* q) { XTaskQueueCloseHandle(q); }
+Hresult m_submit(This, Queue* q, u32 port, void* context, Callback* callback) {
+  return XTaskQueueSubmitDelayedCallback(q, port, 0, context, callback);
+}
+Hresult m_submit_delayed(This, Queue* q, u32 port, u32 delay, void* context, Callback* callback) {
+  return XTaskQueueSubmitDelayedCallback(q, port, delay, context, callback);
+}
+Hresult m_terminate(This, Queue* q, u8 wait, void* context, TerminatedCallback* callback) {
+  return XTaskQueueTerminate(q, wait != 0, context, callback);
+}
+Hresult m_register_monitor(This, Queue* q, void* context, MonitorCallback* callback, u64* token) {
+  return XTaskQueueRegisterMonitor(q, context, callback, token);
+}
+void m_unregister_monitor(This, Queue* q, u64 token) { XTaskQueueUnregisterMonitor(q, token); }
+bool m_get_process_queue(This, Queue** out) { return XTaskQueueGetCurrentProcessTaskQueue(out); }
+void m_set_process_queue(This, Queue* q) { XTaskQueueSetCurrentProcessTaskQueue(q); }
+// The runtime's debug check that the caller is not a time-critical thread,
+// which every runtime call in a title makes first.
+void m_check_thread(This) {}
+
+const Methods<31> kVtable = {{
+    LARP_HLE_MISSING(0),                 // 0x00 QueryInterface
+    LARP_HLE_SLOT(xgameruntime::add_ref),  // 0x08 AddRef
+    LARP_HLE_SLOT(xgameruntime::add_ref),  // 0x10 Release: the object is static
+    LARP_HLE_SLOT(m_get_status),         // 0x18
+    LARP_HLE_SLOT(m_get_result_size),    // 0x20
+    LARP_HLE_SLOT(m_cancel),             // 0x28
+    LARP_HLE_SLOT(m_run),                // 0x30
+    LARP_HLE_SLOT(m_begin),              // 0x38
+    LARP_HLE_MISSING(8),                 // 0x40
+    LARP_HLE_SLOT(m_schedule),           // 0x48
+    LARP_HLE_SLOT(m_complete),           // 0x50
+    LARP_HLE_SLOT(m_get_result),         // 0x58
+    LARP_HLE_SLOT(m_create),             // 0x60
+    LARP_HLE_SLOT(m_create_composite),   // 0x68
+    LARP_HLE_SLOT(m_get_port),           // 0x70
+    LARP_HLE_SLOT(m_duplicate),          // 0x78
+    LARP_HLE_SLOT(m_dispatch),           // 0x80
+    LARP_HLE_SLOT(m_close),              // 0x88
+    LARP_HLE_SLOT(m_submit),             // 0x90
+    LARP_HLE_SLOT(m_submit_delayed),     // 0x98
+    LARP_HLE_MISSING(20),                // 0xa0 register a wait handle
+    LARP_HLE_MISSING(21),                // 0xa8 unregister it
+    LARP_HLE_SLOT(m_terminate),          // 0xb0
+    LARP_HLE_SLOT(m_register_monitor),   // 0xb8
+    LARP_HLE_SLOT(m_unregister_monitor), // 0xc0
+    LARP_HLE_SLOT(m_get_process_queue),  // 0xc8
+    LARP_HLE_SLOT(m_set_process_queue),  // 0xd0
+    LARP_HLE_MISSING(27),                // 0xd8 thread time-sensitivity
+    LARP_HLE_MISSING(28),                // 0xe0
+    LARP_HLE_SLOT(m_check_thread),       // 0xe8
+    LARP_HLE_MISSING(30),                // 0xf0
+}};
+
+}  // namespace
+
+const xgameruntime::Object object{kVtable.slots, "task queue"};
+
+namespace {
+const Interface kInterfaces[] = {{kProvider, kProvider, &object}};
+}  // namespace
+
+std::span<const xgameruntime::Interface> interfaces() noexcept { return kInterfaces; }
+
+}  // namespace larp::hle::xasync

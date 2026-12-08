@@ -1,0 +1,60 @@
+// `larp`'s command line (port of apps/larp main.rs's clap definitions, for
+// the commands the C++ build has: `run` and `config`). Same spelling of
+// commands, flags and values as the Rust.
+#pragma once
+
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "larp/core/base.h"
+
+namespace larp::app {
+
+// What unimplemented imports do when called.
+enum class Unimplemented : u8 { Trap, Zero };
+// The console model the title sees (device type, memory).
+enum class ConsoleArg : u8 { SeriesX, SeriesS };
+
+struct RunArgs {
+  std::string exe;  // UTF-8
+  Unimplemented unimplemented = Unimplemented::Trap;
+  // Disable host pass-through (everything must be implemented by us).
+  bool strict = false;
+  // Actually start the title. Without it, stop after binding.
+  bool execute = false;
+  ConsoleArg console = ConsoleArg::SeriesX;
+  // The title's budget for streamed memory in MB, lower only.
+  std::optional<u64> stream_budget;
+  // The budget of the card's memory the layer goes by, in MB.
+  std::optional<u64> card_budget;
+  // Arguments for the title, after `--`.
+  std::vector<std::string> title_args;
+
+  friend bool operator==(const RunArgs&, const RunArgs&) = default;
+};
+
+enum class Command : u8 {
+  Run,
+  Config,
+  Help,       // `--help`, `-h`, `help`
+  Version,    // `--version`, `-V`
+  NotPorted,  // a command of the Rust the C++ build does not have yet
+};
+
+struct Cli {
+  Command command = Command::Help;
+  RunArgs run;
+  // For NotPorted: the command as written.
+  std::string name;
+};
+
+// `args` without the program name. The error is the text to print.
+[[nodiscard]] std::expected<Cli, std::string> parse(std::span<const std::string> args);
+
+[[nodiscard]] std::string_view usage() noexcept;
+
+}  // namespace larp::app

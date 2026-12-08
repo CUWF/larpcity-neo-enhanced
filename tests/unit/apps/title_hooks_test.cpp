@@ -1,0 +1,230 @@
+// apps/larp subrender and mips: the recording threads' sums and stubs on the
+// build's table, the plain layout object and image lay-out, and two of mip
+// streaming's replacements (the swap-in and the release of a whole range) on
+// structures of the test's own, with title functions and a layer that record
+// what they are called with.
+#include <cstring>
+#include <vector>
+
+#include "../../../apps/larp/mips.h"
+#include "../../../apps/larp/subrender.h"
+#include "check.h"
+
+using namespace larp;
+namespace sr = larp::app::subrender::detail;
+namespace mp = larp::app::mips;
+using PairZ = std::pair<usize, usize>;
+using PairQ = std::pair<u64, u64>;
+
+TEST(subrender_elements_and_room) {
+  using game::subrender::By;
+  // Index byte 21, the first thread added.
+  CHECK(sr::element(By::Slot, 0, 21) == 22);
+  CHECK(sr::element(By::Worker, 0, 21) == 21);
+  CHECK(sr::element(By::Thread, 2, 23) == 7);
+  CHECK(sr::element(By::Rank, 1, 22) == 6);
+  CHECK(sr::elements(By::Slot, 25) == PairZ(6, 27));
+  CHECK(sr::elements(By::Worker, 25) == PairZ(5, 26));
+  CHECK(sr::elements(By::Thread, 25) == PairZ(5, 16));
+  // Two rows of six 8-byte elements: the last row grows to 27 elements.
+  game::subrender::Table t{};
+  t.len = 96, t.stride = 8, t.by = By::Slot;
+  CHECK(sr::room(t, 25) == 96 - 48 + 27 * 8);
+}
+
+TEST(subrender_asked) {
+  bool bad = false;
+  CHECK(sr::asked(std::nullopt, 8, &bad) == std::optional<usize>(8) && !bad);
+  CHECK(!sr::asked(std::nullopt, 5, &bad) && !bad);
+  CHECK(!sr::asked("5", 8, &bad) && !bad);
+  CHECK(sr::asked(" 6 ", 8, &bad) == std::optional<usize>(6) && !bad);
+  CHECK(sr::asked("8", 8, &bad) == std::optional<usize>(8) && !bad);
+  CHECK(!sr::asked("9", 8, &bad) && bad);
+  CHECK(!sr::asked("4", 8, &bad) && bad);
+  CHECK(!sr::asked("six", 8, &bad) && bad);
+  CHECK(!sr::asked("", 8, &bad) && bad);
+}
+
+TEST(subrender_table_sums_and_stubs) {
+  const game::subrender::Subrender& s = game::subrender::SUBRENDER;
+  REQUIRE(!s.added.empty());
+  // The particle arrays lie behind the object's end, in order, 8-aligned,
+  // each long enough for the highest index byte; the object 16-aligned.
+  u8 highest = 0;
+  for (const u8 a : s.added) highest = std::max(highest, a);
+  const auto [arrays, size] = sr::particle_arrays(s);
+  CHECK(arrays[0].at == s.particles.size);
+  for (usize i = 0; i < 3; ++i) {
+    CHECK(arrays[i].bytes == (static_cast<usize>(highest) + 1) * s.particles.arrays[i].v1);
+    CHECK(arrays[i].fill == s.particles.arrays[i].v2);
+    if (i != 0) CHECK(arrays[i].at >= arrays[i - 1].at + arrays[i - 1].bytes && arrays[i].at % 8 == 0);
+  }
+  CHECK(size % 16 == 0 && size >= arrays[2].at + arrays[2].bytes);
+  const usize queue = sr::async_queue_size(s);
+  CHECK(queue % 16 == 0 && queue >= s.async_queue.events_at + (static_cast<usize>(highest) + 2) * 8);
+  // The stubs: the title's instruction, the compare with the build's count
+  // or the first added index, the adjustment, ret.
+  const std::vector<u8> store = sr::index_store_stub(s);
+  const usize old = s.index_store.old.size();
+  REQUIRE(store.size() == old + 6 + 4 + 3 + 4 + 1);
+  CHECK(std::memcmp(store.data(), s.index_store.old.data(), old) == 0);
+  CHECK(store[old + 3] == 5 && store[old + 4] == 0x72 && store[old + 5] == 4);
+  CHECK(store[old + 9] == s.added[0] - 5);
+  u32 at = 0;
+  std::memcpy(&at, store.data() + old + 13, 4);
+  CHECK(at == s.index_at && store.back() == 0xC3);
+  const std::vector<u8> tag = sr::tag_stub(s);
+  const usize told = s.tag_index.old.size();
+  REQUIRE(tag.size() == told + 6 + 4 + 1);
+  CHECK(tag[told + 3] == s.added[0] && tag[told + 9] == s.added[0] - 5 && tag.back() == 0xC3);
+}
+
+TEST(mips_formats_and_small) {
+  CHECK(mp::detail::small(0x1234) && mp::detail::small(0x1'8000) && !mp::detail::small(0x3'0000));
+  for (const u8 f : {u8{70}, u8{84}, u8{94}, u8{99}, u8{121}, u8{124}}) CHECK(mp::detail::block_format(f));
+  for (const u8 f : {u8{0}, u8{69}, u8{85}, u8{93}, u8{100}, u8{120}, u8{125}}) CHECK(!mp::detail::block_format(f));
+}
+
+TEST(mips_plain_layout_object) {
+  using mp::detail::PlainLayout;
+  static_assert(offsetof(PlainLayout, row) == 32 && offsetof(PlainLayout, bytes_per_element) == 48);
+  static_assert(offsetof(PlainLayout, slice_size) == 64 && offsetof(PlainLayout, element) == 72);
+  static_assert(sizeof(mp::detail::LayoutVtable) == 64);
+  const mp::detail::LayoutVtable& v = mp::detail::layout_vtable();
+  PlainLayout l{};
+  l.vtable = &v;
+  l.row = 64, l.slice = 64 * 4, l.rows = 4, l.depth = 2, l.bytes_per_element = 1, l.element = 16;
+  l.slice_size = l.slice, l.size = u64{l.slice} * l.depth;
+  CHECK(v.destroy(&l, 1) == &l);
+  CHECK(v.bytes_per_element(&l) == 1);
+  CHECK(v.texel_offset(&l, 3, 2, 1, 0) == 3 * 16 + 2 * 64 + 256);
+  l.slice_index = 1;
+  CHECK(v.texel_offset(&l, 0, 0, 0, 0) == 256);
+  CHECK(v.linear_offset(&l, 3, 2, 1) == 3 + 128 + 256);
+  CHECK(v.slice_size(&l) == 256 && v.plain_size(&l) == 512);
+  std::vector<u8> from(512), to(512);
+  for (usize i = 0; i < from.size(); ++i) from[i] = static_cast<u8>(i * 7);
+  CHECK(v.detile_copy(&l, to.data(), from.data()) == 1 && to == from);
+}
+
+TEST(mips_lay_out_rows_at_a_pitch) {
+  // An image of 2 slices of 3 rows of 4 bytes, laid out at a row pitch of 6
+  // and a slice pitch of 20: only what lies in both is copied.
+  std::vector<u8> bytes(24);
+  for (usize i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<u8>(i + 1);
+  mp::Bytes image;
+  image.at = bytes.data(), image.len = bytes.size();
+  image.width = 4, image.height = 3, image.depth = 2, image.row_bytes = 4, image.rows = 3;
+  std::vector<u8> out(40, 0xEE);
+  mp::detail::lay_out(image, {.row = 6, .slice = 20, .rows = 3, .depth = 2}, out.data(), out.size(), "a test");
+  for (usize z = 0; z < 2; ++z)
+    for (usize y = 0; y < 3; ++y) {
+      CHECK(std::memcmp(out.data() + z * 20 + y * 6, bytes.data() + z * 12 + y * 4, 4) == 0);
+      if (z * 20 + y * 6 + 6 <= out.size()) CHECK(out[z * 20 + y * 6 + 4] == 0xEE);
+    }
+}
+
+namespace {
+
+// What the title's functions and the layer were called with.
+struct Calls {
+  std::vector<std::pair<u64, u64>> set_min_mip, slot_set_min_mip;
+  std::vector<u64> pool_release, released;
+};
+Calls g_calls;
+
+u64 title_set_min_mip(u64 texture, u64 mode, u64 first) {
+  CHECK(mode == 2);
+  g_calls.set_min_mip.emplace_back(texture, first);
+  return 0;
+}
+u64 title_slot_set_min_mip(u64 slot, u64 first) {
+  g_calls.slot_set_min_mip.emplace_back(slot, first);
+  return 0;
+}
+u64 title_round_size(u64 bytes) { return (bytes + 0xFFFF) & ~u64{0xFFFF}; }
+u64 title_pool_release(u64 bytes) {
+  g_calls.pool_release.push_back(bytes);
+  return 0;
+}
+
+constexpr u64 kHandleBit = u64{1} << 62;
+bool layer_is_handle(u64 v) { return (v & kHandleBit) != 0; }
+bool layer_reads_pending(u64 v) { return (v & 1) != 0; }
+void layer_release(u64 v) { g_calls.released.push_back(v); }
+
+usize rva(auto* f) { return reinterpret_cast<usize>(f); }
+
+}  // namespace
+
+TEST(mips_swap_in_and_release_of_a_whole_range) {
+  // A class of four level entries of which three reload whole; entry k has
+  // (k + 1) * 16 pages.
+  alignas(8) u8 klass[56] = {};
+  const u32 d1 = 4 | (3u << 24);
+  std::memcpy(klass + 4, &d1, 4);
+  for (u16 k = 0; k < 4; ++k) {
+    const u16 pages = static_cast<u16>((k + 1) * 16);
+    std::memcpy(klass + 32 + 2 * k, &pages, 2);
+  }
+  alignas(8) u8 texinfo[8] = {};   // class 0, file 0, slot 0
+  alignas(8) u8 slot[16] = {};
+  alignas(8) u8 texture[0x60] = {};
+  uptr slots = reinterpret_cast<uptr>(slot);
+  const u64 old_handle = kHandleBit | 0x100, new_handle = kHandleBit | 0x200;
+  const u64 texture_at = reinterpret_cast<u64>(texture);
+  std::memcpy(slot, &texture_at, 8);
+  std::memcpy(texture + 0x18, &old_handle, 8);
+  slot[12] = 1, slot[14] = 1;  // one level requested and resident
+
+  game::mips::Mips m{};
+  m.calls.set_min_mip = rva(&title_set_min_mip);
+  m.calls.slot_set_min_mip = rva(&title_slot_set_min_mip);
+  m.calls.round_size = rva(&title_round_size);
+  m.calls.pool_release = rva(&title_pool_release);
+  m.globals.classes = reinterpret_cast<usize>(klass);
+  m.globals.slots = reinterpret_cast<usize>(&slots);
+  mp::Layer layer{};
+  layer.is_handle = &layer_is_handle;
+  layer.reads_pending = &layer_reads_pending;
+  layer.release = &layer_release;
+  mp::detail::set_for_test(&m, 0, &layer);
+  const mp::detail::Replacements r = mp::detail::replacements();
+  g_calls = {};
+
+  // The job's entry: one level held, two wanted, the new whole handle.
+  alignas(8) u64 entry[2] = {u64{1} | (u64{2} << 61) | reinterpret_cast<u64>(texinfo), new_handle};
+  CHECK(r.release_ready(0, entry[0], old_handle) == 1);
+  CHECK(r.release_ready(0, entry[0], old_handle | 1) == 0);
+  CHECK(r.drop_ready(reinterpret_cast<u64>(texinfo), u64{1}) == 1);  // the old handle has no read pending
+
+  CHECK(r.swap_in(reinterpret_cast<u64>(texinfo), reinterpret_cast<u64>(entry)) == 0);
+  u64 memory = 0;
+  std::memcpy(&memory, texture + 0x18, 8);
+  CHECK(memory == new_handle);
+  CHECK(entry[1] == old_handle);  // kept for the release
+  u32 pitch = 0;
+  u16 word = 0;
+  std::memcpy(&pitch, texture + 8, 4);
+  std::memcpy(&word, texture + 0xC, 2);
+  // Two levels start at entry 2: 48 pages, in KiB.
+  CHECK(pitch == (48u << 12) >> 10);
+  CHECK((word & 0xFFF) == 0x400);
+  CHECK(slot[11] == 1);  // a load pending
+  // The view still shows the one level both requested and resident: entry 3.
+  REQUIRE(g_calls.set_min_mip.size() == 1);
+  CHECK(g_calls.set_min_mip[0] == PairQ(reinterpret_cast<u64>(texture), 3));
+
+  CHECK(r.release_levels(reinterpret_cast<u64>(texinfo), reinterpret_cast<u64>(entry)) == 0);
+  CHECK(slot[11] == 0 && slot[12] == 2 && slot[14] == 2);
+  REQUIRE(g_calls.slot_set_min_mip.size() == 1);
+  CHECK(g_calls.slot_set_min_mip[0] == PairQ(0, 2));
+  // The old range held one level (entry 3: 64 pages = 0x40000, not small).
+  REQUIRE(g_calls.released.size() == 1 && g_calls.pool_release.size() == 1);
+  CHECK(g_calls.released[0] == old_handle && g_calls.pool_release[0] == 0x4'0000);
+
+  // An address that is a handle goes out as it is (and is said once).
+  layer.is_loaded = [](u64) { return true; };
+  CHECK(r.gpu_address(reinterpret_cast<u64>(texture)) == new_handle);
+  mp::detail::set_for_test(nullptr, 0, nullptr);
+}

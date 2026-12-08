@@ -1,0 +1,20 @@
+# cmake -DROOT=<source tree> -DLIST=<file of paths, one a line> -DOUT=<cpp> -P ShaderSources.cmake
+# Writes larp::shader::sources() (include/larp/shader/emit/emit.h): each listed file of the tree, in the list's
+# order, as (path, bytes).
+file(STRINGS ${LIST} paths)
+set(text "#include \"larp/shader/emit/emit.h\"\n\nnamespace larp::shader {\nnamespace {\n")
+set(rows "")
+set(i 0)
+foreach(path IN LISTS paths)
+  file(READ ${ROOT}/${path} hex HEX)
+  string(LENGTH "${hex}" n)
+  math(EXPR bytes "${n} / 2")
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "'\\\\x\\1'," body "${hex}")
+  # (an array of no elements is not C++: one more, not counted)
+  string(APPEND text "constexpr char kText${i}[] = {\n${body}0};\n")
+  string(APPEND rows "    {\"${path}\", {kText${i}, ${bytes}}},\n")
+  math(EXPR i "${i} + 1")
+endforeach()
+string(APPEND text "constexpr Source kSources[] = {\n${rows}};\n}  // namespace\n\n")
+string(APPEND text "std::span<const Source> sources() noexcept { return kSources; }\n}  // namespace larp::shader\n")
+file(WRITE ${OUT} "${text}")

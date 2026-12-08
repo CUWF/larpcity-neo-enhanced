@@ -1,0 +1,208 @@
+#include "imports.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <format>
+#include <utility>
+
+#include "larp/core/log.h"
+#include "larp/hle/modules/apu.h"
+#include "larp/hle/settings.h"
+
+#if defined(LARP_RUST_GPU)
+#include "larp/ffi/gpu_rust.h"
+#include "larp/ffi/gpu_rust_runtime.h"
+#endif
+
+namespace larp::app::imports {
+
+namespace {
+
+// A line on stdout, written at once (as run.cpp's).
+template <class... A>
+void say(std::format_string<A...> fmt, A&&... a) {
+  const std::string line = std::format(fmt, std::forward<A>(a)...);
+  std::fwrite(line.data(), 1, line.size(), stdout);
+  std::fputc('\n', stdout);
+  std::fflush(stdout);
+}
+
+#if defined(LARP_RUST_GPU)
+
+std::string why(const Error& e) {
+  if (e.hr != 0) return std::format("{} ({:#x})", errc_text(e.code), static_cast<u32>(e.hr));
+  return std::string(errc_text(e.code));
+}
+
+// A text the layer gives into the caller's buffer (gpu_rust.h's convention).
+template <class F>
+std::string text_from(F&& give) {
+  std::string text(512, '\0');
+  const usize len = give(reinterpret_cast<uint8_t*>(text.data()), text.size());
+  if (len > text.size()) {
+    text.resize(len);
+    (void)give(reinterpret_cast<uint8_t*>(text.data()), text.size());
+  }
+  text.resize(len);
+  return text;
+}
+
+void* opus_create(u32 channels) { return larp_rs_opus_new(channels); }
+i32 opus_decode(void* decoder, const u8* packet, usize len, f32* pcm, usize max_frames) {
+  return larp_rs_opus_decode(decoder, packet, len, pcm, max_frames);
+}
+
+constexpr std::string_view kBvhDll = "xboxbvhbuilder";
+constexpr std::string_view kFfxDll = "amd_fidelityfx_loader_xbox";
+
+void dlss_not_used(std::string_view reason) {
+  say("dlss           not used: {}", reason);
+  larp_rs_dlss_not_used(reinterpret_cast<const uint8_t*>(reason.data()), reason.size());
+}
+
+#endif  // LARP_RUST_GPU
+
+}  // namespace
+
+void install_runtime() {
+#if defined(LARP_RUST_GPU)
+  hle::apu::set_decoder(hle::apu::Decoder{
+      .create = &opus_create,
+      .destroy = &larp_rs_opus_free,
+      .reset = &larp_rs_opus_reset,
+      .decode = &opus_decode,
+  });
+  hle::settings::set_layer(hle::settings::Layer{
+      .reflex_set = &larp_rs_reflex_set,
+      .dlssfg_ask = &larp_rs_dlssfg_ask,
+      .dlss_ask_upscaler = &larp_rs_dlss_ask_upscaler,
+      .dlss_ask_scale = &larp_rs_dlss_ask_scale,
+      .sharpen_ask = &larp_rs_sharpen_ask,
+      .dlssfg_ask_generator = &larp_rs_dlssfg_ask_generator,
+      .cardmem_ask_texture_drop = &larp_rs_cardmem_ask_texture_drop,
+  });
+#endif
+}
+
+std::optional<std::string> bvh_builder([[maybe_unused]] const loader::LoadedImage& image,
+                                       [[maybe_unused]] std::string_view blake3_hex,
+                                       [[maybe_unused]] BvhMemory bvh_memory) {
+#if defined(LARP_RUST_GPU)
+  constexpr std::string_view kPrebuild = "?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@";
+  // bvh::prebuild, build, rehydrate, copy.
+  uintptr_t f[4] = {};
+  larp_rs_bvh_functions(f);
+  const std::array<std::pair<std::string_view, uptr>, 4> imports = {{
+      {kPrebuild, f[0]},
+      {"?BuildRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", f[1]},
+      {"?RehydrateRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@", f[2]},
+      {"?CopyRaytracingAccelerationStructure@XboxBvhBuilder@@", f[3]},
+  }};
+  // All four first: one missing, or bound to nothing (the prebuild's is
+  // called without host ray tracing), leaves every slot as it was.
+  for (const auto& import : imports) {
+    const auto bound = image.bound_import(kBvhDll, import.first);
+    if (!bound || bound->second == 0) {
+      log_text(Level::Warn, "larp::run",
+               std::format("hook: none for the ray-tracing structure builder: no bound import {}", import.first));
+      return std::nullopt;
+    }
+  }
+  if (bvh_memory == nullptr || !bvh_memory(blake3_hex, image.base())) {
+    LARP_LOG(Warn, "larp::run",
+             "hook: none for the ray-tracing structure builder: its structure memory's functions are not detoured");
+    return std::nullopt;
+  }
+  uptr console_prebuild = 0;
+  for (const auto& [symbol, entry] : imports) {
+    const Result<std::optional<uptr>> original = image.hook_import(kBvhDll, symbol, entry);
+    if (!original) return std::format("hooking the import {}: {}", symbol, why(original.error()));
+    if (symbol == kPrebuild) console_prebuild = original->value_or(0);
+    log_text(Level::Debug, "larp::run", std::format("hook: {} (host ray tracing)", symbol));
+  }
+  larp_rs_bvh_now_hooked(console_prebuild);
+#else
+  LARP_LOG(Warn, "larp::run",
+           "hook: none for the ray-tracing structure builder: this build's GPU layer has no ray tracing (LARP_RUST_GPU)");
+#endif
+  return std::nullopt;
+}
+
+std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
+                                [[maybe_unused]] const loader::LoadedImage& image,
+                                [[maybe_unused]] UpscalerMode upscaler_mode,
+                                [[maybe_unused]] CameraSource camera_source) {
+#if defined(LARP_RUST_GPU)
+  if (!larp_rs_dlss_wanted()) return std::nullopt;
+  const game::hooks::Hooks* const build = game::hooks::hooks(blake3_hex);
+  if (build == nullptr || !build->upscaler_mode) {
+    dlss_not_used("no hooks for this build (the upscaler's pick)");
+    return std::nullopt;
+  }
+  // dlss::create_context, destroy_context, query, dispatch.
+  uintptr_t f[4] = {};
+  larp_rs_dlss_ffx_functions(f);
+  const std::array<std::pair<std::string_view, uptr>, 4> imports = {{
+      {"ffxCreateContext", f[0]},
+      {"ffxDestroyContext", f[1]},
+      {"ffxDispatch", f[3]},
+      {"ffxQuery", f[2]},
+  }};
+  for (const auto& import : imports) {
+    if (!image.bound_import(kFfxDll, import.first)) {
+      dlss_not_used(std::format("no import {}", import.first));
+      return std::nullopt;
+    }
+  }
+  // Not in the Rust, whose detour is always there to try: without the
+  // pick's detour the FidelityFX path is never taken, so nothing is readied.
+  if (upscaler_mode == nullptr) {
+    dlss_not_used("the upscaler pick's detour is not in this build");
+    return std::nullopt;
+  }
+  // Each upscaler readied by itself: one missing leaves the other.
+  bool ready = false;
+  constexpr std::pair<u32, std::string_view> kUpscalers[] = {{1, "DLSS"}, {2, "FSR"}};
+  for (u32 which = 0; which < 2; ++which) {
+    const auto& [upscaler, name] = kUpscalers[which];
+    bool ok = false;
+    const std::string line =
+        text_from([&](uint8_t* buf, usize cap) { return larp_rs_upscaler_prepare(which, &ok, buf, cap); });
+    if (ok) {
+      say("dlss           {}: {}", name, line);
+      ready = true;
+    } else {
+      say("dlss           {} not there: {}", name, line);
+      larp_rs_dlss_missing(upscaler, reinterpret_cast<const uint8_t*>(line.data()), line.size());
+    }
+  }
+  if (!ready) {
+    dlss_not_used("neither DLSS nor FSR is there");
+    return std::nullopt;
+  }
+  // The imports first: only the FidelityFX path calls them, and it is not
+  // taken until the pick is detoured. The console's FidelityFX code is never
+  // called.
+  for (const auto& [symbol, entry] : imports) {
+    const Result<std::optional<uptr>> original = image.hook_import(kFfxDll, symbol, entry);
+    if (!original) return std::format("hooking the import {}: {}", symbol, why(original.error()));
+    log_text(Level::Debug, "larp::run", std::format("hook: {} (LARP_UPSCALER)", symbol));
+  }
+  if (upscaler_mode(image.base(), *build->upscaler_mode)) {
+    // Frame generation goes by the upscaler dispatch's inputs.
+    if (camera_source != nullptr) (void)camera_source(blake3_hex, image.base());
+    // Each generator's answer: DLSS's where Streamline is set up, AMD's
+    // where its runtime loads.
+    const std::string lines = text_from([](uint8_t* buf, usize cap) { return larp_rs_dlssfg_prepare(buf, cap); });
+    for (usize at = 0; at <= lines.size();) {
+      const usize end = std::min(lines.find('\n', at), lines.size());
+      if (end > at) say("dlss           {}", std::string_view(lines).substr(at, end - at));
+      at = end + 1;
+    }
+  }
+#endif
+  return std::nullopt;
+}
+
+}  // namespace larp::app::imports

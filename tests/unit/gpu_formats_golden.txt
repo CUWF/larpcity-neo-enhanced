@@ -1,0 +1,2300 @@
+fmt 0 - 0 0
+fmt 1 16/1 1 1
+fmt 2 16/1 2 1
+fmt 3 16/1 3 1
+fmt 4 16/1 4 1
+fmt 5 12/1 5 5
+fmt 6 12/1 6 5
+fmt 7 12/1 7 5
+fmt 8 12/1 8 5
+fmt 9 8/1 9 9
+fmt 10 8/1 10 9
+fmt 11 8/1 11 9
+fmt 12 8/1 12 9
+fmt 13 8/1 13 9
+fmt 14 8/1 14 9
+fmt 15 8/1 15 15
+fmt 16 8/1 16 15
+fmt 17 8/1 17 15
+fmt 18 8/1 18 15
+fmt 19 8/1 19 19
+fmt 20 8/1 20 19
+fmt 21 8/1 21 19
+fmt 22 8/1 22 19
+fmt 23 4/1 23 23
+fmt 24 4/1 24 23
+fmt 25 4/1 25 23
+fmt 26 4/1 26 26
+fmt 27 4/1 27 27
+fmt 28 4/1 28 27
+fmt 29 4/1 29 27
+fmt 30 4/1 30 27
+fmt 31 4/1 31 27
+fmt 32 4/1 32 27
+fmt 33 4/1 33 33
+fmt 34 4/1 34 33
+fmt 35 4/1 35 33
+fmt 36 4/1 36 33
+fmt 37 4/1 37 33
+fmt 38 4/1 38 33
+fmt 39 4/1 39 39
+fmt 40 4/1 40 39
+fmt 41 4/1 41 39
+fmt 42 4/1 42 39
+fmt 43 4/1 43 39
+fmt 44 4/1 44 44
+fmt 45 4/1 45 44
+fmt 46 4/1 46 44
+fmt 47 4/1 47 44
+fmt 48 2/1 48 48
+fmt 49 2/1 49 48
+fmt 50 2/1 50 48
+fmt 51 2/1 51 48
+fmt 52 2/1 52 48
+fmt 53 2/1 53 53
+fmt 54 2/1 54 53
+fmt 55 2/1 55 53
+fmt 56 2/1 56 53
+fmt 57 2/1 57 53
+fmt 58 2/1 58 53
+fmt 59 2/1 59 53
+fmt 60 1/1 60 60
+fmt 61 1/1 61 60
+fmt 62 1/1 62 60
+fmt 63 1/1 63 60
+fmt 64 1/1 64 60
+fmt 65 1/1 65 60
+fmt 66 - 66 66
+fmt 67 4/1 67 67
+fmt 68 2/1 68 68
+fmt 69 2/1 69 69
+fmt 70 8/4 70 70
+fmt 71 8/4 71 70
+fmt 72 8/4 72 70
+fmt 73 16/4 73 73
+fmt 74 16/4 74 73
+fmt 75 16/4 75 73
+fmt 76 16/4 76 76
+fmt 77 16/4 77 76
+fmt 78 16/4 78 76
+fmt 79 8/4 79 79
+fmt 80 8/4 80 79
+fmt 81 8/4 81 79
+fmt 82 16/4 82 82
+fmt 83 16/4 83 82
+fmt 84 16/4 84 82
+fmt 85 2/1 85 85
+fmt 86 2/1 86 86
+fmt 87 4/1 87 90
+fmt 88 4/1 88 92
+fmt 89 4/1 89 89
+fmt 90 4/1 90 90
+fmt 91 4/1 91 90
+fmt 92 4/1 92 92
+fmt 93 4/1 93 92
+fmt 94 16/4 94 94
+fmt 95 16/4 95 94
+fmt 96 16/4 96 94
+fmt 97 16/4 97 97
+fmt 98 16/4 98 97
+fmt 99 16/4 99 97
+fmt 100 - 100 100
+fmt 101 - 101 101
+fmt 102 - 102 102
+fmt 103 - 103 103
+fmt 104 - 104 104
+fmt 105 - 105 105
+fmt 106 - 106 106
+fmt 107 - 107 107
+fmt 108 - 108 108
+fmt 109 - 109 109
+fmt 110 - 110 110
+fmt 111 - 111 111
+fmt 112 - 112 112
+fmt 113 - 113 113
+fmt 114 - 114 114
+fmt 115 2/1 115 115
+fmt 116 4/1 116 116
+fmt 117 4/1 117 117
+fmt 118 3/1 45 118
+fmt 119 3/1 46 119
+fmt 120 3/1 47 120
+fmt 121 - 121 121
+fmt 122 - 122 122
+fmt 123 - 123 123
+fmt 124 - 124 124
+fmt 125 - 125 125
+fmt 126 - 126 126
+fmt 127 - 127 127
+fmt 128 - 128 128
+fmt 129 - 129 129
+fmt 130 - 130 130
+fmt 131 - 131 131
+fmt 132 - 132 132
+fmt 133 - 133 133
+fmt 134 - 134 134
+fmt 135 - 135 135
+fmt 136 - 136 136
+fmt 137 - 137 137
+fmt 138 - 138 138
+fmt 139 - 139 139
+fmt 140 - 140 140
+fmt 141 - 141 141
+fmt 142 - 142 142
+fmt 143 - 143 143
+fmt 144 - 144 144
+fmt 145 - 145 145
+fmt 146 - 146 146
+fmt 147 - 147 147
+fmt 148 - 148 148
+fmt 149 - 149 149
+fmt 150 - 150 150
+fmt 151 - 151 151
+fmt 152 - 152 152
+fmt 153 - 153 153
+fmt 154 - 154 154
+fmt 155 - 155 155
+fmt 156 - 156 156
+fmt 157 - 157 157
+fmt 158 - 158 158
+fmt 159 - 159 159
+fmt 160 - 160 160
+fmt 161 - 161 161
+fmt 162 - 162 162
+fmt 163 - 163 163
+fmt 164 - 164 164
+fmt 165 - 165 165
+fmt 166 - 166 166
+fmt 167 - 167 167
+fmt 168 - 168 168
+fmt 169 - 169 169
+fmt 170 - 170 170
+fmt 171 - 171 171
+fmt 172 - 172 172
+fmt 173 - 173 173
+fmt 174 - 174 174
+fmt 175 - 175 175
+fmt 176 - 176 176
+fmt 177 - 177 177
+fmt 178 - 178 178
+fmt 179 - 179 179
+fmt 180 - 180 180
+fmt 181 - 181 181
+fmt 182 - 182 182
+fmt 183 - 183 183
+fmt 184 - 184 184
+fmt 185 - 185 185
+fmt 186 - 186 186
+fmt 187 - 187 187
+fmt 188 - 188 188
+fmt 189 4/1 189 189
+fmt 190 1/1 190 190
+fmt 191 4/1 191 191
+fmt 192 - 192 192
+fmt 193 - 193 193
+fmt 194 - 194 194
+fmt 195 - 195 195
+fmt 196 - 196 196
+fmt 197 - 197 197
+fmt 198 - 198 198
+fmt 199 - 199 199
+fmt 200 - 200 200
+fmt 201 - 201 201
+fmt 202 - 202 202
+fmt 203 - 203 203
+fmt 204 - 204 204
+fmt 205 - 205 205
+fmt 206 - 206 206
+fmt 207 - 207 207
+fmt 208 - 208 208
+fmt 209 - 209 209
+fmt 210 - 210 210
+fmt 211 - 211 211
+fmt 212 - 212 212
+fmt 213 - 213 213
+fmt 214 - 214 214
+fmt 215 - 215 215
+fmt 216 - 216 216
+fmt 217 - 217 217
+fmt 218 - 218 218
+fmt 219 - 219 219
+fmt 220 - 220 220
+fmt 221 - 221 221
+fmt 222 - 222 222
+fmt 223 - 223 223
+fmt 224 - 224 224
+fmt 225 - 225 225
+fmt 226 - 226 226
+fmt 227 - 227 227
+fmt 228 - 228 228
+fmt 229 - 229 229
+fmt 230 - 230 230
+fmt 231 - 231 231
+fmt 232 - 232 232
+fmt 233 - 233 233
+fmt 234 - 234 234
+fmt 235 - 235 235
+fmt 236 - 236 236
+fmt 237 - 237 237
+fmt 238 - 238 238
+fmt 239 - 239 239
+fmt 240 - 240 240
+fmt 241 - 241 241
+fmt 242 - 242 242
+fmt 243 - 243 243
+fmt 244 - 244 244
+fmt 245 - 245 245
+fmt 246 - 246 246
+fmt 247 - 247 247
+fmt 248 - 248 248
+fmt 249 - 249 249
+fmt 250 - 250 250
+fmt 251 - 251 251
+fmt 252 - 252 252
+fmt 253 - 253 253
+fmt 254 - 254 254
+fmt 255 - 255 255
+fmt 256 - 256 256
+fmt 257 - 257 257
+fmt 258 - 258 258
+fmt 259 - 259 259
+fmt 260 - 260 260
+fmt 261 - 261 261
+fmt 262 - 262 262
+fmt 263 - 263 263
+fmt 264 - 264 264
+fmt 265 - 265 265
+fmt 266 - 266 266
+fmt 267 - 267 267
+fmt 268 - 268 268
+fmt 269 - 269 269
+fmt 270 - 270 270
+fmt 271 - 271 271
+fmt 272 - 272 272
+fmt 273 - 273 273
+fmt 274 - 274 274
+fmt 275 - 275 275
+fmt 276 - 276 276
+fmt 277 - 277 277
+fmt 278 - 278 278
+fmt 279 - 279 279
+fmt 280 - 280 280
+fmt 281 - 281 281
+fmt 282 - 282 282
+fmt 283 - 283 283
+fmt 284 - 284 284
+fmt 285 - 285 285
+fmt 286 - 286 286
+fmt 287 - 287 287
+fmt 288 - 288 288
+fmt 289 - 289 289
+fmt 290 - 290 290
+fmt 291 - 291 291
+fmt 292 - 292 292
+fmt 293 - 293 293
+fmt 294 - 294 294
+fmt 295 - 295 295
+fmt 296 - 296 296
+fmt 297 - 297 297
+fmt 298 - 298 298
+fmt 299 - 299 299
+mip 0 12
+mip 1 59
+mip 2 18
+mip 3 8
+mip 4 17
+mip 5 5
+mip 6 46
+mip 7 2
+mip 8 6
+mip 9 12
+mip 10 47
+mip 11 2
+mip 12 8
+mip 13 10
+mip 14 38
+mip 15 26
+mip 16 1
+mip 17 49
+mip 18 13
+mip 19 14
+mip 20 60
+mip 21 3
+mip 22 19
+mip 23 3
+mip 24 19
+mip 25 8
+mip 26 2
+mip 27 1
+mip 28 16
+mip 29 8
+mip 30 6
+mip 31 3
+mip 32 13
+mip 33 5
+mip 34 13
+mip 35 7
+mip 36 9
+mip 37 15
+mip 38 9
+mip 39 6
+mip 40 11
+mip 41 16
+mip 42 7
+mip 43 11
+mip 44 36
+mip 45 48
+mip 46 30
+mip 47 8
+mip 48 42
+mip 49 7
+mip 50 7
+mip 51 6
+mip 52 7
+mip 53 1
+mip 54 17
+mip 55 16
+mip 56 11
+mip 57 49
+mip 58 61
+mip 59 8
+mip 60 39
+mip 61 15
+mip 62 3
+mip 63 13
+mip 64 17
+mip 65 8
+mip 66 17
+mip 67 15
+mip 68 9
+mip 69 10
+mip 70 16
+mip 71 36
+mip 72 43
+mip 73 8
+mip 74 64
+mip 75 47
+mip 76 10
+mip 77 41
+mip 78 34
+mip 79 3
+mip 80 4
+mip 81 54
+mip 82 2
+mip 83 37
+mip 84 12
+mip 85 5
+mip 86 60
+mip 87 3
+mip 88 5
+mip 89 1
+mip 90 32
+mip 91 6
+mip 92 29
+mip 93 7
+mip 94 37
+mip 95 34
+mip 96 63
+mip 97 11
+mip 98 15
+mip 99 8
+mip 100 17
+mip 101 56
+mip 102 5
+mip 103 12
+mip 104 4
+mip 105 6
+mip 106 19
+mip 107 51
+mip 108 32
+mip 109 16
+mip 110 46
+mip 111 1
+mip 112 13
+mip 113 3
+mip 114 39
+mip 115 7
+mip 116 18
+mip 117 11
+mip 118 21
+mip 119 44
+mip 120 14
+mip 121 8
+mip 122 44
+mip 123 3
+mip 124 15
+mip 125 63
+mip 126 61
+mip 127 9
+mip 128 29
+mip 129 16
+mip 130 16
+mip 131 4
+mip 132 3
+mip 133 4
+mip 134 15
+mip 135 4
+mip 136 17
+mip 137 13
+mip 138 61
+mip 139 13
+mip 140 14
+mip 141 19
+mip 142 35
+mip 143 5
+mip 144 8
+mip 145 23
+mip 146 32
+mip 147 38
+mip 148 14
+mip 149 8
+mip 150 33
+mip 151 45
+mip 152 10
+mip 153 16
+mip 154 44
+mip 155 44
+mip 156 51
+mip 157 10
+mip 158 14
+mip 159 1
+mip 160 28
+mip 161 10
+mip 162 14
+mip 163 15
+mip 164 13
+mip 165 12
+mip 166 47
+mip 167 18
+mip 168 12
+mip 169 60
+mip 170 17
+mip 171 15
+mip 172 47
+mip 173 10
+mip 174 7
+mip 175 16
+mip 176 55
+mip 177 16
+mip 178 12
+mip 179 7
+mip 180 21
+mip 181 1
+mip 182 38
+mip 183 12
+mip 184 32
+mip 185 12
+mip 186 45
+mip 187 18
+mip 188 38
+mip 189 5
+mip 190 17
+mip 191 5
+mip 192 6
+mip 193 16
+mip 194 38
+mip 195 36
+mip 196 38
+mip 197 5
+mip 198 6
+mip 199 7
+mip 200 19
+mip 201 33
+mip 202 29
+mip 203 12
+mip 204 57
+mip 205 4
+mip 206 3
+mip 207 12
+mip 208 49
+mip 209 6
+mip 210 14
+mip 211 16
+mip 212 33
+mip 213 18
+mip 214 45
+mip 215 34
+mip 216 6
+mip 217 4
+mip 218 14
+mip 219 14
+mip 220 37
+mip 221 8
+mip 222 35
+mip 223 50
+mip 224 1
+mip 225 2
+mip 226 16
+mip 227 2
+mip 228 55
+mip 229 9
+mip 230 6
+mip 231 25
+mip 232 9
+mip 233 9
+mip 234 8
+mip 235 15
+mip 236 62
+mip 237 44
+mip 238 18
+mip 239 19
+mip 240 8
+mip 241 42
+mip 242 8
+mip 243 19
+mip 244 55
+mip 245 17
+mip 246 14
+mip 247 54
+mip 248 32
+mip 249 32
+mip 250 11
+mip 251 44
+mip 252 17
+mip 253 39
+mip 254 55
+mip 255 41
+mip 256 30
+mip 257 1
+mip 258 29
+mip 259 4
+mip 260 5
+mip 261 9
+mip 262 5
+mip 263 6
+mip 264 14
+mip 265 56
+mip 266 2
+mip 267 37
+mip 268 1
+mip 269 7
+mip 270 49
+mip 271 48
+mip 272 58
+mip 273 15
+mip 274 5
+mip 275 40
+mip 276 21
+mip 277 17
+mip 278 64
+mip 279 13
+mip 280 35
+mip 281 9
+mip 282 49
+mip 283 10
+mip 284 8
+mip 285 25
+mip 286 16
+mip 287 57
+mip 288 35
+mip 289 2
+mip 290 5
+mip 291 19
+mip 292 17
+mip 293 43
+mip 294 17
+mip 295 12
+mip 296 28
+mip 297 25
+mip 298 12
+mip 299 13
+mip 300 3
+mip 301 54
+mip 302 45
+mip 303 1
+mip 304 12
+mip 305 13
+mip 306 15
+mip 307 18
+mip 308 5
+mip 309 8
+mip 310 4
+mip 311 2
+mip 312 10
+mip 313 14
+mip 314 7
+mip 315 14
+mip 316 38
+mip 317 18
+mip 318 11
+mip 319 5
+mip 320 21
+mip 321 13
+mip 322 38
+mip 323 37
+mip 324 33
+mip 325 32
+mip 326 36
+mip 327 33
+mip 328 18
+mip 329 2
+mip 330 10
+mip 331 37
+mip 332 4
+mip 333 18
+mip 334 5
+mip 335 3
+mip 336 55
+mip 337 7
+mip 338 8
+mip 339 54
+mip 340 64
+mip 341 11
+mip 342 24
+mip 343 9
+mip 344 1
+mip 345 10
+mip 346 58
+mip 347 13
+mip 348 8
+mip 349 11
+mip 350 8
+mip 351 5
+mip 352 57
+mip 353 1
+mip 354 18
+mip 355 10
+mip 356 55
+mip 357 44
+mip 358 46
+mip 359 12
+mip 360 55
+mip 361 7
+mip 362 56
+mip 363 1
+mip 364 4
+mip 365 18
+mip 366 56
+mip 367 20
+mip 368 36
+mip 369 4
+mip 370 17
+mip 371 1
+mip 372 58
+mip 373 28
+mip 374 38
+mip 375 5
+mip 376 45
+mip 377 20
+mip 378 27
+mip 379 7
+mip 380 13
+mip 381 54
+mip 382 8
+mip 383 1
+mip 384 44
+mip 385 29
+mip 386 52
+mip 387 34
+mip 388 22
+mip 389 3
+mip 390 23
+mip 391 7
+mip 392 20
+mip 393 11
+mip 394 47
+mip 395 29
+mip 396 6
+mip 397 60
+mip 398 52
+mip 399 23
+mip 400 15
+mip 401 38
+mip 402 60
+mip 403 8
+mip 404 19
+mip 405 1
+mip 406 19
+mip 407 8
+mip 408 57
+mip 409 31
+mip 410 7
+mip 411 22
+mip 412 6
+mip 413 28
+mip 414 5
+mip 415 7
+mip 416 54
+mip 417 19
+mip 418 40
+mip 419 11
+mip 420 32
+mip 421 29
+mip 422 56
+mip 423 10
+mip 424 6
+mip 425 29
+mip 426 9
+mip 427 7
+mip 428 47
+mip 429 4
+mip 430 1
+mip 431 3
+mip 432 62
+mip 433 35
+mip 434 15
+mip 435 15
+mip 436 57
+mip 437 60
+mip 438 8
+mip 439 11
+mip 440 55
+mip 441 17
+mip 442 13
+mip 443 17
+mip 444 8
+mip 445 53
+mip 446 5
+mip 447 18
+mip 448 6
+mip 449 11
+mip 450 55
+mip 451 8
+mip 452 16
+mip 453 14
+mip 454 27
+mip 455 14
+mip 456 5
+mip 457 16
+mip 458 9
+mip 459 60
+mip 460 9
+mip 461 46
+mip 462 17
+mip 463 35
+mip 464 9
+mip 465 2
+mip 466 18
+mip 467 13
+mip 468 15
+mip 469 40
+mip 470 10
+mip 471 4
+mip 472 60
+mip 473 54
+mip 474 13
+mip 475 23
+mip 476 22
+mip 477 41
+mip 478 60
+mip 479 29
+mip 480 18
+mip 481 18
+mip 482 14
+mip 483 5
+mip 484 5
+mip 485 19
+mip 486 15
+mip 487 41
+mip 488 15
+mip 489 10
+mip 490 3
+mip 491 57
+mip 492 15
+mip 493 4
+mip 494 3
+mip 495 13
+mip 496 34
+mip 497 35
+mip 498 8
+mip 499 6
+mip 500 16
+mip 501 35
+mip 502 19
+mip 503 12
+mip 504 55
+mip 505 60
+mip 506 57
+mip 507 18
+mip 508 6
+mip 509 7
+mip 510 4
+mip 511 17
+mip 512 46
+mip 513 8
+mip 514 59
+mip 515 42
+mip 516 5
+mip 517 43
+mip 518 6
+mip 519 35
+mip 520 47
+mip 521 15
+mip 522 7
+mip 523 6
+mip 524 1
+mip 525 2
+mip 526 16
+mip 527 48
+mip 528 11
+mip 529 7
+mip 530 16
+mip 531 26
+mip 532 16
+mip 533 42
+mip 534 44
+mip 535 53
+mip 536 9
+mip 537 6
+mip 538 44
+mip 539 36
+mip 540 21
+mip 541 47
+mip 542 14
+mip 543 15
+mip 544 3
+mip 545 2
+mip 546 40
+mip 547 1
+mip 548 18
+mip 549 4
+mip 550 9
+mip 551 14
+mip 552 5
+mip 553 49
+mip 554 6
+mip 555 43
+mip 556 44
+mip 557 5
+mip 558 6
+mip 559 19
+mip 560 6
+mip 561 4
+mip 562 28
+mip 563 12
+mip 564 18
+mip 565 17
+mip 566 18
+mip 567 12
+mip 568 46
+mip 569 8
+mip 570 18
+mip 571 11
+mip 572 12
+mip 573 25
+mip 574 19
+mip 575 42
+mip 576 29
+mip 577 4
+mip 578 7
+mip 579 28
+mip 580 2
+mip 581 63
+mip 582 15
+mip 583 12
+mip 584 1
+mip 585 7
+mip 586 15
+mip 587 17
+mip 588 1
+mip 589 12
+mip 590 28
+mip 591 35
+mip 592 57
+mip 593 21
+mip 594 8
+mip 595 13
+mip 596 8
+mip 597 14
+mip 598 19
+mip 599 12
+mip 600 8
+mip 601 12
+mip 602 14
+mip 603 13
+mip 604 4
+mip 605 13
+mip 606 2
+mip 607 21
+mip 608 30
+mip 609 6
+mip 610 22
+mip 611 1
+mip 612 60
+mip 613 39
+mip 614 43
+mip 615 9
+mip 616 44
+mip 617 1
+mip 618 3
+mip 619 50
+mip 620 13
+mip 621 2
+mip 622 15
+mip 623 4
+mip 624 6
+mip 625 6
+mip 626 12
+mip 627 9
+mip 628 7
+mip 629 15
+mip 630 34
+mip 631 60
+mip 632 15
+mip 633 5
+mip 634 1
+mip 635 18
+mip 636 4
+mip 637 10
+mip 638 20
+mip 639 50
+mip 640 13
+mip 641 20
+mip 642 13
+mip 643 14
+mip 644 1
+mip 645 38
+mip 646 16
+mip 647 15
+mip 648 2
+mip 649 16
+mip 650 3
+mip 651 47
+mip 652 13
+mip 653 13
+mip 654 16
+mip 655 7
+mip 656 3
+mip 657 11
+mip 658 54
+mip 659 64
+mip 660 58
+mip 661 15
+mip 662 17
+mip 663 14
+mip 664 54
+mip 665 11
+mip 666 13
+mip 667 11
+mip 668 4
+mip 669 6
+mip 670 54
+mip 671 9
+mip 672 27
+mip 673 26
+mip 674 30
+mip 675 3
+mip 676 34
+mip 677 13
+mip 678 17
+mip 679 58
+mip 680 44
+mip 681 57
+mip 682 2
+mip 683 6
+mip 684 12
+mip 685 9
+mip 686 20
+mip 687 17
+mip 688 44
+mip 689 3
+mip 690 24
+mip 691 26
+mip 692 33
+mip 693 57
+mip 694 44
+mip 695 28
+mip 696 47
+mip 697 4
+mip 698 17
+mip 699 39
+mip 700 6
+mip 701 4
+mip 702 9
+mip 703 38
+mip 704 10
+mip 705 8
+mip 706 48
+mip 707 8
+mip 708 38
+mip 709 39
+mip 710 16
+mip 711 2
+mip 712 11
+mip 713 6
+mip 714 17
+mip 715 14
+mip 716 38
+mip 717 28
+mip 718 7
+mip 719 17
+mip 720 19
+mip 721 12
+mip 722 31
+mip 723 1
+mip 724 55
+mip 725 41
+mip 726 17
+mip 727 11
+mip 728 38
+mip 729 13
+mip 730 9
+mip 731 61
+mip 732 30
+mip 733 19
+mip 734 4
+mip 735 17
+mip 736 14
+mip 737 3
+mip 738 8
+mip 739 57
+mip 740 8
+mip 741 2
+mip 742 1
+mip 743 7
+mip 744 18
+mip 745 31
+mip 746 3
+mip 747 7
+mip 748 55
+mip 749 54
+mip 750 12
+mip 751 14
+mip 752 18
+mip 753 31
+mip 754 12
+mip 755 8
+mip 756 10
+mip 757 10
+mip 758 11
+mip 759 45
+mip 760 37
+mip 761 3
+mip 762 5
+mip 763 8
+mip 764 19
+mip 765 27
+mip 766 5
+mip 767 29
+mip 768 1
+mip 769 38
+mip 770 49
+mip 771 5
+mip 772 6
+mip 773 17
+mip 774 22
+mip 775 59
+mip 776 4
+mip 777 53
+mip 778 46
+mip 779 56
+mip 780 14
+mip 781 32
+mip 782 39
+mip 783 5
+mip 784 22
+mip 785 29
+mip 786 17
+mip 787 5
+mip 788 35
+mip 789 58
+mip 790 24
+mip 791 3
+mip 792 5
+mip 793 16
+mip 794 23
+mip 795 16
+mip 796 12
+mip 797 18
+mip 798 4
+mip 799 59
+mip 800 19
+mip 801 16
+mip 802 17
+mip 803 3
+mip 804 31
+mip 805 8
+mip 806 2
+mip 807 2
+mip 808 17
+mip 809 10
+mip 810 44
+mip 811 16
+mip 812 8
+mip 813 47
+mip 814 8
+mip 815 14
+mip 816 8
+mip 817 31
+mip 818 11
+mip 819 13
+mip 820 9
+mip 821 59
+mip 822 17
+mip 823 14
+mip 824 61
+mip 825 10
+mip 826 3
+mip 827 6
+mip 828 16
+mip 829 47
+mip 830 22
+mip 831 58
+mip 832 17
+mip 833 26
+mip 834 10
+mip 835 11
+mip 836 34
+mip 837 10
+mip 838 42
+mip 839 10
+mip 840 11
+mip 841 7
+mip 842 1
+mip 843 28
+mip 844 4
+mip 845 7
+mip 846 11
+mip 847 38
+mip 848 8
+mip 849 19
+mip 850 14
+mip 851 5
+mip 852 53
+mip 853 7
+mip 854 18
+mip 855 17
+mip 856 51
+mip 857 30
+mip 858 6
+mip 859 7
+mip 860 3
+mip 861 13
+mip 862 46
+mip 863 14
+mip 864 20
+mip 865 14
+mip 866 16
+mip 867 7
+mip 868 3
+mip 869 13
+mip 870 16
+mip 871 4
+mip 872 18
+mip 873 5
+mip 874 1
+mip 875 50
+mip 876 12
+mip 877 18
+mip 878 34
+mip 879 63
+mip 880 36
+mip 881 47
+mip 882 10
+mip 883 9
+mip 884 14
+mip 885 43
+mip 886 12
+mip 887 10
+mip 888 20
+mip 889 7
+mip 890 8
+mip 891 59
+mip 892 41
+mip 893 12
+mip 894 18
+mip 895 3
+mip 896 32
+mip 897 16
+mip 898 57
+mip 899 21
+mip 900 61
+mip 901 30
+mip 902 18
+mip 903 7
+mip 904 10
+mip 905 16
+mip 906 16
+mip 907 33
+mip 908 47
+mip 909 19
+mip 910 44
+mip 911 23
+mip 912 44
+mip 913 49
+mip 914 9
+mip 915 7
+mip 916 1
+mip 917 61
+mip 918 63
+mip 919 26
+mip 920 12
+mip 921 8
+mip 922 20
+mip 923 45
+mip 924 16
+mip 925 59
+mip 926 28
+mip 927 57
+mip 928 6
+mip 929 13
+mip 930 32
+mip 931 12
+mip 932 4
+mip 933 42
+mip 934 16
+mip 935 11
+mip 936 34
+mip 937 31
+mip 938 30
+mip 939 15
+mip 940 4
+mip 941 51
+mip 942 3
+mip 943 29
+mip 944 17
+mip 945 33
+mip 946 23
+mip 947 9
+mip 948 4
+mip 949 9
+mip 950 5
+mip 951 6
+mip 952 8
+mip 953 54
+mip 954 27
+mip 955 16
+mip 956 15
+mip 957 3
+mip 958 48
+mip 959 14
+mip 960 16
+mip 961 8
+mip 962 39
+mip 963 1
+mip 964 18
+mip 965 1
+mip 966 29
+mip 967 17
+mip 968 30
+mip 969 37
+mip 970 6
+mip 971 36
+mip 972 12
+mip 973 40
+mip 974 20
+mip 975 11
+mip 976 17
+mip 977 8
+mip 978 13
+mip 979 9
+mip 980 45
+mip 981 6
+mip 982 29
+mip 983 18
+mip 984 19
+mip 985 7
+mip 986 16
+mip 987 19
+mip 988 2
+mip 989 46
+mip 990 1
+mip 991 11
+mip 992 12
+mip 993 11
+mip 994 52
+mip 995 12
+mip 996 18
+mip 997 17
+mip 998 11
+mip 999 21
+mip 1000 5
+mip 1001 60
+mip 1002 55
+mip 1003 8
+mip 1004 17
+mip 1005 27
+mip 1006 5
+mip 1007 29
+mip 1008 15
+mip 1009 8
+mip 1010 2
+mip 1011 13
+mip 1012 12
+mip 1013 6
+mip 1014 1
+mip 1015 44
+mip 1016 18
+mip 1017 63
+mip 1018 26
+mip 1019 28
+mip 1020 10
+mip 1021 2
+mip 1022 10
+mip 1023 15
+mip 1024 45
+mip 1025 5
+mip 1026 24
+mip 1027 6
+mip 1028 7
+mip 1029 49
+mip 1030 55
+mip 1031 17
+mip 1032 12
+mip 1033 27
+mip 1034 18
+mip 1035 2
+mip 1036 34
+mip 1037 13
+mip 1038 14
+mip 1039 5
+mip 1040 26
+mip 1041 19
+mip 1042 47
+mip 1043 50
+mip 1044 50
+mip 1045 8
+mip 1046 13
+mip 1047 11
+mip 1048 3
+mip 1049 10
+mip 1050 4
+mip 1051 4
+mip 1052 64
+mip 1053 1
+mip 1054 7
+mip 1055 64
+mip 1056 19
+mip 1057 49
+mip 1058 19
+mip 1059 3
+mip 1060 26
+mip 1061 5
+mip 1062 6
+mip 1063 29
+mip 1064 8
+mip 1065 17
+mip 1066 18
+mip 1067 53
+mip 1068 62
+mip 1069 5
+mip 1070 24
+mip 1071 52
+mip 1072 51
+mip 1073 12
+mip 1074 15
+mip 1075 24
+mip 1076 13
+mip 1077 57
+mip 1078 4
+mip 1079 14
+mip 1080 15
+mip 1081 58
+mip 1082 13
+mip 1083 3
+mip 1084 54
+mip 1085 18
+mip 1086 17
+mip 1087 46
+mip 1088 35
+mip 1089 11
+mip 1090 2
+mip 1091 1
+mip 1092 15
+mip 1093 62
+mip 1094 7
+mip 1095 1
+mip 1096 1
+mip 1097 15
+mip 1098 4
+mip 1099 11
+mip 1100 22
+mip 1101 49
+mip 1102 12
+mip 1103 46
+mip 1104 15
+mip 1105 12
+mip 1106 4
+mip 1107 10
+mip 1108 6
+mip 1109 4
+mip 1110 18
+mip 1111 41
+mip 1112 19
+mip 1113 36
+mip 1114 39
+mip 1115 11
+mip 1116 2
+mip 1117 12
+mip 1118 40
+mip 1119 31
+mip 1120 54
+mip 1121 2
+mip 1122 3
+mip 1123 18
+mip 1124 19
+mip 1125 34
+mip 1126 9
+mip 1127 48
+mip 1128 19
+mip 1129 6
+mip 1130 6
+mip 1131 34
+mip 1132 8
+mip 1133 61
+mip 1134 17
+mip 1135 43
+mip 1136 15
+mip 1137 9
+mip 1138 6
+mip 1139 50
+mip 1140 34
+mip 1141 44
+mip 1142 43
+mip 1143 18
+mip 1144 19
+mip 1145 19
+mip 1146 35
+mip 1147 46
+mip 1148 3
+mip 1149 16
+mip 1150 8
+mip 1151 16
+mip 1152 4
+mip 1153 17
+mip 1154 24
+mip 1155 3
+mip 1156 22
+mip 1157 17
+mip 1158 32
+mip 1159 60
+mip 1160 5
+mip 1161 2
+mip 1162 1
+mip 1163 11
+mip 1164 13
+mip 1165 54
+mip 1166 2
+mip 1167 50
+mip 1168 3
+mip 1169 27
+mip 1170 12
+mip 1171 64
+mip 1172 1
+mip 1173 55
+mip 1174 50
+mip 1175 17
+mip 1176 5
+mip 1177 18
+mip 1178 11
+mip 1179 20
+mip 1180 19
+mip 1181 58
+mip 1182 4
+mip 1183 33
+mip 1184 35
+mip 1185 48
+mip 1186 12
+mip 1187 50
+mip 1188 64
+mip 1189 3
+mip 1190 9
+mip 1191 22
+mip 1192 50
+mip 1193 16
+mip 1194 14
+mip 1195 3
+mip 1196 3
+mip 1197 57
+mip 1198 17
+mip 1199 12
+mip 1200 11
+mip 1201 13
+mip 1202 18
+mip 1203 53
+mip 1204 55
+mip 1205 14
+mip 1206 33
+mip 1207 16
+mip 1208 47
+mip 1209 8
+mip 1210 52
+mip 1211 32
+mip 1212 55
+mip 1213 19
+mip 1214 13
+mip 1215 7
+mip 1216 17
+mip 1217 7
+mip 1218 19
+mip 1219 6
+mip 1220 4
+mip 1221 30
+mip 1222 2
+mip 1223 60
+mip 1224 18
+mip 1225 19
+mip 1226 23
+mip 1227 59
+mip 1228 13
+mip 1229 33
+mip 1230 12
+mip 1231 4
+mip 1232 6
+mip 1233 8
+mip 1234 17
+mip 1235 63
+mip 1236 17
+mip 1237 16
+mip 1238 6
+mip 1239 12
+mip 1240 13
+mip 1241 26
+mip 1242 10
+mip 1243 17
+mip 1244 19
+mip 1245 60
+mip 1246 13
+mip 1247 21
+mip 1248 25
+mip 1249 45
+mip 1250 32
+mip 1251 10
+mip 1252 28
+mip 1253 42
+mip 1254 1
+mip 1255 4
+mip 1256 5
+mip 1257 5
+mip 1258 1
+mip 1259 58
+mip 1260 2
+mip 1261 8
+mip 1262 62
+mip 1263 7
+mip 1264 6
+mip 1265 14
+mip 1266 24
+mip 1267 11
+mip 1268 48
+mip 1269 34
+mip 1270 14
+mip 1271 17
+mip 1272 2
+mip 1273 17
+mip 1274 19
+mip 1275 16
+mip 1276 10
+mip 1277 40
+mip 1278 39
+mip 1279 35
+mip 1280 18
+mip 1281 11
+mip 1282 18
+mip 1283 60
+mip 1284 26
+mip 1285 21
+mip 1286 61
+mip 1287 15
+mip 1288 45
+mip 1289 63
+mip 1290 46
+mip 1291 19
+mip 1292 12
+mip 1293 5
+mip 1294 4
+mip 1295 33
+mip 1296 27
+mip 1297 12
+mip 1298 5
+mip 1299 14
+mip 1300 4
+mip 1301 4
+mip 1302 9
+mip 1303 32
+mip 1304 33
+mip 1305 7
+mip 1306 53
+mip 1307 40
+mip 1308 8
+mip 1309 43
+mip 1310 8
+mip 1311 37
+mip 1312 8
+mip 1313 14
+mip 1314 8
+mip 1315 38
+mip 1316 5
+mip 1317 16
+mip 1318 43
+mip 1319 1
+mip 1320 25
+mip 1321 3
+mip 1322 7
+mip 1323 33
+mip 1324 51
+mip 1325 53
+mip 1326 24
+mip 1327 10
+mip 1328 15
+mip 1329 33
+mip 1330 10
+mip 1331 54
+mip 1332 15
+mip 1333 2
+mip 1334 12
+mip 1335 17
+mip 1336 61
+mip 1337 52
+mip 1338 5
+mip 1339 5
+mip 1340 48
+mip 1341 41
+mip 1342 3
+mip 1343 47
+mip 1344 36
+mip 1345 2
+mip 1346 19
+mip 1347 18
+mip 1348 19
+mip 1349 4
+mip 1350 12
+mip 1351 52
+mip 1352 19
+mip 1353 55
+mip 1354 2
+mip 1355 6
+mip 1356 35
+mip 1357 26
+mip 1358 39
+mip 1359 7
+mip 1360 54
+mip 1361 1
+mip 1362 10
+mip 1363 18
+mip 1364 49
+mip 1365 12
+mip 1366 3
+mip 1367 14
+mip 1368 16
+mip 1369 39
+mip 1370 17
+mip 1371 18
+mip 1372 7
+mip 1373 17
+mip 1374 19
+mip 1375 26
+mip 1376 34
+mip 1377 17
+mip 1378 1
+mip 1379 2
+mip 1380 3
+mip 1381 62
+mip 1382 7
+mip 1383 5
+mip 1384 18
+mip 1385 22
+mip 1386 27
+mip 1387 29
+mip 1388 11
+mip 1389 1
+mip 1390 33
+mip 1391 3
+mip 1392 7
+mip 1393 2
+mip 1394 43
+mip 1395 44
+mip 1396 5
+mip 1397 55
+mip 1398 19
+mip 1399 18
+mip 1400 43
+mip 1401 8
+mip 1402 9
+mip 1403 6
+mip 1404 55
+mip 1405 16
+mip 1406 10
+mip 1407 19
+mip 1408 12
+mip 1409 63
+mip 1410 21
+mip 1411 8
+mip 1412 17
+mip 1413 36
+mip 1414 23
+mip 1415 24
+mip 1416 15
+mip 1417 38
+mip 1418 2
+mip 1419 63
+mip 1420 5
+mip 1421 55
+mip 1422 49
+mip 1423 53
+mip 1424 36
+mip 1425 15
+mip 1426 16
+mip 1427 19
+mip 1428 61
+mip 1429 53
+mip 1430 10
+mip 1431 30
+mip 1432 23
+mip 1433 6
+mip 1434 6
+mip 1435 55
+mip 1436 43
+mip 1437 30
+mip 1438 8
+mip 1439 6
+mip 1440 14
+mip 1441 8
+mip 1442 8
+mip 1443 24
+mip 1444 48
+mip 1445 10
+mip 1446 9
+mip 1447 18
+mip 1448 11
+mip 1449 12
+mip 1450 16
+mip 1451 38
+mip 1452 9
+mip 1453 42
+mip 1454 6
+mip 1455 8
+mip 1456 14
+mip 1457 48
+mip 1458 17
+mip 1459 28
+mip 1460 11
+mip 1461 3
+mip 1462 50
+mip 1463 14
+mip 1464 4
+mip 1465 5
+mip 1466 4
+mip 1467 32
+mip 1468 19
+mip 1469 13
+mip 1470 12
+mip 1471 3
+mip 1472 31
+mip 1473 3
+mip 1474 35
+mip 1475 12
+mip 1476 13
+mip 1477 11
+mip 1478 43
+mip 1479 5
+mip 1480 14
+mip 1481 12
+mip 1482 18
+mip 1483 62
+mip 1484 39
+mip 1485 34
+mip 1486 11
+mip 1487 8
+mip 1488 13
+mip 1489 44
+mip 1490 8
+mip 1491 8
+mip 1492 3
+mip 1493 13
+mip 1494 40
+mip 1495 14
+mip 1496 38
+mip 1497 13
+mip 1498 60
+mip 1499 13
+mip 1500 45
+mip 1501 14
+mip 1502 3
+mip 1503 26
+mip 1504 16
+mip 1505 17
+mip 1506 27
+mip 1507 3
+mip 1508 14
+mip 1509 60
+mip 1510 18
+mip 1511 2
+mip 1512 4
+mip 1513 2
+mip 1514 15
+mip 1515 2
+mip 1516 8
+mip 1517 58
+mip 1518 32
+mip 1519 39
+mip 1520 23
+mip 1521 32
+mip 1522 10
+mip 1523 11
+mip 1524 9
+mip 1525 15
+mip 1526 16
+mip 1527 10
+mip 1528 16
+mip 1529 11
+mip 1530 9
+mip 1531 16
+mip 1532 50
+mip 1533 19
+mip 1534 24
+mip 1535 51
+mip 1536 14
+mip 1537 15
+mip 1538 6
+mip 1539 9
+mip 1540 14
+mip 1541 13
+mip 1542 14
+mip 1543 3
+mip 1544 41
+mip 1545 54
+mip 1546 30
+mip 1547 23
+mip 1548 6
+mip 1549 32
+mip 1550 6
+mip 1551 11
+mip 1552 44
+mip 1553 1
+mip 1554 21
+mip 1555 15
+mip 1556 6
+mip 1557 3
+mip 1558 13
+mip 1559 7
+mip 1560 9
+mip 1561 13
+mip 1562 3
+mip 1563 38
+mip 1564 37
+mip 1565 17
+mip 1566 6
+mip 1567 12
+mip 1568 30
+mip 1569 15
+mip 1570 14
+mip 1571 14
+mip 1572 1
+mip 1573 50
+mip 1574 12
+mip 1575 64
+mip 1576 2
+mip 1577 33
+mip 1578 24
+mip 1579 56
+mip 1580 10
+mip 1581 13
+mip 1582 26
+mip 1583 12
+mip 1584 16
+mip 1585 47
+mip 1586 37
+mip 1587 52
+mip 1588 17
+mip 1589 38
+mip 1590 50
+mip 1591 9
+mip 1592 13
+mip 1593 43
+mip 1594 63
+mip 1595 10
+mip 1596 56
+mip 1597 27
+mip 1598 14
+mip 1599 10
+mip 1600 11
+mip 1601 39
+mip 1602 54
+mip 1603 24
+mip 1604 30
+mip 1605 1
+mip 1606 48
+mip 1607 18
+mip 1608 41
+mip 1609 51
+mip 1610 12
+mip 1611 6
+mip 1612 29
+mip 1613 12
+mip 1614 17
+mip 1615 14
+mip 1616 7
+mip 1617 16
+mip 1618 22
+mip 1619 5
+mip 1620 7
+mip 1621 13
+mip 1622 15
+mip 1623 63
+mip 1624 16
+mip 1625 11
+mip 1626 15
+mip 1627 4
+mip 1628 38
+mip 1629 19
+mip 1630 21
+mip 1631 12
+mip 1632 18
+mip 1633 9
+mip 1634 44
+mip 1635 17
+mip 1636 7
+mip 1637 5
+mip 1638 6
+mip 1639 13
+mip 1640 6
+mip 1641 5
+mip 1642 42
+mip 1643 43
+mip 1644 18
+mip 1645 49
+mip 1646 11
+mip 1647 5
+mip 1648 7
+mip 1649 15
+mip 1650 59
+mip 1651 30
+mip 1652 19
+mip 1653 9
+mip 1654 4
+mip 1655 17
+mip 1656 14
+mip 1657 13
+mip 1658 7
+mip 1659 6
+mip 1660 15
+mip 1661 25
+mip 1662 3
+mip 1663 11
+mip 1664 10
+mip 1665 15
+mip 1666 19
+mip 1667 35
+mip 1668 19
+mip 1669 45
+mip 1670 4
+mip 1671 45
+mip 1672 45
+mip 1673 24
+mip 1674 52
+mip 1675 8
+mip 1676 14
+mip 1677 7
+mip 1678 32
+mip 1679 40
+mip 1680 11
+mip 1681 13
+mip 1682 54
+mip 1683 15
+mip 1684 27
+mip 1685 17
+mip 1686 12
+mip 1687 14
+mip 1688 19
+mip 1689 57
+mip 1690 19
+mip 1691 12
+mip 1692 18
+mip 1693 10
+mip 1694 8
+mip 1695 29
+mip 1696 20
+mip 1697 10
+mip 1698 33
+mip 1699 56
+mip 1700 6
+mip 1701 4
+mip 1702 6
+mip 1703 20
+mip 1704 5
+mip 1705 27
+mip 1706 14
+mip 1707 3
+mip 1708 50
+mip 1709 13
+mip 1710 35
+mip 1711 5
+mip 1712 3
+mip 1713 45
+mip 1714 10
+mip 1715 16
+mip 1716 31
+mip 1717 13
+mip 1718 5
+mip 1719 14
+mip 1720 24
+mip 1721 8
+mip 1722 45
+mip 1723 17
+mip 1724 3
+mip 1725 9
+mip 1726 10
+mip 1727 6
+mip 1728 6
+mip 1729 12
+mip 1730 11
+mip 1731 41
+mip 1732 63
+mip 1733 64
+mip 1734 17
+mip 1735 14
+mip 1736 9
+mip 1737 12
+mip 1738 8
+mip 1739 21
+mip 1740 16
+mip 1741 16
+mip 1742 1
+mip 1743 6
+mip 1744 45
+mip 1745 15
+mip 1746 9
+mip 1747 29
+mip 1748 58
+mip 1749 38
+mip 1750 3
+mip 1751 22
+mip 1752 59
+mip 1753 26
+mip 1754 32
+mip 1755 8
+mip 1756 46
+mip 1757 19
+mip 1758 9
+mip 1759 9
+mip 1760 10
+mip 1761 6
+mip 1762 16
+mip 1763 10
+mip 1764 6
+mip 1765 2
+mip 1766 3
+mip 1767 11
+mip 1768 4
+mip 1769 19
+mip 1770 10
+mip 1771 3
+mip 1772 27
+mip 1773 35
+mip 1774 41
+mip 1775 31
+mip 1776 2
+mip 1777 16
+mip 1778 3
+mip 1779 5
+mip 1780 3
+mip 1781 10
+mip 1782 19
+mip 1783 21
+mip 1784 18
+mip 1785 18
+mip 1786 44
+mip 1787 22
+mip 1788 2
+mip 1789 46
+mip 1790 52
+mip 1791 9
+mip 1792 2
+mip 1793 7
+mip 1794 11
+mip 1795 2
+mip 1796 38
+mip 1797 13
+mip 1798 13
+mip 1799 17
+mip 1800 46
+mip 1801 52
+mip 1802 28
+mip 1803 7
+mip 1804 37
+mip 1805 8
+mip 1806 9
+mip 1807 35
+mip 1808 24
+mip 1809 3
+mip 1810 2
+mip 1811 58
+mip 1812 31
+mip 1813 24
+mip 1814 13
+mip 1815 11
+mip 1816 23
+mip 1817 22
+mip 1818 48
+mip 1819 63
+mip 1820 50
+mip 1821 45
+mip 1822 50
+mip 1823 39
+mip 1824 7
+mip 1825 7
+mip 1826 31
+mip 1827 14
+mip 1828 8
+mip 1829 2
+mip 1830 9
+mip 1831 17
+mip 1832 26
+mip 1833 28
+mip 1834 3
+mip 1835 31
+mip 1836 16
+mip 1837 56
+mip 1838 8
+mip 1839 19
+mip 1840 15
+mip 1841 13
+mip 1842 19
+mip 1843 55
+mip 1844 46
+mip 1845 21
+mip 1846 39
+mip 1847 14
+mip 1848 51
+mip 1849 12
+mip 1850 16
+mip 1851 10
+mip 1852 17
+mip 1853 20
+mip 1854 23
+mip 1855 9
+mip 1856 1
+mip 1857 21
+mip 1858 1
+mip 1859 16
+mip 1860 11
+mip 1861 4
+mip 1862 15
+mip 1863 15
+mip 1864 23
+mip 1865 2
+mip 1866 8
+mip 1867 49
+mip 1868 28
+mip 1869 16
+mip 1870 13
+mip 1871 1
+mip 1872 5
+mip 1873 57
+mip 1874 18
+mip 1875 11
+mip 1876 54
+mip 1877 3
+mip 1878 6
+mip 1879 15
+mip 1880 5
+mip 1881 9
+mip 1882 9
+mip 1883 8
+mip 1884 43
+mip 1885 5
+mip 1886 6
+mip 1887 6
+mip 1888 8
+mip 1889 24
+mip 1890 16
+mip 1891 6
+mip 1892 5
+mip 1893 3
+mip 1894 2
+mip 1895 17
+mip 1896 6
+mip 1897 42
+mip 1898 15
+mip 1899 5
+mip 1900 10
+mip 1901 12
+mip 1902 28
+mip 1903 19
+mip 1904 7
+mip 1905 33
+mip 1906 15
+mip 1907 18
+mip 1908 43
+mip 1909 6
+mip 1910 11
+mip 1911 14
+mip 1912 37
+mip 1913 53
+mip 1914 10
+mip 1915 6
+mip 1916 3
+mip 1917 16
+mip 1918 2
+mip 1919 55
+mip 1920 7
+mip 1921 10
+mip 1922 8
+mip 1923 51
+mip 1924 28
+mip 1925 6
+mip 1926 13
+mip 1927 19
+mip 1928 14
+mip 1929 25
+mip 1930 1
+mip 1931 22
+mip 1932 31
+mip 1933 18
+mip 1934 38
+mip 1935 7
+mip 1936 43
+mip 1937 22
+mip 1938 11
+mip 1939 11
+mip 1940 7
+mip 1941 7
+mip 1942 20
+mip 1943 39
+mip 1944 12
+mip 1945 19
+mip 1946 19
+mip 1947 30
+mip 1948 56
+mip 1949 10
+mip 1950 16
+mip 1951 26
+mip 1952 18
+mip 1953 19
+mip 1954 57
+mip 1955 29
+mip 1956 5
+mip 1957 11
+mip 1958 12
+mip 1959 46
+mip 1960 19
+mip 1961 39
+mip 1962 11
+mip 1963 6
+mip 1964 11
+mip 1965 4
+mip 1966 16
+mip 1967 16
+mip 1968 8
+mip 1969 3
+mip 1970 16
+mip 1971 17
+mip 1972 38
+mip 1973 36
+mip 1974 14
+mip 1975 59
+mip 1976 18
+mip 1977 44
+mip 1978 17
+mip 1979 18
+mip 1980 13
+mip 1981 57
+mip 1982 34
+mip 1983 60
+mip 1984 19
+mip 1985 16
+mip 1986 9
+mip 1987 37
+mip 1988 18
+mip 1989 10
+mip 1990 52
+mip 1991 6
+mip 1992 57
+mip 1993 10
+mip 1994 27
+mip 1995 44
+mip 1996 19
+mip 1997 62
+mip 1998 10
+mip 1999 17

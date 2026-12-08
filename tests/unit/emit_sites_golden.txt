@@ -1,0 +1,1500 @@
+0 err site 0 (E 0x1c): t min: the walk writes its register
+1 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+2 err site 0 (E 0x20): t min: the listed triangle test is not in the walk or does not read it
+3 err site 0 (E 0x18): meanings: an output listed twice
+4 err site 0 (E 0x28): meanings: HitKind where this site cannot give it
+5 err structure memory: the field load at 0x38 (Contribution): its use at 0x40 (v_lshrrev_b32) may keep bits the query does not give
+6 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+7 err site 0 (E 0x2c): meanings: T where this site cannot give it
+8 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:d566b06c660f8237 kept=1 reads=9af5e993ee2867b6
+9 err site 0 (E 0x2c): hit output V(7) may be read after X other than by the committed-status test
+10 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:e6382ce8f76d0a8f kept=1 reads=800dc101717bfd58
+11 err site 1 (E 0x74): ray: the node test names other registers than the listed ones
+12 err site 0 (E 0x2c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+13 err site 0 (E 0x1c): meanings: an output listed twice
+14 err site 0 (E 0x20): body: it writes the output V(7) at 0x58
+15 err site 0 (E 0x30): t min: the listed triangle test is not in the walk or does not read it
+16 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+17 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+18 err site 0 (E 0x30): one entry: an edge from outside enters the walk past E
+19 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:929f49cd0650f48b kept=1 reads=e81d7a10c2c2fb11
+20 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+21 err site 1 (E 0x90): live out: S(46), which the walk defines, may be read after X and is not listed
+22 err site 0 (E 0x14): live out: S(45), which the walk defines, may be read after X and is not listed
+23 err site 1 (E 0x60): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+24 err site 0 (E 0x14): side effects: the walk stores, exports or sends
+25 err site 0 (E 0x18): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+26 ok 1 in place of the walks [18 250 0 1 2 -] apply 3:8d660dfdf14ad694 kept=1 reads=95441f0d61a8c345
+27 err no spare VGPR for the queries
+28 err site 0 (E 0x2c): meanings: CommittedTOrEntry where this site cannot give it
+29 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+30 ok 1 in place of the walks [10 64 70 1 4 - 2.0 2.2 00100] apply 8:572c17d61e4cd699 kept=1 reads=9c4b602f61c9f4e2
+31 err site 0 (E 0x1c): live out: S(47), which the walk defines, may be read after X and is not listed
+32 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+33 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+34 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+35 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+36 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+37 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+38 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+39 ok 1 in place of the walks [0 64 70 1 2 -] apply 4:cf7c8605e5cbb359 kept=1 reads=771c7206acafe812
+40 err site 0 (E 0x20): live out: V(47), which the walk defines, may be read after X and is not listed
+41 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+42 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+43 err site 0 (E 0x14): meanings: not exactly one candidate triangle pointer
+44 ok 1 in place of the walks [0 63 69 1 2 -] apply 4:9dfb8c4e74dc6287 kept=1 reads=f543cc7b23185a2b
+45 err site 0 (E 0x28): live out: V(46), which the walk defines, may be read after X and is not listed
+46 err site 0 (E 0x14): live out: V(45), which the walk defines, may be read after X and is not listed
+47 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+48 err site 0 (E 0x18): pair: the other site does not name this one
+49 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+50 err site 0 (E 0x1c): body: it writes the output V(7) at 0x54
+51 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+52 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+53 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+54 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+55 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+56 err site 1 (E 0x90): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+57 err site 0 (E 0x28): meanings: T where this site cannot give it
+58 err site 0 (E 0x18): meanings: an output listed twice
+59 ok 1 in place of the walks [18 250 0 1 2 -] apply 3:eaa5bf2110bcb107 kept=1 reads=66401990d2b1d5e1
+60 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:a919d720fb12809e kept=1 reads=5f896aec217f756c
+61 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+62 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+63 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+64 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+65 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+66 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+67 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+68 ok 1 in place of the walks [0 64 70 1 2 -] apply 4:f93e63b368ac1b82 kept=1 reads=d6dfc36a80b1542
+69 err site 0 (E 0x18): meanings: CommittedTOrEntry where this site cannot give it
+70 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+71 ok 1 in place of the walks [2 240 246 1 2 -] apply 4:c4a22af99ec2d714 kept=1 reads=787cd09cadfbd7fd
+72 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+73 err site 0 (E 0x28): one entry: an edge from outside enters the walk past E
+74 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+75 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+76 err site 0 (E 0x2c): pair: the other site does not name this one
+77 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:2c5167717163d173 kept=1 reads=daa9f724c327ee91
+78 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+79 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:20b9dc79fa85a6e6 kept=1 reads=366a3305238d2ab5
+80 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+81 err site 0 (E 0x24): meanings: T where this site cannot give it
+82 ok 2 in place of the walks [31 64 70 1 2 -] [32 80 70 4 5 -] apply 6:6c45cd5d8adf3310 kept=1 reads=29a8a94c6a81679f
+83 err site 0 (E 0x28): EXEC at X: X does not set it and the walk may leave it other than at E
+84 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+85 err site 0 (E 0x20): meanings: T where this site cannot give it
+86 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+87 err site 0 (E 0x2c): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+88 err site 0 (E 0x24): EXEC at X: X does not set it and the walk may leave it other than at E
+89 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:29e224a53205dd74 kept=1 reads=60e88a1a61c1d90e
+90 err site 1 (E 0x60): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+91 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+92 err site 0 (E 0x28): t min: the listed triangle test is not in the walk or does not read it
+93 err site 0 (E 0x18): meanings: an output listed twice
+94 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+95 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+96 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+97 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:b2217a595b119ab6 kept=1 reads=fcc33357aaa1fe71
+98 err site 1 (E 0x64): side effects: the walk stores, exports or sends
+99 err site 1 (E 0x68): side effects: the walk stores, exports or sends
+100 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+101 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+102 err structure memory: the field load at 0x30 (InstanceId): its use at 0x38 (v_mov_b32) may keep bits the query does not give
+103 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+104 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+105 err site 0 (E 0x1c): live out: V(45), which the walk defines, may be read after X and is not listed
+106 err site 1 (E 0x74): meanings: Instance where this site cannot give it
+107 err a wave64 program (the sites are read for wave32)
+108 err site 0 (E 0x1c): pair: the other site does not name this one
+109 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+110 err site 0 (E 0x24): live out: V(44), which the walk defines, may be read after X and is not listed
+111 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+112 err site 0 (E 0x28): pair: the other site does not name this one
+113 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+114 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+115 err site 0 (E 0x1c): t min: the listed triangle test is not in the walk or does not read it
+116 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:49e0da2a908e5181 kept=1 reads=bbc916c59f0848f2
+117 err site 0 (E 0x1c): meanings: an output listed twice
+118 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+119 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+120 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+121 err no spare VGPR for the queries
+122 err site 0 (E 0x30): one entry: an edge from outside enters the walk past E
+123 err site 0 (E 0x18): live out: V(47), which the walk defines, may be read after X and is not listed
+124 err site 0 (E 0x34): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+125 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+126 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:5cf21dd1734fe0b5 kept=1 reads=24c03a7b58099044
+127 err a wave64 program (the sites are read for wave32)
+128 err site 0 (E 0x24): meanings: not exactly one candidate triangle pointer
+129 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+130 err site 0 (E 0x2c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+131 err site 0 (E 0x2c): live out: S(45), which the walk defines, may be read after X and is not listed
+132 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+133 ok 1 in place of the walks [18 240 246 1 2 -] apply 3:cb3c608c45d2e48d kept=1 reads=8438c4912a0cfc31
+134 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+135 err site 0 (E 0x14): meanings: HitKind where this site cannot give it
+136 err site 0 (E 0x1c): meanings: T where this site cannot give it
+137 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+138 err structure memory: the view load at 0x1c is not s_load_dwordx4
+139 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+140 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+141 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+142 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+143 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+144 err site 0 (E 0x14): pair: the other site does not name this one
+145 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+146 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+147 err structure memory: the field load at 0x3c (Geometry) is read at 0x3c other than by an ALU instruction
+148 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+149 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+150 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+151 ok 2 in place of the walks [31 64 70 1 2 -] [32 80 86 4 5 -] apply 7:4b2e48e05aef11cd kept=1 reads=f59d2b484298fe4c
+152 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+153 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+154 ok 1 in place of the walks [26 64 70 1 1 -] apply 2:f64bd3e3b7f48b42 kept=1 reads=cfb759815c70ef84
+155 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:bc52f6d8f5d64df3 kept=1 reads=8c3147bb218c6183
+156 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+157 ok 2 in place of the walks [2 64 70 1 2 -] [3 80 86 3 4 -] apply 6:a81727e6e0f5c424 kept=1 reads=81934724ed0e3352
+158 err site 0 (E 0x1c): live out: V(44), which the walk defines, may be read after X and is not listed
+159 ok 1 in place of the walks [10 64 70 2 3 -] apply 5:b4e5952df44ad43c kept=1 reads=71df7377bded40a
+160 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:a3ee0aec9d5114ae kept=1 reads=8bdc1aa10b68d493
+161 err site 1 (E 0x4c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+162 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:5dd907011eac9052 kept=1 reads=f4cc2616240d8a0a
+163 err site 0 (E 0x20): pair: the other site does not name this one
+164 err site 0 (E 0x30): live out: V(8), which the walk defines, may be read after X and is not listed
+165 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+166 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:2680114777c7c296 kept=1 reads=9af5e993ee2867b6
+167 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+168 ok 1 in place of the walks [26 64 70 2 3 -] apply 5:c29b4eca5fea1ddd kept=1 reads=610a5117be1ac2c8
+169 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:30804fb381092654 kept=1 reads=18f36b81e8535e73
+170 err a wave64 program (the sites are read for wave32)
+171 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+172 err site 0 (E 0x18): meanings: not exactly one candidate triangle pointer
+173 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+174 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:d963ae2781512050 kept=1 reads=2655f03a981dffc8
+175 err site 0 (E 0x1c): meanings: T where this site cannot give it
+176 err site 0 (E 0x30): side effects: the walk stores, exports or sends
+177 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:1d7e761fe737acc6 kept=1 reads=f11920180f6a0db6
+178 err site 0 (E 0x30): meanings: an output listed twice
+179 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+180 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:6eb4b26af282958b kept=1 reads=ef256e8ec0007a7a
+181 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+182 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+183 err site 0 (E 0x20): not exactly one hit output
+184 err site 1 (E 0x74): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+185 err site 1 (E 0x58): meanings: HitKind where this site cannot give it
+186 err site 0 (E 0x1c): meanings: CommittedTOrEntry where this site cannot give it
+187 err site 0 (E 0x30): live out: V(8), which the walk defines, may be read after X and is not listed
+188 err site 0 (E 0x18): live out: V(33), which the walk defines, may be read after X and is not listed
+189 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:b92754799729212f kept=1 reads=585896d29695f879
+190 err site 0 (E 0x24): pair: the other site does not name this one
+191 ok 1 in place of the walks [26 64 70 1 1 -] apply 2:86590ac388b890cf kept=1 reads=422b318f3c5a1671
+192 err site 0 (E 0x1c): live out: V(33), which the walk defines, may be read after X and is not listed
+193 err site 1 (E 0x70): meanings: HitKind where this site cannot give it
+194 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:7386e4d8edd301c kept=1 reads=b00388eb8387ba5c
+195 err site 0 (E 0x1c): meanings: an output listed twice
+196 err site 0 (E 0x1c): meanings: an output listed twice
+197 err site 0 (E 0x20): meanings: T where this site cannot give it
+198 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+199 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+200 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+201 err site 1 (E 0x60): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+202 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+203 err site 1 (E 0xa4): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+204 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+205 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+206 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+207 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:6355d5c94d380d1a kept=1 reads=5a8084e19790aa1b
+208 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:beeb212125ad54b8 kept=1 reads=d1b70e52899dbc83
+209 err site 0 (E 0x2c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+210 err site 0 (E 0x18): live out: V(34), which the walk defines, may be read after X and is not listed
+211 err site 1 (E 0x70): live out: V(44), which the walk defines, may be read after X and is not listed
+212 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+213 err structure memory: the field load at 0x40 (Geometry): its use at 0x48 (v_and_b32) may keep bits the query does not give
+214 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:cf5fe692ec2bb529 kept=1 reads=6bc80c5d4ab9e20
+215 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:8981982ddeec1fb kept=1 reads=25c4f64c414eaa2c
+216 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:49049533bff1ea04 kept=1 reads=3674cad7167c6024
+217 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+218 err site 0 (E 0x20): live out: V(34), which the walk defines, may be read after X and is not listed
+219 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+220 err a wave64 program (the sites are read for wave32)
+221 err site 0 (E 0x28): meanings: T where this site cannot give it
+222 err site 1 (E 0x6c): entry: no single block at E
+223 err site 0 (E 0x18): live out: V(44), which the walk defines, may be read after X and is not listed
+224 err a wave64 program (the sites are read for wave32)
+225 err site 0 (E 0x1c): live out: V(47), which the walk defines, may be read after X and is not listed
+226 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+227 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+228 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+229 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+230 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+231 err site 1 (E 0x60): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+232 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+233 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+234 ok 1 in place of the walks [26 64 70 1 4 - 2.1 2.3 00100] apply 8:6846e7567dec98a9 kept=1 reads=146c4b59d6b124fa
+235 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+236 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+237 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+238 err site 1 (E 0x64): entry: no single block at E
+239 err site 0 (E 0x28): live out: V(44), which the walk defines, may be read after X and is not listed
+240 err site 1 (E 0x54): meanings: field loads at a site without a candidate body
+241 err structure memory: the field load at 0x38 (Geometry): its use at 0x40 (v_and_b32) may keep bits the query does not give
+242 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+243 err site 0 (E 0x1c): body: a scalar load at 0x44
+244 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+245 err no spare VGPR for the queries
+246 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+247 err site 0 (E 0x24): meanings: an output listed twice
+248 err site 0 (E 0x20): live out: V(8), which the walk defines, may be read after X and is not listed
+249 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:aa18b87a2c267501 kept=1 reads=1613b5fafb9d78e
+250 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:85eb7e62e0a2c919 kept=1 reads=f578ca82eef71a12
+251 err site 0 (E 0x18): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+252 err site 0 (E 0x34): meanings: Instance where this site cannot give it
+253 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:5ace7366ff4e50cc kept=1 reads=a4b2ff5b2464ea8c
+254 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+255 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+256 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+257 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+258 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+259 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:27b1cf6fd8b28c32 kept=1 reads=d6c375083cea3984
+260 ok 1 in place of the walks [2 64 70 1 2 -] apply 4:981ea505c7ebd1fe kept=1 reads=f19107ecec6578b1
+261 err site 0 (E 0x14): meanings: field loads at a site without a candidate body
+262 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:7a53c91da4eb2b66 kept=1 reads=bd2b6ca7ad7bf00d
+263 err site 0 (E 0x2c): t min: the walk writes its register
+264 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+265 err site 0 (E 0x34): hit output V(7) may be read after X other than by the committed-status test
+266 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+267 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:9a8e0c94fbff99bd kept=1 reads=54eaf5d5e8be24c9
+268 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:4f7f956944da77fe kept=1 reads=bed05ae82960f07e
+269 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:51ad213a24c41ea8 kept=1 reads=7f31f9f64a8cbbee
+270 err site 0 (E 0x24): meanings: an output listed twice
+271 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:d5a8282496aea45b kept=1 reads=7666031655f07f1a
+272 err site 0 (E 0x20): meanings: not exactly one candidate triangle pointer
+273 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+274 err site 0 (E 0x20): live out: V(8), which the walk defines, may be read after X and is not listed
+275 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:30ba748880b5ac98 kept=1 reads=a3d0ea24925e8ba6
+276 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+277 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+278 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:6b0867eaef1fd6bf kept=1 reads=35c6bf5e09f1ba0a
+279 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+280 err site 1 (E 0xb8): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+281 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+282 err site 0 (E 0x20): EXEC at X: X does not set it and the walk may leave it other than at E
+283 err site 1 (E 0x5c): hit output V(7) may be read after X other than by the committed-status test
+284 err site 1 (E 0x84): meanings: Instance where this site cannot give it
+285 err structure memory: the view load at 0x20 is not s_load_dwordx4
+286 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:c9fa5801f8c27227 kept=1 reads=7b947d190585c318
+287 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+288 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+289 err site 0 (E 0x20): meanings: not exactly one candidate triangle pointer
+290 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+291 err structure memory: the field load at 0x54 (InstanceId) is read at 0x54 other than by an ALU instruction
+292 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+293 err site 1 (E 0x60): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+294 err site 0 (E 0x30): live out: V(33), which the walk defines, may be read after X and is not listed
+295 err site 0 (E 0x28): live out: S(46), which the walk defines, may be read after X and is not listed
+296 ok 2 in place of the walks [26 64 70 1 2 -] [27 80 86 3 4 -] apply 5:b0cd4ad651b123b4 kept=1 reads=74cd5917195711a8
+297 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+298 ok 1 in place of the walks [26 63 69 1 2 -] apply 3:3b968e1ffe312951 kept=1 reads=684e3b86621a4919
+299 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+300 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+301 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:b6afb6cffb8de0a1 kept=1 reads=be1dcb37e1b8259
+302 err site 0 (E 0x24): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+303 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:4d679510525f84cd kept=1 reads=cd9f9dc207168693
+304 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+305 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+306 ok 1 in place of the walks [6 64 70 1 4 - 2.2 2.4 001000] apply 9:3746f4a35b495212 kept=1 reads=c767264ca53f4e
+307 err site 0 (E 0x28): meanings: an output listed twice
+308 err a wave64 program (the sites are read for wave32)
+309 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+310 ok 1 in place of the walks [2 240 246 1 2 -] apply 3:9f1053cf4f314dd1 kept=1 reads=f244a523f4a4aa16
+311 err site 0 (E 0x1c): t min: the listed triangle test is not in the walk or does not read it
+312 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+313 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+314 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+315 err site 0 (E 0x30): hit output V(7) may be read after X other than by the committed-status test
+316 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+317 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+318 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+319 err site 0 (E 0x18): pair: the other site does not name this one
+320 err site 0 (E 0x30): meanings: not exactly one candidate triangle pointer
+321 err site 0 (E 0x1c): meanings: T where this site cannot give it
+322 err a wave64 program (the sites are read for wave32)
+323 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+324 ok 1 in place of the walks [2 64 70 1 4 - 2.0 2.2 00100] apply 8:6f0d1c9aef373a3e kept=1 reads=f3a65426df1a0791
+325 err site 0 (E 0x20): live out: V(46), which the walk defines, may be read after X and is not listed
+326 err site 0 (E 0x14): meanings: T where this site cannot give it
+327 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+328 err site 0 (E 0x18): pair: the other site does not name this one
+329 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+330 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:a7b0f6eecab57860 kept=1 reads=b5fa647100aaa517
+331 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+332 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+333 err site 0 (E 0x20): live out: V(46), which the walk defines, may be read after X and is not listed
+334 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+335 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+336 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+337 err site 0 (E 0x24): pair: the other site does not name this one
+338 ok 2 in place of the walks [0 64 70 1 2 -] [1 80 70 3 4 -] apply 5:83fae29fa028b2ac kept=1 reads=b89ca51e04a5eaff
+339 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:10927a4c69ded20c kept=1 reads=601df4d6d0bd128
+340 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+341 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+342 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+343 err site 1 (E 0x5c): meanings: Instance where this site cannot give it
+344 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+345 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+346 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+347 err site 1 (E 0x80): meanings: Instance where this site cannot give it
+348 err site 1 (E 0x7c): ray: the node test names other registers than the listed ones
+349 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+350 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+351 err site 0 (E 0x24): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+352 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+353 err site 0 (E 0x34): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+354 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+355 ok 1 in place of the walks [0 64 70 1 2 -] apply 4:caf14da56822cb45 kept=1 reads=6486d0e370511fc6
+356 err site 0 (E 0x1c): pair: the other site does not name this one
+357 err site 0 (E 0x30): meanings: CommittedTOrEntry where this site cannot give it
+358 err site 0 (E 0x34): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+359 err site 1 (E 0x90): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+360 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:8c5ac1e0a3cdc6ac kept=1 reads=35f520a31c4f89dd
+361 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:f04760cc4318326a kept=1 reads=a8d50b51cbd957b2
+362 err a wave64 program (the sites are read for wave32)
+363 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+364 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+365 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+366 ok 1 in place of the walks [5 63 69 1 2 -] apply 3:d4778d0a2a7ac2f9 kept=1 reads=9035d06b55f97c12
+367 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+368 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+369 err site 0 (E 0x30): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+370 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+371 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+372 ok 1 in place of the walks [5 64 70 1 2 -] apply 4:5c9ffa66eb0c748 kept=1 reads=1118f72056eeb1d1
+373 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+374 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+375 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+376 err site 0 (E 0x14): meanings: an output listed twice
+377 err site 1 (E 0x90): one entry: an edge from outside enters the walk past E
+378 err site 0 (E 0x2c): live out: V(33), which the walk defines, may be read after X and is not listed
+379 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+380 err site 0 (E 0x34): live out: V(47), which the walk defines, may be read after X and is not listed
+381 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+382 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+383 ok 1 in place of the walks [5 64 70 2 3 -] apply 5:684319df984e095a kept=1 reads=6d765f62bbcb53c3
+384 err no spare VGPR for the queries
+385 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+386 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+387 err site 0 (E 0x28): live out: V(47), which the walk defines, may be read after X and is not listed
+388 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+389 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+390 ok 1 in place of the walks [5 64 70 1 1 -] apply 2:f82074436e4047fa kept=1 reads=75ec1304dd085c07
+391 err site 1 (E 0x70): ray: the node test names other registers than the listed ones
+392 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+393 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+394 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+395 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+396 err site 0 (E 0x14): pair: the other site does not name this one
+397 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+398 err site 0 (E 0x18): meanings: field loads at a site without a candidate body
+399 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:4d9137b6c9901780 kept=1 reads=b07417d6f5694107
+400 ok 1 in place of the walks [10 240 246 1 2 -] apply 3:d892a8f0cccbf82b kept=1 reads=91d9861bcad5df65
+401 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+402 err site 0 (E 0x30): meanings: not exactly one candidate triangle pointer
+403 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+404 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:cdc8c15032146645 kept=1 reads=d46fc83659912786
+405 err site 1 (E 0x4c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+406 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+407 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:7cc3bf1e472f791d kept=1 reads=9fc78f689f786cc7
+408 ok 1 in place of the walks [0 64 70 1 4 - 2.0 2.2 001000] apply 9:88ab3dafcb5d9eca kept=1 reads=93b9889e6287d1d3
+409 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+410 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+411 err structure memory: the field load at 0x54 (Contribution): its use at 0x5c (v_lshrrev_b32) may keep bits the query does not give
+412 err site 0 (E 0x30): side effects: the walk stores, exports or sends
+413 err site 0 (E 0x14): meanings: field loads at a site without a candidate body
+414 err site 1 (E 0x68): hit output V(7) may be read after X other than by the committed-status test
+415 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+416 err site 0 (E 0x28): live out: S(47), which the walk defines, may be read after X and is not listed
+417 ok 1 in place of the walks [18 63 69 1 2 -] apply 4:d8fc3f6d2f3dc914 kept=1 reads=f3598fd06c2ee097
+418 ok 1 in place of the walks [5 64 70 2 3 -] apply 5:f13dcc4ada5ab00 kept=1 reads=f447701f5353293b
+419 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+420 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+421 err site 0 (E 0x20): body: a cross-lane operation at 0x3c (v_readfirstlane_b32)
+422 err site 0 (E 0x20): meanings: CommittedTOrEntry where this site cannot give it
+423 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+424 err site 1 (E 0x84): meanings: T where this site cannot give it
+425 err site 0 (E 0x24): t min: the listed triangle test is not in the walk or does not read it
+426 err a wave64 program (the sites are read for wave32)
+427 err site 0 (E 0x1c): live out: S(44), which the walk defines, may be read after X and is not listed
+428 ok 1 in place of the walks [5 64 70 1 2 -] apply 4:94c941ba3deab12a kept=1 reads=e5afcd99041ca293
+429 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+430 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:c1f69fe20de1d80f kept=1 reads=324e4fb8571a4061
+431 err structure memory: an unlisted access at 0x6c (global_load_dword) through an address from a structure view or a node pointer
+432 err site 0 (E 0x30): meanings: CommittedTOrEntry where this site cannot give it
+433 err site 0 (E 0x24): meanings: CommittedTOrEntry where this site cannot give it
+434 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+435 err site 0 (E 0x18): live out: V(45), which the walk defines, may be read after X and is not listed
+436 err site 0 (E 0x20): t min: the listed triangle test is not in the walk or does not read it
+437 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+438 err site 0 (E 0x2c): live out: V(45), which the walk defines, may be read after X and is not listed
+439 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:d41a59a61bf659cb kept=1 reads=eae3e68122e70d3a
+440 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+441 err a wave64 program (the sites are read for wave32)
+442 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+443 err structure memory: the field load at 0x34 (Geometry): its use at 0x3c (v_and_b32) may keep bits the query does not give
+444 err site 1 (E 0x74): live out: V(44), which the walk defines, may be read after X and is not listed
+445 err site 0 (E 0x34): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+446 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:ea7c3da0535d6b38 kept=1 reads=59785ebba0dc245c
+447 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+448 err site 0 (E 0x20): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+449 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+450 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+451 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+452 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+453 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+454 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+455 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+456 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+457 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+458 err site 0 (E 0x20): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+459 err site 0 (E 0x24): live out: V(33), which the walk defines, may be read after X and is not listed
+460 ok 1 in place of the walks [31 64 70 2 3 -] apply 5:354ac0536970b1d5 kept=1 reads=c0a6dba003c36df3
+461 ok 2 in place of the walks [10 64 70 1 2 -] [11 80 86 3 4 -] apply 6:ad6c98e7ed323cc3 kept=1 reads=9f01db0087382ca0
+462 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+463 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+464 err site 0 (E 0x18): meanings: T where this site cannot give it
+465 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+466 err a wave64 program (the sites are read for wave32)
+467 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:1d15fa46c43231e5 kept=1 reads=dbe87275f440c2a1
+468 err site 0 (E 0x1c): not exactly one hit output
+469 err structure memory: the root load at 0x8 is not a global_load_dword or s_load_dword outside the walk
+470 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+471 err site 0 (E 0x18): body: a cross-lane operation at 0x50 (v_readfirstlane_b32)
+472 ok 1 in place of the walks [31 250 0 2 3 -] apply 5:5c10fa2336780079 kept=1 reads=9131892b27de2025
+473 err site 0 (E 0x1c): meanings: T where this site cannot give it
+474 err site 0 (E 0x18): body: a cross-lane operation at 0x48 (v_readfirstlane_b32)
+475 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+476 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+477 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+478 err site 0 (E 0x20): pair: the other site does not name this one
+479 ok 1 in place of the walks [5 250 0 1 2 -] apply 4:92b89b7f595a1e00 kept=1 reads=a927091f0bc1c91a
+480 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+481 err site 0 (E 0x34): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+482 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+483 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+484 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+485 err site 0 (E 0x24): live out: V(46), which the walk defines, may be read after X and is not listed
+486 err site 0 (E 0x2c): live out: V(45), which the walk defines, may be read after X and is not listed
+487 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+488 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+489 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+490 err site 0 (E 0x28): live out: V(46), which the walk defines, may be read after X and is not listed
+491 err site 0 (E 0x2c): hit output V(7) may be read after X other than by the committed-status test
+492 err site 0 (E 0x34): ray: the node test names other registers than the listed ones
+493 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+494 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+495 err site 0 (E 0x14): meanings: an output listed twice
+496 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+497 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+498 err site 1 (E 0x68): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+499 err site 1 (E 0x70): meanings: an output listed twice
+500 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+501 err site 0 (E 0x1c): t min: the listed triangle test is not in the walk or does not read it
+502 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+503 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+504 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:61bef77e8946d1f7 kept=1 reads=f06830189bb0f3e2
+505 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+506 err site 0 (E 0x28): pair: the other site does not name this one
+507 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+508 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+509 err site 0 (E 0x18): meanings: field loads at a site without a candidate body
+510 err site 0 (E 0x18): hit output V(7) may be read after X other than by the committed-status test
+511 err site 0 (E 0x28): meanings: T where this site cannot give it
+512 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:f3916eee3c52dc3c kept=1 reads=bee8264130f4cde1
+513 err a wave64 program (the sites are read for wave32)
+514 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+515 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+516 err site 0 (E 0x28): body: a cross-lane operation at 0x74 (v_readfirstlane_b32)
+517 ok 1 in place of the walks [2 64 70 2 3 -] apply 5:e4d4ed999c03180b kept=1 reads=1b327f8ca22ea553
+518 ok 1 in place of the walks [10 64 70 1 4 - 2.0 2.4 00100] apply 8:871460c2bff41f76 kept=1 reads=607db1b4bc5cb22a
+519 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+520 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:8c18e8d7fc6fd86d kept=1 reads=ac11998170151fa7
+521 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:b7669c65bcdb65b kept=1 reads=7954145af686205b
+522 ok 1 in place of the walks [0 64 70 1 2 -] apply 4:c1c0b7b4fbe0079e kept=1 reads=4ffceef950a6fd07
+523 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:db721c89f17cb447 kept=1 reads=5ea9704d3f811ee7
+524 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+525 ok 1 in place of the walks [18 64 70 2 3 -] apply 5:d7106d3be9f35d51 kept=1 reads=9df94628a0992ef2
+526 err site 0 (E 0x30): meanings: HitKind where this site cannot give it
+527 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:995a9b8278e174da kept=1 reads=9ddcf737130be0a5
+528 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+529 err site 0 (E 0x14): meanings: an output listed twice
+530 err site 0 (E 0x20): entry: no single block at E
+531 err site 0 (E 0x14): live out: V(44), which the walk defines, may be read after X and is not listed
+532 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:a709fbd9233fe75e kept=1 reads=aa4300718675831e
+533 err site 0 (E 0x18): meanings: CommittedTOrEntry where this site cannot give it
+534 err site 0 (E 0x30): meanings: CommittedTOrEntry where this site cannot give it
+535 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+536 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+537 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+538 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:ed70d26d5232224 kept=1 reads=d0cb7788ce34d1ab
+539 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+540 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:2c289dcfd0910ce4 kept=1 reads=619a6d0806123f1f
+541 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+542 err site 0 (E 0x30): live out: V(33), which the walk defines, may be read after X and is not listed
+543 err site 1 (E 0x90): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+544 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+545 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+546 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:5b099012156fdbad kept=1 reads=419ba1d058226ef7
+547 err site 0 (E 0x28): meanings: T where this site cannot give it
+548 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+549 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+550 ok 1 in place of the walks [2 63 69 1 2 -] apply 4:203049c0c8ae4114 kept=1 reads=14f5f735f57fe2b6
+551 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:1f2f0e765985a444 kept=1 reads=180af43fd3c69f21
+552 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+553 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+554 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:f5811250390f2b7f kept=1 reads=823060ad7a062e7a
+555 err site 0 (E 0x34): body: it writes the output V(7) at 0x84
+556 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+557 err site 1 (E 0x6c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+558 err site 1 (E 0x8c): meanings: T where this site cannot give it
+559 err site 1 (E 0x5c): meanings: field loads at a site without a candidate body
+560 err site 1 (E 0x64): meanings: CommittedTOrEntry where this site cannot give it
+561 err site 0 (E 0x24): live out: V(46), which the walk defines, may be read after X and is not listed
+562 err site 0 (E 0x20): meanings: T where this site cannot give it
+563 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:4e238a8257290d8 kept=1 reads=9cc943c77859b8f6
+564 err structure memory: the field load at 0x3c (Geometry) is read at 0x3c other than by an ALU instruction
+565 err site 0 (E 0x20): meanings: T where this site cannot give it
+566 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:e12d8867da1620df kept=1 reads=695ff46c52faf0d5
+567 err site 0 (E 0x20): meanings: an output listed twice
+568 ok 1 in place of the walks [18 64 70 2 5 - 3.3 3.5 0001000] apply 10:baf0f8cf052e8bfa kept=1 reads=9f2e35b2686becf2
+569 ok 2 in place of the walks [0 64 70 1 2 -] [1 80 86 3 3 -] apply 4:cbe5d705981ee5b kept=1 reads=c4f1fd2217542201
+570 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+571 err site 0 (E 0x18): meanings: T where this site cannot give it
+572 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+573 err site 0 (E 0x24): entry: no single block at E
+574 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+575 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:3cba2b6a54ac8d9c kept=1 reads=272fe782e4184e55
+576 err site 0 (E 0x24): live out: S(44), which the walk defines, may be read after X and is not listed
+577 err site 0 (E 0x1c): meanings: an output listed twice
+578 err structure memory: the field load at 0x44 (Geometry): its use at 0x4c (v_and_b32) may keep bits the query does not give
+579 err site 0 (E 0x30): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+580 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+581 ok 1 in place of the walks [0 250 0 1 2 -] apply 4:2f73f104b9c14508 kept=1 reads=c893a2e74913efce
+582 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+583 ok 1 in place of the walks [26 250 0 1 2 -] apply 4:d5d7f0177b7cd911 kept=1 reads=7bd00811b85f7e2d
+584 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+585 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+586 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+587 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+588 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:5fb08d0a6e778a69 kept=1 reads=84d4272c98c36c6a
+589 err site 0 (E 0x24): pair: the other site does not name this one
+590 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+591 err site 0 (E 0x28): entry: no single block at E
+592 err site 0 (E 0x2c): hit output V(7) may be read after X other than by the committed-status test
+593 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+594 err site 0 (E 0x28): live out: V(44), which the walk defines, may be read after X and is not listed
+595 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+596 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+597 err site 0 (E 0x1c): pair: the other site does not name this one
+598 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+599 err site 0 (E 0x28): meanings: an output listed twice
+600 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:34beff5077cafe37 kept=1 reads=bbb9d8cccbdfb54b
+601 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+602 err site 0 (E 0x30): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+603 err structure memory: the view load at 0x28 is not s_load_dwordx4
+604 err site 0 (E 0x20): meanings: CommittedTOrEntry where this site cannot give it
+605 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+606 err site 0 (E 0x14): meanings: an output listed twice
+607 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+608 err site 0 (E 0x18): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+609 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+610 err site 0 (E 0x24): EXEC at X: X does not set it and the walk may leave it other than at E
+611 err site 1 (E 0x64): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+612 err site 0 (E 0x1c): meanings: CommittedTOrEntry where this site cannot give it
+613 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+614 ok 1 in place of the walks [5 64 70 1 1 - 2.0 2.2 00100] apply 7:147fe67ba465bc91 kept=1 reads=4fe0e56dce72b5f6
+615 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+616 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+617 err site 0 (E 0x24): meanings: not exactly one candidate triangle pointer
+618 err structure memory: the view load at 0x1c is not s_load_dwordx4
+619 err site 0 (E 0x2c): live out: V(46), which the walk defines, may be read after X and is not listed
+620 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+621 err site 0 (E 0x28): live out: S(47), which the walk defines, may be read after X and is not listed
+622 err site 0 (E 0x14): live out: V(44), which the walk defines, may be read after X and is not listed
+623 err site 0 (E 0x30): side effects: the walk stores, exports or sends
+624 err site 0 (E 0x30): meanings: not exactly one candidate triangle pointer
+625 err site 0 (E 0x24): meanings: T where this site cannot give it
+626 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+627 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+628 err site 0 (E 0x28): one entry: an edge from outside enters the walk past E
+629 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+630 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+631 err site 0 (E 0x14): meanings: Instance where this site cannot give it
+632 err site 0 (E 0x20): meanings: T where this site cannot give it
+633 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+634 err site 0 (E 0x20): live out: V(46), which the walk defines, may be read after X and is not listed
+635 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+636 ok 1 in place of the walks [18 240 246 1 4 - 2.0 2.4 00100] apply 8:a25f8c9406c72059 kept=1 reads=31da68fae76ff1d1
+637 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+638 err site 0 (E 0x20): meanings: T where this site cannot give it
+639 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+640 err structure memory: the field load at 0x54 (InstanceId) is read at 0x54 other than by an ALU instruction
+641 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+642 err site 0 (E 0x1c): live out: V(47), which the walk defines, may be read after X and is not listed
+643 err site 0 (E 0x18): hit output V(7) may be read after X other than by the committed-status test
+644 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+645 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:1ebe290f369ed102 kept=1 reads=ac611189e5d8234c
+646 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+647 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+648 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+649 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+650 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:8bb37a489e9dd5b1 kept=1 reads=87bd62e1e86390ed
+651 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+652 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+653 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+654 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+655 err site 0 (E 0x24): meanings: an output listed twice
+656 err site 0 (E 0x18): live out: V(33), which the walk defines, may be read after X and is not listed
+657 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+658 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+659 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:ee8bf3e1d64f6760 kept=1 reads=ca094376e6c73739
+660 err site 0 (E 0x28): live out: V(33), which the walk defines, may be read after X and is not listed
+661 ok 1 in place of the walks [5 64 70 1 2 -] apply 4:f5595b318c55c9e8 kept=1 reads=8720bbdcf2bd9935
+662 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+663 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+664 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+665 ok 1 in place of the walks [6 250 0 1 2 -] apply 4:e4cdb95b6213af62 kept=1 reads=5c2753fd223c630e
+666 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+667 ok 1 in place of the walks [2 64 70 2 3 -] apply 5:3e698e894cee91e2 kept=1 reads=a65e4fb4f99faf71
+668 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+669 err structure memory: the view load at 0x20 is not s_load_dwordx4
+670 err a wave64 program (the sites are read for wave32)
+671 ok 1 in place of the walks [18 63 69 1 2 -] apply 4:7383ae2dde8966f3 kept=1 reads=9c6b8fd3e6f12e56
+672 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+673 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:af08efe25dd9b4c4 kept=1 reads=bd3917b9271eee23
+674 err site 1 (E 0x6c): meanings: HitKind where this site cannot give it
+675 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+676 err site 1 (E 0x70): live out: S(45), which the walk defines, may be read after X and is not listed
+677 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+678 err a wave64 program (the sites are read for wave32)
+679 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+680 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+681 err site 0 (E 0x18): live out: V(45), which the walk defines, may be read after X and is not listed
+682 err site 0 (E 0x14): live out: V(46), which the walk defines, may be read after X and is not listed
+683 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+684 err site 0 (E 0x24): hit output V(7) may be read after X other than by the committed-status test
+685 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+686 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+687 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+688 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+689 err site 1 (E 0x88): ray: the node test names other registers than the listed ones
+690 err site 0 (E 0x14): ray: the node test names other registers than the listed ones
+691 err structure memory: the field load at 0x78 is not a global_load_dword outside the walks
+692 err structure memory: the field load at 0x54 (InstanceId) is read at 0x54 other than by an ALU instruction
+693 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+694 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+695 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+696 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+697 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+698 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+699 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+700 ok 1 in place of the walks [10 64 70 1 4 - 2.0 2.2 00100] apply 8:2786df9d2f55eef7 kept=1 reads=385374449fefd492
+701 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:4a27b6fcdde04bd2 kept=1 reads=355e23dbaba5d433
+702 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+703 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+704 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:76e3bfd6af9f2a59 kept=1 reads=3672f9f8c282f523
+705 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+706 err no spare VGPR for the queries
+707 err site 0 (E 0x24): meanings: T where this site cannot give it
+708 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+709 err structure memory: the field load at 0x4c (Geometry) is read at 0x4c other than by an ALU instruction
+710 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+711 err site 0 (E 0x18): live out: V(33), which the walk defines, may be read after X and is not listed
+712 err site 1 (E 0x50): hit output V(7) may be read after X other than by the committed-status test
+713 err site 0 (E 0x1c): meanings: CommittedTOrEntry where this site cannot give it
+714 err site 0 (E 0x20): meanings: T where this site cannot give it
+715 err site 0 (E 0x18): live out: V(44), which the walk defines, may be read after X and is not listed
+716 err site 1 (E 0x78): meanings: CommittedTOrEntry where this site cannot give it
+717 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+718 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:e839ca10ba1889f kept=1 reads=7ad06d2216dbbb9b
+719 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+720 ok 2 in place of the walks [0 64 70 1 2 -] [1 80 70 4 5 -] apply 6:c712c246cb601c7f kept=1 reads=c2be95dcb0b38dfb
+721 err site 0 (E 0x20): meanings: an output listed twice
+722 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:fcdb48cd203736d8 kept=1 reads=7f8d76075f555210
+723 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:c7164e8281b8bd16 kept=1 reads=755392f59a4b6836
+724 err a wave64 program (the sites are read for wave32)
+725 err site 0 (E 0x28): live out: V(47), which the walk defines, may be read after X and is not listed
+726 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+727 ok 2 in place of the walks [10 64 70 1 2 -] [11 80 86 3 4 -] apply 5:80bfb1c035b1f899 kept=1 reads=e83314589f4105e
+728 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+729 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+730 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+731 err site 0 (E 0x2c): live out: V(33), which the walk defines, may be read after X and is not listed
+732 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:d197ae56cef378c6 kept=1 reads=1fc60703514c9114
+733 err site 0 (E 0x18): t min: the walk writes its register
+734 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+735 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+736 err site 1 (E 0x74): meanings: Instance where this site cannot give it
+737 err site 0 (E 0x2c): live out: S(46), which the walk defines, may be read after X and is not listed
+738 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+739 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:8aed4a436a0d218c kept=1 reads=7843e711b24d44ab
+740 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:261ac7f2e989ba34 kept=1 reads=619a6d0806123f1f
+741 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+742 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+743 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+744 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+745 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+746 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+747 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+748 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:6dbe29ab34ead240 kept=1 reads=5a79da37deecd53f
+749 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:8cda54c862c7ac97 kept=1 reads=d2064875311471ae
+750 err site 0 (E 0x14): meanings: Instance where this site cannot give it
+751 err site 0 (E 0x18): meanings: an output listed twice
+752 ok 1 in place of the walks [0 64 70 1 4 - 2.0 2.2 00100] apply 8:b9b12e8c09cccec5 kept=1 reads=cbd6fb91ac24ad13
+753 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+754 err site 1 (E 0x64): side effects: the walk stores, exports or sends
+755 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+756 err site 0 (E 0x1c): meanings: not exactly one candidate triangle pointer
+757 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+758 err a wave64 program (the sites are read for wave32)
+759 err site 0 (E 0x14): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+760 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+761 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:386389479c3e218f kept=1 reads=27faf40cb4088e3e
+762 err site 0 (E 0x2c): hit output V(7) may be read after X other than by the committed-status test
+763 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+764 err site 1 (E 0x98): meanings: Instance where this site cannot give it
+765 err site 1 (E 0x5c): meanings: an output listed twice
+766 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+767 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+768 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+769 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+770 err site 0 (E 0x30): t min: the listed triangle test is not in the walk or does not read it
+771 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:eefa6110c27020c3 kept=1 reads=cd4cacea0b3efc0a
+772 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+773 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+774 ok 2 in place of the walks [18 64 70 1 2 -] [19 80 70 4 5 -] apply 6:429fc7a18b548205 kept=1 reads=76db0ca0b453433b
+775 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:263b4df64bdfb70b kept=1 reads=e2f7fce30db8b8e4
+776 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:174a8ef45e22ec70 kept=1 reads=86c66762bb7682af
+777 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+778 err structure memory: the field load at 0x58 (Geometry) is read at 0x58 other than by an ALU instruction
+779 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+780 ok 1 in place of the walks [5 64 70 1 4 - 2.3 2.5 001000] apply 9:411cabad69ae7068 kept=1 reads=b38b24a573a4a4b5
+781 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+782 err a wave64 program (the sites are read for wave32)
+783 err site 1 (E 0x68): side effects: the walk stores, exports or sends
+784 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+785 err site 1 (E 0xa0): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+786 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:1364537db05555ba kept=1 reads=f4a7b6eab73949a6
+787 err site 1 (E 0x60): meanings: CommittedTOrEntry where this site cannot give it
+788 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+789 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+790 err site 0 (E 0x18): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+791 err site 0 (E 0x34): side effects: the walk stores, exports or sends
+792 ok 1 in place of the walks [2 250 0 1 2 -] apply 3:5eb9aa7cef1a2d90 kept=1 reads=5716fad2ad774680
+793 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+794 err site 0 (E 0x34): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+795 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+796 err site 0 (E 0x18): t min: the listed triangle test is not in the walk or does not read it
+797 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:dffef1de565eee4c kept=1 reads=225457fff3803206
+798 err structure memory: the field load at 0x40 (InstanceId): its use at 0x48 (v_and_b32) may keep bits the query does not give
+799 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+800 err site 1 (E 0x64): meanings: HitKind where this site cannot give it
+801 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+802 err site 0 (E 0x30): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+803 err site 0 (E 0x20): live out: S(44), which the walk defines, may be read after X and is not listed
+804 err site 0 (E 0x2c): meanings: HitKind where this site cannot give it
+805 ok 1 in place of the walks [26 240 246 1 2 -] apply 3:bea884ad53e79d5e kept=1 reads=b2356cf25637ba94
+806 err site 0 (E 0x28): entry: no single block at E
+807 err site 1 (E 0x60): meanings: Instance where this site cannot give it
+808 err site 0 (E 0x20): live out: V(44), which the walk defines, may be read after X and is not listed
+809 err site 1 (E 0xbc): EXEC at X: X does not set it and the walk may leave it other than at E
+810 err a wave64 program (the sites are read for wave32)
+811 err site 0 (E 0x1c): meanings: T where this site cannot give it
+812 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+813 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+814 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+815 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+816 err site 0 (E 0x1c): live out: V(47), which the walk defines, may be read after X and is not listed
+817 err structure memory: the view load at 0x30 is not s_load_dwordx4
+818 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+819 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:514e95fd651eaba5 kept=1 reads=cee32adcc432b7f3
+820 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+821 err site 0 (E 0x28): pair: the other site does not name this one
+822 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+823 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+824 err site 1 (E 0x6c): hit output V(7) may be read after X other than by the committed-status test
+825 err site 0 (E 0x24): hit output V(7) may be read after X other than by the committed-status test
+826 err site 0 (E 0x20): meanings: T where this site cannot give it
+827 err site 1 (E 0x70): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+828 err structure memory: an unlisted access at 0x68 (global_load_dword) through an address from a structure view or a node pointer
+829 err site 0 (E 0x14): meanings: field loads at a site without a candidate body
+830 err site 1 (E 0x74): body: a scalar load at 0x98
+831 err site 0 (E 0x2c): live out: V(45), which the walk defines, may be read after X and is not listed
+832 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:736cf6a24ab24fb kept=1 reads=b5adbcf85d1e3f8e
+833 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+834 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+835 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+836 err site 0 (E 0x14): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+837 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+838 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+839 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+840 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+841 err site 0 (E 0x24): meanings: not exactly one candidate triangle pointer
+842 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:3cd81eed2acc00fb kept=1 reads=18ceceb34c14bf50
+843 err site 1 (E 0x94): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+844 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+845 err site 0 (E 0x2c): meanings: an output listed twice
+846 err site 1 (E 0x70): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+847 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+848 err a wave64 program (the sites are read for wave32)
+849 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+850 ok 1 in place of the walks [0 250 0 1 2 -] apply 4:7a48ef418580a311 kept=1 reads=4801833e245c52ea
+851 ok 1 in place of the walks [10 240 246 1 2 -] apply 3:33b9dc2fd31065b9 kept=1 reads=aa8ec260316c0f66
+852 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+853 err site 0 (E 0x24): hit output V(7) may be read after X other than by the committed-status test
+854 err site 0 (E 0x18): live out: S(47), which the walk defines, may be read after X and is not listed
+855 err site 0 (E 0x14): side effects: the walk stores, exports or sends
+856 err site 0 (E 0x34): meanings: an output listed twice
+857 err site 0 (E 0x20): pair: the other site does not name this one
+858 err site 0 (E 0x28): pair: the other site does not name this one
+859 err site 0 (E 0x20): meanings: T where this site cannot give it
+860 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+861 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+862 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+863 err site 0 (E 0x14): live out: V(46), which the walk defines, may be read after X and is not listed
+864 err a wave64 program (the sites are read for wave32)
+865 ok 1 in place of the walks [10 64 70 1 4 - 2.0 2.2 00100] apply 8:4860808c394097ad kept=1 reads=440e4b4dad46c5d2
+866 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+867 err site 1 (E 0x68): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+868 err site 1 (E 0x64): ray: the node test names other registers than the listed ones
+869 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+870 err site 0 (E 0x24): live out: V(44), which the walk defines, may be read after X and is not listed
+871 err site 0 (E 0x18): meanings: field loads at a site without a candidate body
+872 err site 1 (E 0x58): meanings: field loads at a site without a candidate body
+873 err structure memory: the field load at 0x4c (Geometry) is read at 0x4c other than by an ALU instruction
+874 ok 1 in place of the walks [5 64 70 1 2 -] apply 4:88f5a20b368f0303 kept=1 reads=6cd7e990119a2b5c
+875 err site 1 (E 0x64): hit output V(7) may be read after X other than by the committed-status test
+876 err site 0 (E 0x20): live out: V(34), which the walk defines, may be read after X and is not listed
+877 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+878 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+879 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+880 err site 0 (E 0x30): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+881 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:d79f26a53c1b9c1b kept=1 reads=d154a6649898668f
+882 err site 0 (E 0x34): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+883 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+884 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:32c72aea0e56bf93 kept=1 reads=90f46e9ecfc5624f
+885 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+886 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:1d3ae3d891d0c429 kept=1 reads=b8fc5ac34425f147
+887 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:396575a4f547a826 kept=1 reads=8fa01f183e97b7a7
+888 err structure memory: the field load at 0x84 (Geometry): its use at 0x8c (v_and_b32) may keep bits the query does not give
+889 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+890 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+891 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+892 err site 0 (E 0x2c): one entry: an edge from outside enters the walk past E
+893 ok 1 in place of the walks [31 240 246 1 2 -] apply 3:32d33239a8b58ae3 kept=1 reads=45a906e02a04c8fa
+894 ok 1 in place of the walks [6 250 0 1 2 -] apply 3:25a464984fe9f11c kept=1 reads=dad55869d28a60e2
+895 err site 1 (E 0x7c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+896 err site 0 (E 0x30): hit output V(7) may be read after X other than by the committed-status test
+897 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+898 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+899 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+900 err site 0 (E 0x18): meanings: CommittedTOrEntry where this site cannot give it
+901 err site 0 (E 0x1c): pair: the other site does not name this one
+902 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:60158fadbe83beae kept=1 reads=34afa84eb691189f
+903 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+904 err site 0 (E 0x28): live out: V(45), which the walk defines, may be read after X and is not listed
+905 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:aa32430e84340e4d kept=1 reads=653eac0600a24997
+906 err site 0 (E 0x20): meanings: T where this site cannot give it
+907 err site 1 (E 0xa0): side effects: the walk stores, exports or sends
+908 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+909 err site 1 (E 0x60): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+910 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+911 err site 0 (E 0x24): live out: S(44), which the walk defines, may be read after X and is not listed
+912 err structure memory: the view load at 0x14 is not s_load_dwordx4
+913 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+914 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:712bd867c115c174 kept=1 reads=3bda10038b7459cd
+915 err site 0 (E 0x14): hit output V(7) may be read after X other than by the committed-status test
+916 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+917 err site 0 (E 0x30): meanings: Instance where this site cannot give it
+918 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+919 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+920 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:5d735dd9865bc79c kept=1 reads=677724cb0dd5d9f3
+921 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:5f4894d2cb3a0e42 kept=1 reads=8179b16b98c89394
+922 err site 0 (E 0x18): pair: the other site does not name this one
+923 err site 1 (E 0x9c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+924 err a wave64 program (the sites are read for wave32)
+925 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+926 err site 0 (E 0x1c): t min: the walk writes its register
+927 err site 0 (E 0x30): meanings: an output listed twice
+928 ok 2 in place of the walks [26 64 70 1 2 -] [27 80 86 4 5 -] apply 7:8bdfa36def996e16 kept=1 reads=c23841bfd40c63ff
+929 err site 1 (E 0x78): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+930 err site 0 (E 0x1c): meanings: not exactly one candidate triangle pointer
+931 err site 0 (E 0x30): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+932 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+933 err site 0 (E 0x2c): meanings: T where this site cannot give it
+934 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+935 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+936 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+937 ok 2 in place of the walks [31 64 70 1 2 -] [32 80 70 4 5 -] apply 7:f3eea3d4bdf818e3 kept=1 reads=8e33e830a5f14b0f
+938 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+939 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+940 ok 2 in place of the walks [5 64 70 1 2 -] [6 80 86 3 4 -] apply 5:a10800cb8fead9e7 kept=1 reads=151b0ebb296115f2
+941 ok 2 in place of the walks [5 64 70 1 2 -] [6 80 86 4 5 -] apply 6:57430bc3382236c2 kept=1 reads=c4833c13c8cb3a33
+942 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+943 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+944 err site 1 (E 0x64): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+945 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+946 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+947 err site 1 (E 0x6c): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+948 err site 1 (E 0x78): ray: the node test names other registers than the listed ones
+949 err a wave64 program (the sites are read for wave32)
+950 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+951 err site 0 (E 0x20): meanings: T where this site cannot give it
+952 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+953 err site 0 (E 0x20): meanings: T where this site cannot give it
+954 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+955 err site 0 (E 0x18): live out: V(46), which the walk defines, may be read after X and is not listed
+956 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+957 err site 0 (E 0x1c): live out: V(46), which the walk defines, may be read after X and is not listed
+958 ok 1 in place of the walks [2 240 246 1 2 -] apply 4:9b98c26d0385c9d kept=1 reads=300216deb29af74f
+959 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+960 err site 0 (E 0x20): body: a cross-lane operation at 0x48 (v_readfirstlane_b32)
+961 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+962 err site 0 (E 0x28): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+963 err site 0 (E 0x24): live out: V(47), which the walk defines, may be read after X and is not listed
+964 err site 0 (E 0x30): meanings: T where this site cannot give it
+965 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+966 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+967 err site 0 (E 0x20): body: it writes the output V(7) at 0x54
+968 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:2541490d64ce065e kept=1 reads=70cbe3e4bc9557fd
+969 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+970 err site 0 (E 0x20): meanings: an output listed twice
+971 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+972 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+973 ok 1 in place of the walks [6 64 70 2 3 -] apply 5:ce05173c602c8112 kept=1 reads=bb3c655e85ce013a
+974 err site 0 (E 0x24): live out: S(46), which the walk defines, may be read after X and is not listed
+975 err site 0 (E 0x28): live out: S(47), which the walk defines, may be read after X and is not listed
+976 err a wave64 program (the sites are read for wave32)
+977 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+978 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+979 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+980 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+981 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+982 err site 1 (E 0x68): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+983 err site 0 (E 0x18): meanings: not exactly one candidate triangle pointer
+984 err site 0 (E 0x20): meanings: T where this site cannot give it
+985 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:125edd76002f6e46 kept=1 reads=a24759a065ad4067
+986 err site 0 (E 0x28): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+987 ok 1 in place of the walks [31 64 70 1 1 - 2.3 2.5 00100] apply 7:5d9fe2045cf3f15d kept=1 reads=9a0b02f282b8ed23
+988 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+989 err site 1 (E 0x74): meanings: an output listed twice
+990 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+991 err site 0 (E 0x2c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+992 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:226851aa4caf9b34 kept=1 reads=73d956d84149f74d
+993 err site 0 (E 0x2c): live out: V(47), which the walk defines, may be read after X and is not listed
+994 err site 0 (E 0x18): live out: V(8), which the walk defines, may be read after X and is not listed
+995 err site 0 (E 0x18): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+996 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+997 err structure memory: the field load at 0xb8 (InstanceId) is read at 0xb8 other than by an ALU instruction
+998 err site 0 (E 0x14): EXEC at X: X does not set it and the walk may leave it other than at E
+999 err site 1 (E 0x8c): meanings: Instance where this site cannot give it
+1000 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+1001 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1002 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1003 err site 0 (E 0x28): meanings: not exactly one candidate triangle pointer
+1004 err site 0 (E 0x1c): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1005 err site 0 (E 0x20): meanings: T where this site cannot give it
+1006 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1007 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1008 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1009 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+1010 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+1011 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1012 err site 0 (E 0x30): meanings: not exactly one candidate triangle pointer
+1013 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1014 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1015 err site 0 (E 0x18): t min: the walk writes its register
+1016 err a wave64 program (the sites are read for wave32)
+1017 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:65bbe3b8c9ea494f kept=1 reads=2481a9037d3caec6
+1018 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1019 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1020 err site 0 (E 0x1c): entry: no single block at E
+1021 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1022 err site 0 (E 0x30): entry: no single block at E
+1023 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1024 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+1025 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:d6b2ab3a7fff0a71 kept=1 reads=b87dbe1137b9b720
+1026 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:671629396cfba63d kept=1 reads=d3773a42384d566e
+1027 err site 1 (E 0x64): meanings: Instance where this site cannot give it
+1028 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:3c64991fed313825 kept=1 reads=22c57944965ffd1b
+1029 err structure memory: the view load at 0x28 is not s_load_dwordx4
+1030 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1031 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1032 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1033 ok 1 in place of the walks [31 64 70 2 3 -] apply 5:46560c9056fe66dc kept=1 reads=5ea9f48b55706b77
+1034 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:43cad06ca3e6ba50 kept=1 reads=9e31be008d83240c
+1035 err site 0 (E 0x24): meanings: an output listed twice
+1036 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+1037 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1038 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:e385a26d1b1f011f kept=1 reads=e3fed396d68742b
+1039 ok 1 in place of the walks [10 250 0 1 2 -] apply 3:a8306e2ba334b4ee kept=1 reads=4392e251353b1f07
+1040 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1041 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:fb93a45e4f4cacd9 kept=1 reads=91c1f78a050fba5b
+1042 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+1043 err site 1 (E 0x68): side effects: the walk stores, exports or sends
+1044 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1045 err site 1 (E 0x5c): ray: the node test names other registers than the listed ones
+1046 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1047 err a wave64 program (the sites are read for wave32)
+1048 err site 0 (E 0x30): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1049 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1050 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1051 err site 0 (E 0x24): meanings: T where this site cannot give it
+1052 ok 1 in place of the walks [5 64 70 1 2 -] apply 4:2c76b1d3cf0d897b kept=1 reads=2abcf9ee787616e6
+1053 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1054 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+1055 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1056 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1057 err site 0 (E 0x30): meanings: T where this site cannot give it
+1058 err a wave64 program (the sites are read for wave32)
+1059 err site 0 (E 0x2c): meanings: field loads at a site without a candidate body
+1060 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+1061 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1062 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1063 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1064 err a wave64 program (the sites are read for wave32)
+1065 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1066 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1067 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+1068 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1069 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1070 ok 2 in place of the walks [26 64 70 1 2 -] [27 80 86 4 5 -] apply 6:78a1e8d86fe7daa1 kept=1 reads=93ad7968206b85cd
+1071 ok 1 in place of the walks [2 240 246 1 2 -] apply 3:ac7e4bebd873fa6e kept=1 reads=ba031cd36527c197
+1072 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1073 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1074 err site 0 (E 0x24): live out: V(33), which the walk defines, may be read after X and is not listed
+1075 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1076 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1077 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1078 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+1079 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1080 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1081 err site 0 (E 0x20): t min: the listed triangle test is not in the walk or does not read it
+1082 err site 1 (E 0x60): hit output V(7) may be read after X other than by the committed-status test
+1083 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+1084 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1085 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+1086 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+1087 err site 1 (E 0x68): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1088 err site 1 (E 0x9c): meanings: field loads at a site without a candidate body
+1089 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+1090 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:a471fc8981f5e9ce kept=1 reads=f8a65e123dd4f817
+1091 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1092 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1093 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1094 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1095 err site 0 (E 0x30): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1096 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1097 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1098 err site 0 (E 0x20): live out: V(44), which the walk defines, may be read after X and is not listed
+1099 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+1100 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1101 err structure memory: the field load at 0x48 (Contribution): its use at 0x50 (v_lshrrev_b32) may keep bits the query does not give
+1102 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:5eb1c0fbc7536126 kept=1 reads=52a6c0c1aa902f33
+1103 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1104 err site 0 (E 0x2c): pair: the other site does not name this one
+1105 err site 0 (E 0x28): meanings: CommittedTOrEntry where this site cannot give it
+1106 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1107 err site 0 (E 0x28): meanings: field loads at a site without a candidate body
+1108 err site 0 (E 0x20): body: a cross-lane operation at 0x50 (v_readfirstlane_b32)
+1109 err site 0 (E 0x2c): meanings: T where this site cannot give it
+1110 err site 0 (E 0x1c): live out: S(45), which the walk defines, may be read after X and is not listed
+1111 err site 0 (E 0x24): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1112 ok 2 in place of the walks [2 64 70 2 3 -] [3 80 86 5 6 -] apply 7:e19a2014882408b7 kept=1 reads=5908d24306124b43
+1113 err site 0 (E 0x2c): EXEC at X: X does not set it and the walk may leave it other than at E
+1114 ok 1 in place of the walks [6 63 69 1 2 -] apply 3:e8d98e1ecffc952e kept=1 reads=9fc87e652cfb534a
+1115 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:8f36e845b9b5a551 kept=1 reads=329225b28ddf1a60
+1116 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1117 err site 0 (E 0x18): meanings: field loads at a site without a candidate body
+1118 err site 1 (E 0x64): ray: the node test names other registers than the listed ones
+1119 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1120 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:1c3b7bdd1be46648 kept=1 reads=c5b75b311dcdce14
+1121 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1122 err site 0 (E 0x24): hit output V(7) may be read after X other than by the committed-status test
+1123 err site 0 (E 0x2c): live out: V(8), which the walk defines, may be read after X and is not listed
+1124 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+1125 err site 0 (E 0x28): meanings: HitKind where this site cannot give it
+1126 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1127 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1128 err site 0 (E 0x28): meanings: T where this site cannot give it
+1129 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:78418ff42f8a411d kept=1 reads=4d921bbc72934430
+1130 ok 1 in place of the walks [31 64 70 1 2 -] apply 4:8c661420e220e81e kept=1 reads=a39619dc483ff7f4
+1131 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:36d90b2b6e6ebafb kept=1 reads=c9e4c897a67f9c27
+1132 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:aa0cc3d45ce86b9a kept=1 reads=226f46a9252fc266
+1133 err site 0 (E 0x14): meanings: not exactly one candidate triangle pointer
+1134 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1135 ok 1 in place of the walks [2 64 70 1 2 -] apply 4:cbb2cf57d2938499 kept=1 reads=f59e6cb672689661
+1136 err site 0 (E 0x1c): meanings: not exactly one candidate triangle pointer
+1137 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1138 err site 0 (E 0x1c): live out: S(45), which the walk defines, may be read after X and is not listed
+1139 err structure memory: the view load at 0x64 is not s_load_dwordx4
+1140 err structure memory: the view load at 0x18 is not s_load_dwordx4
+1141 err structure memory: the field load at 0x48 (Contribution): its use at 0x50 (v_lshrrev_b32) may keep bits the query does not give
+1142 err site 0 (E 0x28): meanings: T where this site cannot give it
+1143 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+1144 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1145 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+1146 ok 1 in place of the walks [31 63 69 1 2 -] apply 3:bbf4fa79958f9149 kept=1 reads=4f9b88f16a42fbe
+1147 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1148 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1149 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1150 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1151 err site 0 (E 0x28): live out: V(45), which the walk defines, may be read after X and is not listed
+1152 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1153 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+1154 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1155 err site 0 (E 0x28): one entry: an edge from outside enters the walk past E
+1156 err site 0 (E 0x1c): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1157 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1158 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1159 err site 1 (E 0x7c): meanings: Instance where this site cannot give it
+1160 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+1161 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:2fb05256cec324df kept=1 reads=b62d8c03684258ec
+1162 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:c2ead1e42b68b402 kept=1 reads=aeb8f6b1f09e0dbf
+1163 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:50f86028bf92ccd9 kept=1 reads=b6626a24e270d906
+1164 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1165 ok 1 in place of the walks [31 240 246 1 2 -] apply 3:2c138723d19d6f51 kept=1 reads=28ebd1e4ff1b62e8
+1166 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+1167 err site 0 (E 0x34): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1168 err site 0 (E 0x14): t min: the listed triangle test is not in the walk or does not read it
+1169 err site 0 (E 0x18): live out: V(47), which the walk defines, may be read after X and is not listed
+1170 err site 0 (E 0x1c): live out: V(8), which the walk defines, may be read after X and is not listed
+1171 err site 1 (E 0x50): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1172 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1173 err site 0 (E 0x20): meanings: T where this site cannot give it
+1174 err site 1 (E 0x68): hit output V(7) may be read after X other than by the committed-status test
+1175 err site 0 (E 0x28): meanings: field loads at a site without a candidate body
+1176 err site 0 (E 0x1c): meanings: CommittedTOrEntry where this site cannot give it
+1177 err a wave64 program (the sites are read for wave32)
+1178 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1179 err structure memory: the field load at 0x50 (Geometry) is read at 0x50 other than by an ALU instruction
+1180 err site 0 (E 0x28): pair: the other site does not name this one
+1181 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1182 err site 0 (E 0x1c): meanings: not exactly one candidate triangle pointer
+1183 err site 0 (E 0x2c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1184 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:3764177b3b8250e0 kept=1 reads=6bf1fde98c734746
+1185 err site 0 (E 0x24): live out: V(46), which the walk defines, may be read after X and is not listed
+1186 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1187 err a wave64 program (the sites are read for wave32)
+1188 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1189 err site 0 (E 0x24): meanings: T where this site cannot give it
+1190 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+1191 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:57b03d21ce755cfa kept=1 reads=77888341615f994e
+1192 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1193 ok 1 in place of the walks [10 64 70 1 4 - 2.0 2.2 001000] apply 9:a64fa8fb0846242a kept=1 reads=7d1350672b59bda1
+1194 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+1195 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+1196 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+1197 err site 0 (E 0x20): t min: the walk writes its register
+1198 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1199 ok 1 in place of the walks [18 64 70 1 1 -] apply 2:aa6c0d8a3cf640a7 kept=1 reads=d8ec4c8f55e49f61
+1200 err site 0 (E 0x28): live out: V(33), which the walk defines, may be read after X and is not listed
+1201 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:f56fc250de6fb00f kept=1 reads=ef5320052c08b110
+1202 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1203 err site 0 (E 0x14): meanings: not exactly one candidate triangle pointer
+1204 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+1205 err site 0 (E 0x24): meanings: CommittedTOrEntry where this site cannot give it
+1206 err site 0 (E 0x20): live out: V(8), which the walk defines, may be read after X and is not listed
+1207 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+1208 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+1209 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1210 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1211 err site 0 (E 0x18): t min: the listed triangle test is not in the walk or does not read it
+1212 err site 0 (E 0x24): meanings: not exactly one candidate triangle pointer
+1213 err site 0 (E 0x14): pair: the other site does not name this one
+1214 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1215 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+1216 ok 1 in place of the walks [31 63 69 2 3 -] apply 5:187cb6568a9db88b kept=1 reads=fdf4916ef8345d0a
+1217 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1218 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1219 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+1220 err structure memory: the view load at 0x64 is not s_load_dwordx4
+1221 err site 0 (E 0x1c): live out: V(46), which the walk defines, may be read after X and is not listed
+1222 err site 0 (E 0x1c): body: a cross-lane operation at 0x40 (v_readfirstlane_b32)
+1223 err site 0 (E 0x1c): meanings: not exactly one candidate triangle pointer
+1224 err site 0 (E 0x1c): meanings: T where this site cannot give it
+1225 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1226 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1227 err site 0 (E 0x30): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1228 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+1229 err site 0 (E 0x30): side effects: the walk stores, exports or sends
+1230 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:98cfb6a75e5fd3d8 kept=1 reads=9a63646989701c30
+1231 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1232 err site 0 (E 0x18): hit output V(7) may be read after X other than by the committed-status test
+1233 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+1234 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+1235 err a wave64 program (the sites are read for wave32)
+1236 ok 1 in place of the walks [2 64 70 1 2 -] apply 4:d6c91b989755c294 kept=1 reads=d79646b3fdb477fa
+1237 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+1238 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1239 err site 0 (E 0x18): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1240 ok 1 in place of the walks [26 64 70 1 2 -] apply 4:125e73af187531de kept=1 reads=cff62c3777150821
+1241 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+1242 err site 0 (E 0x1c): meanings: T where this site cannot give it
+1243 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+1244 err site 1 (E 0x70): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1245 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1246 err site 0 (E 0x24): live out: V(34), which the walk defines, may be read after X and is not listed
+1247 ok 1 in place of the walks [31 64 70 1 1 -] apply 2:c895596a142ef3ff kept=1 reads=567224a8da0fe8ca
+1248 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1249 err site 0 (E 0x18): pair: the other site does not name this one
+1250 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1251 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1252 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1253 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+1254 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1255 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+1256 err site 0 (E 0x14): EXEC at X: X does not set it and the walk may leave it other than at E
+1257 err site 0 (E 0x24): hit output V(7) may be read after X other than by the committed-status test
+1258 err site 0 (E 0x20): meanings: T where this site cannot give it
+1259 err site 0 (E 0x28): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1260 err site 0 (E 0x20): meanings: not exactly one candidate triangle pointer
+1261 err site 1 (E 0x90): ray: the node test names other registers than the listed ones
+1262 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1263 err site 0 (E 0x14): meanings: an output listed twice
+1264 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:b7cbace6dae314dd kept=1 reads=b50955f00a0ae6ee
+1265 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1266 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1267 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1268 ok 1 in place of the walks [2 64 70 2 3 -] apply 5:3eb7bb7b62eb344a kept=1 reads=56e08ff3a7a9f33
+1269 err site 0 (E 0x24): meanings: T where this site cannot give it
+1270 err site 0 (E 0x20): meanings: an output listed twice
+1271 ok 1 in place of the walks [0 240 246 1 2 -] apply 3:34d29758e4af2b7a kept=1 reads=e2e6a3eab1e66d9a
+1272 err site 0 (E 0x14): live out: V(8), which the walk defines, may be read after X and is not listed
+1273 err site 0 (E 0x24): meanings: an output listed twice
+1274 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1275 ok 1 in place of the walks [0 64 70 1 2 -] apply 4:34ed2bab04f01313 kept=1 reads=d669ff96a0efcdeb
+1276 err site 0 (E 0x18): live out: V(47), which the walk defines, may be read after X and is not listed
+1277 err site 0 (E 0x1c): live out: S(46), which the walk defines, may be read after X and is not listed
+1278 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1279 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1280 err structure memory: the field load at 0x7c (InstanceId): its use at 0x84 (v_lshrrev_b32) may keep bits the query does not give
+1281 err site 0 (E 0x14): live out: V(33), which the walk defines, may be read after X and is not listed
+1282 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1283 err site 0 (E 0x1c): meanings: T where this site cannot give it
+1284 err site 0 (E 0x18): hit output V(7) may be read after X other than by the committed-status test
+1285 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1286 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1287 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1288 ok 1 in place of the walks [5 64 70 1 2 -] apply 3:23d6745be38df473 kept=1 reads=549bcbddbe090b99
+1289 err site 0 (E 0x34): one entry: an edge from outside enters the walk past E
+1290 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1291 err site 0 (E 0x2c): meanings: an output listed twice
+1292 err site 0 (E 0x28): meanings: an output listed twice
+1293 err site 0 (E 0x2c): meanings: Instance where this site cannot give it
+1294 err structure memory: the view load at 0x24 is not s_load_dwordx4
+1295 err site 1 (E 0x7c): meanings: T where this site cannot give it
+1296 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+1297 err site 0 (E 0x28): meanings: T where this site cannot give it
+1298 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:4e64be2c1d0a4342 kept=1 reads=ba5af8cd260881b3
+1299 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+1300 err site 0 (E 0x24): live out: V(33), which the walk defines, may be read after X and is not listed
+1301 ok 1 in place of the walks [18 64 70 1 2 -] apply 3:e9436c517db73eda kept=1 reads=f0173b2e0e395b53
+1302 ok 2 in place of the walks [2 64 70 1 2 -] [3 80 86 3 4 -] apply 5:6f1b211c7e95d86e kept=1 reads=5cd98989c1655ece
+1303 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1304 err site 0 (E 0x2c): live out: V(33), which the walk defines, may be read after X and is not listed
+1305 err structure memory: an unlisted access at 0xc (global_load_dword) through an address from a structure view or a node pointer
+1306 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1307 err site 0 (E 0x1c): meanings: an output listed twice
+1308 err structure memory: the view load at 0x80 is not s_load_dwordx4
+1309 err site 0 (E 0x14): meanings: Instance where this site cannot give it
+1310 err site 0 (E 0x18): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1311 ok 1 in place of the walks [18 64 70 1 2 -] apply 4:5bad7a3e9c3a9aca kept=1 reads=7a105047ac161b6d
+1312 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:fab42b57da8a30a1 kept=1 reads=c3ead278bb56bda5
+1313 err site 0 (E 0x1c): meanings: field loads at a site without a candidate body
+1314 ok 1 in place of the walks [2 64 70 1 2 -] apply 3:d0ff948f77db40c0 kept=1 reads=193d54052dd9a215
+1315 err site 0 (E 0x18): pair: the other site does not name this one
+1316 err site 1 (E 0x68): side effects: the walk stores, exports or sends
+1317 err site 0 (E 0x14): live out: S(47), which the walk defines, may be read after X and is not listed
+1318 err site 0 (E 0x20): meanings: not exactly one candidate triangle pointer
+1319 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1320 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1321 err structure memory: the field load at 0x40 (InstanceId): its use at 0x48 (v_lshrrev_b32) may keep bits the query does not give
+1322 err site 1 (E 0x74): meanings: Instance where this site cannot give it
+1323 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1324 err site 0 (E 0x1c): live out: V(44), which the walk defines, may be read after X and is not listed
+1325 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+1326 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+1327 err site 1 (E 0x74): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1328 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1329 err site 0 (E 0x20): body: a scalar load at 0x44
+1330 err site 0 (E 0x20): live out: V(33), which the walk defines, may be read after X and is not listed
+1331 err site 0 (E 0x1c): pair: the other site does not name this one
+1332 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1333 err site 1 (E 0x6c): hit output V(7) may be read after X other than by the committed-status test
+1334 err a wave64 program (the sites are read for wave32)
+1335 err site 0 (E 0x34): live out: V(46), which the walk defines, may be read after X and is not listed
+1336 err site 0 (E 0x24): EXEC at X: X does not set it and the walk may leave it other than at E
+1337 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1338 err site 0 (E 0x24): meanings: an output listed twice
+1339 err a wave64 program (the sites are read for wave32)
+1340 err structure memory: the view load at 0x18 is not s_load_dwordx4
+1341 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1342 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+1343 err site 0 (E 0x20): meanings: Instance where this site cannot give it
+1344 err site 0 (E 0x24): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1345 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1346 ok 1 in place of the walks [31 64 70 1 2 -] apply 3:20aad8929b354563 kept=1 reads=e111568efbb683ed
+1347 err site 0 (E 0x28): meanings: Instance where this site cannot give it
+1348 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1349 err site 0 (E 0x28): side effects: the walk stores, exports or sends
+1350 err structure memory: the field load at 0x40 (InstanceId): its use at 0x48 (v_lshrrev_b32) may keep bits the query does not give
+1351 err site 1 (E 0x58): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1352 err site 0 (E 0x24): meanings: field loads at a site without a candidate body
+1353 err site 0 (E 0x20): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1354 err site 0 (E 0x34): meanings: T where this site cannot give it
+1355 err site 0 (E 0x20): meanings: an output listed twice
+1356 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:108d5a3d97539e73 kept=1 reads=93038de7b88752ac
+1357 err site 0 (E 0x18): ray: the node test names other registers than the listed ones
+1358 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:ab0bcbcecb55c840 kept=1 reads=73b53911a565efad
+1359 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1360 err site 0 (E 0x1c): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1361 err site 0 (E 0x18): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1362 err site 1 (E 0x90): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1363 err site 0 (E 0x24): live out: V(33), which the walk defines, may be read after X and is not listed
+1364 err site 1 (E 0x78): meanings: Instance where this site cannot give it
+1365 err site 0 (E 0x28): meanings: T where this site cannot give it
+1366 err site 0 (E 0x20): live out: V(46), which the walk defines, may be read after X and is not listed
+1367 err site 0 (E 0x20): meanings: CommittedTOrEntry where this site cannot give it
+1368 err site 0 (E 0x18): meanings: HitKind where this site cannot give it
+1369 ok 1 in place of the walks [0 64 70 1 2 -] apply 3:b17b0038c4ce2fc7 kept=1 reads=58d3602feed7e268
+1370 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:255dbcb03e4fed7f kept=1 reads=905c1a0b4ced265e
+1371 err site 0 (E 0x28): live out: V(44), which the walk defines, may be read after X and is not listed
+1372 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1373 ok 1 in place of the walks [6 64 70 1 2 -] apply 3:1c2741d75a1d3db4 kept=1 reads=4fa1cebc303022be
+1374 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1375 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+1376 ok 1 in place of the walks [18 64 70 1 1 -] apply 2:5c4e9af558dacae kept=1 reads=c24928b02fe0cd1b
+1377 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+1378 ok 1 in place of the walks [0 250 0 1 2 -] apply 3:43858522191241e kept=1 reads=12f1c9b4dc9f45d5
+1379 err site 1 (E 0x64): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1380 err site 1 (E 0x70): not exactly one hit output
+1381 err site 0 (E 0x34): meanings: field loads at a site without a candidate body
+1382 ok 1 in place of the walks [26 64 70 1 2 -] apply 3:6c65c483c68728a0 kept=1 reads=74ca312575a8267b
+1383 err site 1 (E 0x5c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1384 err site 0 (E 0x20): pair: the other site does not name this one
+1385 err site 0 (E 0x20): meanings: HitKind where this site cannot give it
+1386 err site 1 (E 0x5c): live out: V(45), which the walk defines, may be read after X and is not listed
+1387 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:1c67440236a4cac8 kept=1 reads=2bb46ab369e44260
+1388 err site 0 (E 0x28): hit output V(7) may be read after X other than by the committed-status test
+1389 err site 0 (E 0x1c): one entry: an edge from outside enters the walk past E
+1390 err site 0 (E 0x24): one entry: an edge from outside enters the walk past E
+1391 err site 0 (E 0x28): one entry: an edge from outside enters the walk past E
+1392 ok 1 in place of the walks [18 64 70 1 1 -] apply 2:1a340de531b1b742 kept=1 reads=614bc5e047a40543
+1393 err site 0 (E 0x2c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1394 err site 0 (E 0x18): meanings: an output listed twice
+1395 err site 0 (E 0x20): live out: V(45), which the walk defines, may be read after X and is not listed
+1396 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+1397 err site 0 (E 0x1c): live out: V(8), which the walk defines, may be read after X and is not listed
+1398 err site 1 (E 0x50): meanings: Instance where this site cannot give it
+1399 err site 0 (E 0x30): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1400 err site 0 (E 0x24): meanings: an output listed twice
+1401 err site 0 (E 0x2c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1402 err site 0 (E 0x1c): hit output V(7) may be read after X other than by the committed-status test
+1403 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1404 err site 0 (E 0x24): meanings: an output listed twice
+1405 err structure memory: the field load at 0x5c (Geometry) is read at 0x5c other than by an ALU instruction
+1406 err site 1 (E 0x84): meanings: HitKind where this site cannot give it
+1407 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1408 err site 0 (E 0x30): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1409 ok 1 in place of the walks [5 64 70 1 4 - 2.3 2.5 001000] apply 9:aed0f80ed67f9ba3 kept=1 reads=711703bbbc14a6f4
+1410 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+1411 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+1412 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:b65ac4b76569d82f kept=1 reads=6d8687bf2dae512e
+1413 err site 0 (E 0x28): meanings: T where this site cannot give it
+1414 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1415 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1416 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1417 err site 1 (E 0x64): meanings: HitKind where this site cannot give it
+1418 err site 0 (E 0x24): meanings: HitKind where this site cannot give it
+1419 err site 0 (E 0x2c): ray: the node test names other registers than the listed ones
+1420 err site 0 (E 0x24): pair: the other site does not name this one
+1421 err structure memory: the field load at 0x90 (Contribution): its use at 0x98 (v_and_b32) may keep bits the query does not give
+1422 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+1423 err site 0 (E 0x20): ray: the node test names other registers than the listed ones
+1424 err site 0 (E 0x1c): live into the body: V(34), which the walk defines, is read in the body and is not a candidate register
+1425 err site 0 (E 0x24): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1426 err site 0 (E 0x20): meanings: field loads at a site without a candidate body
+1427 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1428 err site 0 (E 0x2c): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1429 err site 0 (E 0x1c): side effects: the walk stores, exports or sends
+1430 ok 1 in place of the walks [0 63 69 1 2 -] apply 3:8939480fa11c4d9f kept=1 reads=78e90bd50e92b04b
+1431 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1432 err site 0 (E 0x20): side effects: the walk stores, exports or sends
+1433 err site 0 (E 0x14): ray: the node test names other registers than the listed ones
+1434 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1435 ok 1 in place of the walks [10 64 70 1 2 -] apply 4:f444737b8f52c53d kept=1 reads=50ea2d740cf38782
+1436 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1437 err site 0 (E 0x20): hit output V(7) may be read after X other than by the committed-status test
+1438 err site 0 (E 0x14): hit output V(7) may be read after X other than by the committed-status test
+1439 err site 0 (E 0x18): meanings: Instance where this site cannot give it
+1440 err site 0 (E 0x2c): live out: V(34), which the walk defines, may be read after X and is not listed
+1441 err site 0 (E 0x30): pair: the other site does not name this one
+1442 err site 1 (E 0x70): meanings: Instance where this site cannot give it
+1443 err site 0 (E 0x1c): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1444 err site 1 (E 0x68): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1445 err site 0 (E 0x14): meanings: Instance where this site cannot give it
+1446 err site 0 (E 0x1c): meanings: Instance where this site cannot give it
+1447 err site 0 (E 0x2c): not exactly one hit output
+1448 ok 1 in place of the walks [6 64 70 1 2 -] apply 4:e2cd3c69458a4ef6 kept=1 reads=beb510710074229b
+1449 ok 1 in place of the walks [10 64 70 1 2 -] apply 3:55125273a3461a4d kept=1 reads=4b28b861d3d626cf
+1450 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1451 err site 0 (E 0x14): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1452 err site 1 (E 0x70): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1453 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1454 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1455 err site 0 (E 0x20): commit: the walk commits where the decision register is Eq(1), the table says Ne(1)
+1456 err site 0 (E 0x14): live out: V(44), which the walk defines, may be read after X and is not listed
+1457 err site 0 (E 0x14): hit output V(7) may be read after X other than by the committed-status test
+1458 err site 0 (E 0x18): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1459 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1460 err site 0 (E 0x28): ray: the node test names other registers than the listed ones
+1461 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1462 err site 1 (E 0xbc): ray: the node test names other registers than the listed ones
+1463 err site 0 (E 0x2c): entry: no single block at E
+1464 err structure memory: the field load at 0x44 (Geometry) is read at 0x44 other than by an ALU instruction
+1465 err site 0 (E 0x1c): meanings: CommittedTOrEntry where this site cannot give it
+1466 ok 1 in place of the walks [2 64 70 1 4 - 2.0 2.2 001000] apply 9:14927867c6ead418 kept=1 reads=8716a78ab00621da
+1467 err site 0 (E 0x1c): meanings: an output listed twice
+1468 err site 0 (E 0x1c): meanings: HitKind where this site cannot give it
+1469 err site 0 (E 0x20): live out: V(47), which the walk defines, may be read after X and is not listed
+1470 err site 1 (E 0x7c): ray: the node test names other registers than the listed ones
+1471 err site 0 (E 0x2c): body: a cross-lane operation at 0x58 (v_readfirstlane_b32)
+1472 ok 1 in place of the walks [31 250 0 1 2 -] apply 3:6ba5939700bcd2e1 kept=1 reads=d2c8ba141ef176af
+1473 ok 1 in place of the walks [2 250 0 1 2 -] apply 4:f6160b14ce0f171f kept=1 reads=ce75e0267752a54c
+1474 err site 0 (E 0x30): meanings: field loads at a site without a candidate body
+1475 err site 0 (E 0x24): meanings: Instance where this site cannot give it
+1476 err site 0 (E 0x20): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1477 err site 0 (E 0x20): one entry: an edge from outside enters the walk past E
+1478 err site 0 (E 0x24): side effects: the walk stores, exports or sends
+1479 err site 0 (E 0x14): commit: the walk commits where the decision register is Ne(2), the table says Eq(2)
+1480 ok 1 in place of the walks [10 240 246 1 2 -] apply 4:15d0143393e4db81 kept=1 reads=1aae536f34cf6f74
+1481 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1482 ok 1 in place of the walks [5 250 0 1 2 -] apply 3:b031dd6d24f11e90 kept=1 reads=3f08d5b057c11e47
+1483 err site 0 (E 0x2c): side effects: the walk stores, exports or sends
+1484 err site 0 (E 0x20): meanings: an output listed twice
+1485 err site 0 (E 0x28): meanings: not exactly one candidate triangle pointer
+1486 err site 0 (E 0x20): commit: the walk commits where the decision register is Ne(1), the table says Eq(1)
+1487 err site 0 (E 0x1c): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1488 err site 0 (E 0x14): meanings: HitKind where this site cannot give it
+1489 err site 0 (E 0x1c): ray: the node test names other registers than the listed ones
+1490 ok 1 in place of the walks [18 64 70 2 3 -] apply 5:b6af1eac8536a96b kept=1 reads=ed961beb5998b1bf
+1491 err site 0 (E 0x24): ray: the node test names other registers than the listed ones
+1492 err site 1 (E 0x64): one entry: an edge from outside enters the walk past E
+1493 err site 0 (E 0x20): commit: the walk commits where the decision register is Eq(2), the table says Ne(2)
+1494 err site 0 (E 0x18): meanings: field loads at a site without a candidate body
+1495 err site 0 (E 0x24): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1496 err site 0 (E 0x30): node tests: not exactly the listed ones in the walk, as image_bvh64_intersect_ray
+1497 err site 0 (E 0x18): side effects: the walk stores, exports or sends
+1498 err site 0 (E 0x28): node tests: not exactly the listed ones in the walk, as image_bvh_intersect_ray
+1499 err site 0 (E 0x20): meanings: not exactly one candidate triangle pointer

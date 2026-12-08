@@ -1,0 +1,13 @@
+// LARP_ERRC(name, text): the error codes. Append only; never renumber.
+LARP_ERRC(Ok, "no error")
+LARP_ERRC(Truncated, "input ends early")
+LARP_ERRC(BadMagic, "bad signature")
+LARP_ERRC(Unsupported, "unsupported format or machine")
+LARP_ERRC(OutOfRange, "offset or address out of range")
+LARP_ERRC(Overflow, "integer overflow")
+LARP_ERRC(Malformed, "malformed structure")
+LARP_ERRC(NotFound, "not found")
+LARP_ERRC(Io, "input/output failure")
+LARP_ERRC(OutOfMemory, "out of memory")
+LARP_ERRC(Platform, "operating system call failed")
+LARP_ERRC(Policy, "refused by policy")

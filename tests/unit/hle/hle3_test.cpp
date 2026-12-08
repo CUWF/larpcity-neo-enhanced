@@ -1,0 +1,592 @@
+// Third batch of the runtime: xsystem, xgame, lifecycle, storage, display,
+// xgamesave, xstore. Everything written goes under the current directory
+// and is removed again.
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include "check.h"
+#include "larp/core/base.h"
+#include "larp/gpu/console.h"
+#include "larp/hle/modules/display.h"
+#include "larp/hle/modules/lifecycle.h"
+#include "larp/hle/modules/storage.h"
+#include "larp/hle/modules/xgame.h"
+#include "larp/hle/modules/xgameruntime.h"
+#include "larp/hle/modules/xgamesave.h"
+#include "larp/hle/modules/xpackage.h"
+#include "larp/hle/modules/xstore.h"
+#include "larp/hle/modules/xsystem.h"
+#include "larp/hle/runtime.h"
+
+namespace {
+
+using namespace larp;
+namespace fs = std::filesystem;
+namespace rt = larp::hle::xgameruntime;
+namespace xsystem = larp::hle::xsystem;
+namespace xgame = larp::hle::xgame;
+namespace lifecycle = larp::hle::lifecycle;
+namespace storage = larp::hle::storage;
+namespace display = larp::hle::display;
+namespace gs = larp::hle::xgamesave;
+namespace xstore = larp::hle::xstore;
+namespace runtime = larp::hle::runtime;
+namespace console = larp::gpu::console;
+
+using rt::Hresult;
+using rt::Object;
+
+// A method of an object, as title code calls it: by slot.
+template <class Fn>
+Fn* slot(const Object& object, usize index) {
+  return reinterpret_cast<Fn*>(reinterpret_cast<uptr>(object.vtable[index]));
+}
+
+// A folder under the current directory, removed at the end; the title is
+// reset too.
+struct Scratch {
+  fs::path dir;
+  explicit Scratch(const char* name) {
+    std::error_code ec;
+    dir = fs::current_path(ec) / name;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+  }
+  ~Scratch() {
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    runtime::set_title(runtime::Title{});
+  }
+  Scratch(const Scratch&) = delete;
+  Scratch& operator=(const Scratch&) = delete;
+};
+
+std::string_view text_of(const u8* bytes) { return reinterpret_cast<const char*>(bytes); }
+
+void* local_machine() { return reinterpret_cast<void*>(uptr{0xffff'ffff'8000'0002ull}); }
+
+u32 read_console_mode(void* key, u32* kind) {
+  u32 value = 0;
+  u32 size = sizeof value;
+  const u32 status = xsystem::RegQueryValueExW(key, L"consolemode", nullptr, kind, reinterpret_cast<u8*>(&value), &size);
+  return status == 0 && size == 4 ? value : 0xffff'ffffu;
+}
+
+}  // namespace
+
+TEST(xsystem_device_type_and_names_for_both_consoles) {
+  CHECK(xsystem::console_mode(console::Console::SeriesX) == 0x64);
+  CHECK(xsystem::console_mode(console::Console::SeriesS) == 0x60);
+
+  void* key = nullptr;
+  CHECK(xsystem::RegOpenKeyW(local_machine(), L"software\\microsoft\\windows nt\\currentversion\\oem", &key) == 0);
+  REQUIRE(key != nullptr);
+  void* ex_key = nullptr;
+  CHECK(xsystem::RegOpenKeyExW(local_machine(), L"Software\\Microsoft\\Windows NT\\CurrentVersion\\OEM", 0, 0x20019,
+                               &ex_key) == 0);
+  CHECK(ex_key == key);
+  // The key has no subkeys and one value.
+  void* sub = nullptr;
+  CHECK(xsystem::RegOpenKeyW(key, L"anything", &sub) == 2);
+  u32 size = 4;
+  u8 data[4] = {};
+  CHECK(xsystem::RegQueryValueExW(key, L"Other", nullptr, nullptr, data, &size) == 2);
+  CHECK(xsystem::RegQueryValueExW(key, L"ConsoleMode", nullptr, nullptr, data, nullptr) == 87);
+  size = 2;
+  CHECK(xsystem::RegQueryValueExW(key, L"ConsoleMode", nullptr, nullptr, data, &size) == 234);
+  CHECK(size == 4);
+  u32 kind = 0;
+  size = 0;
+  CHECK(xsystem::RegQueryValueExW(key, L"ConsoleMode", nullptr, &kind, nullptr, &size) == 0);
+  CHECK(kind == 4);
+  CHECK(size == 4);
+
+  using Analytics = xsystem::AnalyticsInfo*(const Object*, xsystem::AnalyticsInfo*);
+  const auto analytics = slot<Analytics>(xsystem::analytics_object, 3);
+
+  console::set(console::Console::SeriesS);
+  kind = 0;
+  CHECK(read_console_mode(key, &kind) == 0x60);
+  CHECK(kind == 4);
+  xsystem::AnalyticsInfo info;
+  std::memset(&info, 0xff, sizeof info);
+  CHECK(analytics(&xsystem::analytics_object, &info) == &info);
+  CHECK(text_of(info.family) == "Xbox");
+  CHECK(text_of(info.form) == "Xbox Series S");
+  CHECK(info.os == (xsystem::Version{10, 0, 22000, 0}));
+  CHECK(info.hosting_os == info.os);
+
+  console::set(console::Console::SeriesX);
+  CHECK(read_console_mode(key, nullptr) == 0x64);
+  std::memset(&info, 0xff, sizeof info);
+  analytics(&xsystem::analytics_object, &info);
+  CHECK(text_of(info.form) == "Xbox Series X");
+
+  CHECK(xsystem::RegCloseKey(key) == 0);
+
+  using Getter = Hresult(const Object*, usize, u8*, usize*);
+  u8 buffer[64] = {};
+  usize used = 0;
+  CHECK(slot<Getter>(xsystem::object, 4)(&xsystem::object, sizeof buffer, buffer, &used) == rt::kOk);
+  CHECK(text_of(buffer) == "RETAIL");
+  CHECK(slot<Getter>(xsystem::object, 3)(&xsystem::object, sizeof buffer, buffer, &used) == rt::kOk);
+  CHECK(text_of(buffer).size() == 38);
+  CHECK(slot<Getter>(xsystem::object, 5)(&xsystem::object, sizeof buffer, buffer, &used) == rt::kOk);
+  CHECK(text_of(buffer).size() == 44);
+
+  const hle::HleModule module = xsystem::module();
+  CHECK(module.name == "device type");
+  CHECK(module.exports.size() == 4);
+  CHECK(module.serves("advapi32.dll"));
+}
+
+TEST(xgame_title_features_and_relaunch_arguments) {
+  runtime::Title title;
+  title.id = 0x1234abcd;
+  runtime::set_title(title);
+  u32 id = 0;
+  CHECK(slot<Hresult(const Object*, u32*)>(xgame::title_object, 3)(&xgame::title_object, &id) == rt::kOk);
+  CHECK(id == 0x1234abcd);
+  runtime::set_title(runtime::Title{});
+
+  const auto available = slot<bool(const Object*, u32)>(xgame::features_object, 3);
+  CHECK(available(&xgame::features_object, 0));
+  CHECK(available(&xgame::features_object, 16));
+  CHECK(!available(&xgame::features_object, 17));
+  CHECK(available(&xgame::features_object, 20));
+  CHECK(!available(&xgame::features_object, 21));
+
+  u64 token = 0;
+  using Register = Hresult(const Object*, const void*, void*, const void*, u64*);
+  CHECK(slot<Register>(xgame::invites_object, 3)(&xgame::invites_object, nullptr, nullptr, nullptr, &token) == rt::kOk);
+  CHECK(slot<bool(const Object*, u64, bool)>(xgame::invites_object, 4)(&xgame::invites_object, token, true));
+
+  using Args = std::vector<std::wstring>;
+  const Args ours = {L"run", L"--console", L"s", L"C:\\game\\a.exe", L"--", L"-old"};
+  CHECK(xgame::detail::relaunch_args(ours, L"C:\\game\\a.exe", "G:\\b.exe", "  -x  -y\t") ==
+        (Args{L"run", L"--console", L"s", L"G:\\b.exe", L"--", L"-x", L"-y"}));
+  CHECK(xgame::detail::relaunch_args(ours, L"C:\\game\\a.exe", "", "   ") ==
+        (Args{L"run", L"--console", L"s", L"C:\\game\\a.exe"}));
+}
+
+TEST(lifecycle_window_fit_and_module) {
+  const lifecycle::detail::Area area{0, 0, 1920, 1080};
+  CHECK(lifecycle::detail::fit_into(area, 1280, 720) == (std::pair<i32, i32>{1280, 720}));
+  CHECK(lifecycle::detail::fit_into(area, 3840, 2160) == (std::pair<i32, i32>{1920, 1080}));
+  const i32 use_default = static_cast<i32>(0x80000000u);  // CW_USEDEFAULT
+  CHECK(lifecycle::detail::fit_into(area, use_default, use_default) == (std::pair<i32, i32>{use_default, use_default}));
+  const auto tall = lifecycle::detail::fit_into(area, 1000, 4320);
+  CHECK(tall.second == 1080);
+  CHECK(tall.first == 250);
+
+  usize registration = 0;
+  CHECK(lifecycle::RegisterAppStateChangeNotification(nullptr, nullptr, &registration) == 87);
+  const hle::HleModule module = lifecycle::module();
+  CHECK(module.name == "lifecycle");
+  CHECK(module.exports.size() == 4);
+}
+
+TEST(storage_path_and_space) {
+  using PathSize = Hresult(const Object*, usize*);
+  using PathText = Hresult(const Object*, usize, u8*, usize*);
+  const auto path_size = slot<PathSize>(storage::object, 3);
+  const auto path_text = slot<PathText>(storage::object, 4);
+
+  // Before the title is set there is no storage.
+  runtime::set_title(runtime::Title{});
+  usize size = 0;
+  CHECK(path_size(&storage::object, &size) == rt::kNotSupported);
+  CHECK(!storage::detail::folder().has_value());
+
+  Scratch scratch("larp_hle3_storage");
+  runtime::Title title;
+  title.id = 0x0badf00d;
+  title.storage = scratch.dir / "storage";
+  title.storage_bytes = u64{1} << 20;
+  std::error_code ec;
+  fs::create_directories(title.storage / "sub", ec);
+  runtime::set_title(title);
+
+  const auto folder = storage::detail::folder();
+  REQUIRE(folder.has_value());
+  REQUIRE(folder->size() == 3);
+  CHECK((*folder)[0] >= 'D' && (*folder)[0] <= 'Z');
+  CHECK(folder->substr(1) == ":\\");
+  // The same folder keeps its letter.
+  CHECK(storage::detail::folder() == folder);
+
+  CHECK(path_size(&storage::object, &size) == rt::kOk);
+  CHECK(size == 4);
+  u8 buffer[16] = {};
+  usize used = 0;
+  CHECK(path_text(&storage::object, 3, buffer, &used) == storage::kFail);
+  CHECK(path_text(&storage::object, sizeof buffer, buffer, &used) == rt::kOk);
+  CHECK(text_of(buffer) == *folder);
+
+  {
+    std::ofstream file(title.storage / "sub" / "data.bin", std::ios::binary);
+    file << "0123456789";
+  }
+  storage::SpaceInfo info{};
+  CHECK(slot<Hresult(const Object*, storage::SpaceInfo*)>(storage::object, 5)(&storage::object, &info) == rt::kOk);
+  CHECK(info.used == 10);
+  CHECK(info.total == (u64{1} << 20));
+  CHECK(info.total_free == (u64{1} << 20) - 10);
+  CHECK(info.available_free <= info.total_free);
+  CHECK(storage::disk_free(title.storage) > 0);
+}
+
+namespace {
+
+struct Seen {
+  int count = 0;
+  std::string name;
+  std::string display;
+  u32 blob_count = 0;
+  u64 total_size = 0;
+  bool needs_sync = true;
+};
+
+bool see_container(const gs::ContainerInfo* info, void* context) {
+  Seen& seen = *static_cast<Seen*>(context);
+  ++seen.count;
+  seen.name = info->name;
+  seen.display = info->display_name;
+  seen.blob_count = info->blob_count;
+  seen.total_size = info->total_size;
+  seen.needs_sync = info->needs_sync;
+  return true;
+}
+
+bool see_blob(const gs::BlobInfo* info, void* context) {
+  auto& names = *static_cast<std::vector<std::pair<std::string, u32>>*>(context);
+  names.emplace_back(info->name, info->size);
+  return true;
+}
+
+// A blob as the title reads it.
+struct TitleBlob {
+  const char* name;
+  u32 size;
+  const u8* data;
+};
+static_assert(sizeof(TitleBlob) == 24);
+
+TitleBlob blob_at(const u8* buffer, usize index) {
+  TitleBlob out{};
+  std::memcpy(&out, buffer + index * sizeof(TitleBlob), sizeof out);
+  return out;
+}
+
+}  // namespace
+
+TEST(xgamesave_names_and_formats) {
+  using namespace gs::detail;
+  CHECK(file_name("Save_1-a") == "Save_1-a");
+  CHECK(file_name("a b.c/d") == "a%20b%2Ec%2Fd");
+  CHECK(decode("a%20b%2Ec%2Fd") == std::optional<std::string>("a b.c/d"));
+  CHECK(!decode("a.b").has_value());
+  CHECK(!decode("a%2").has_value());
+  CHECK(!decode("a%ZZ").has_value());
+  CHECK(!decode("%FF").has_value());  // not UTF-8
+
+  CHECK(valid_container("worlds/Slot_1"));
+  CHECK(valid_container("a.b-c"));
+  CHECK(!valid_container(""));
+  CHECK(!valid_container("a/"));
+  CHECK(!valid_container("a."));
+  CHECK(!valid_container("a..b"));
+  CHECK(!valid_container("a b"));
+  CHECK(!valid_container("a.b/c"));
+  CHECK(valid_container(std::string(256, 'a')));
+  CHECK(!valid_container(std::string(257, 'a')));
+
+  const fs::path root = "root";
+  CHECK(container_dir(root, "a") != container_dir(root, "A"));
+  CHECK(container_dir(root, "a").filename() == fs::path("a~af63dc4c8601ec8c"));
+  const std::string long_name(200, 'x');
+  CHECK(container_dir(root, long_name).filename().string().size() == 100 + 1 + 16);
+
+  const std::string_view blobs[] = {"one", "two"};
+  const std::vector<u8> bytes = manifest("name", "", blobs);
+  CHECK(bytes.size() == 4 + 4 + 4 + 4 + 3 + 4 + 3);
+  CHECK(bytes[0] == 4 && bytes[1] == 0);
+  const auto parsed = parse_manifest(bytes);
+  REQUIRE(parsed.has_value());
+  CHECK(*parsed == (std::vector<std::string>{"name", "", "one", "two"}));
+  CHECK(!parse_manifest(std::span<const u8>(bytes).first(bytes.size() - 1)).has_value());
+  CHECK(!parse_manifest(std::span<const u8>(bytes).first(8)).has_value());  // one string only
+
+  const u64 quota = u64{256} << 20;
+  const u64 plenty = ~u64{0};
+  CHECK(!no_room(10, 0, 0, 100).has_value());
+  CHECK(no_room(quota + 1, 0, 0, plenty) == std::optional<Hresult>(gs::kQuotaExceeded));
+  CHECK(no_room(10, 0, 0, 5) == std::optional<Hresult>(gs::kOutOfLocalStorage));
+  CHECK(!no_room(100, 100, quota, plenty).has_value());
+  CHECK(no_room(101, 100, quota, plenty) == std::optional<Hresult>(gs::kQuotaExceeded));
+
+  const std::vector<Blob> one = {{"a", {1, 2}}};
+  const std::vector<u8> laid = layout(one, 0x1000);
+  REQUIRE(laid.size() == 24 + 2 + 2);
+  u64 name_at = 0, data_at = 0;
+  u32 size = 0;
+  std::memcpy(&name_at, laid.data(), 8);
+  std::memcpy(&size, laid.data() + 8, 4);
+  std::memcpy(&data_at, laid.data() + 16, 8);
+  CHECK(name_at == 0x1000 + 24);
+  CHECK(size == 2);
+  CHECK(data_at == 0x1000 + 26);
+  CHECK(laid[24] == 'a' && laid[25] == 0 && laid[26] == 1 && laid[27] == 2);
+}
+
+TEST(xgamesave_round_trip_on_disk) {
+  using gs::detail::Container;
+  using gs::detail::Provider;
+  using gs::detail::Update;
+  using CreateContainer = Hresult(const Object*, const Provider*, const char*, Container**);
+  using CloseContainer = void(const Object*, Container*);
+  using CreateUpdate = Hresult(const Object*, const Container*, const char*, Update**);
+  using CloseUpdate = void(const Object*, Update*);
+  using WriteBlob = Hresult(const Object*, Update*, const char*, const u8*, usize);
+  using DeleteBlob = Hresult(const Object*, Update*, const char*);
+  using ReadBlobs = Hresult(const Object*, const Container*, const char* const*, u32*, usize, u8*);
+  using Enumerate = Hresult(const Object*, const Provider*, void*, gs::ContainerCallback*);
+  using Info = Hresult(const Object*, const Provider*, const char*, void*, gs::ContainerCallback*);
+  using EnumerateBlobs = Hresult(const Object*, const Container*, const char*, void*, gs::BlobCallback*);
+  const Object* self = &gs::object;
+  const auto create_container = slot<CreateContainer>(gs::object, 16);
+  const auto close_container = slot<CloseContainer>(gs::object, 17);
+  const auto create_update = slot<CreateUpdate>(gs::object, 23);
+  const auto close_update = slot<CloseUpdate>(gs::object, 24);
+  const auto write_blob = slot<WriteBlob>(gs::object, 25);
+  const auto delete_blob = slot<DeleteBlob>(gs::object, 26);
+  const auto read_blobs = slot<ReadBlobs>(gs::object, 20);
+  const auto enumerate = slot<Enumerate>(gs::object, 14);
+  const auto container_info = slot<Info>(gs::object, 13);
+  const auto enumerate_blobs = slot<EnumerateBlobs>(gs::object, 19);
+
+  Scratch scratch("larp_hle3_saves");
+  const auto provider = gs::detail::open_provider(scratch.dir / "saves", "cfg/1");
+  REQUIRE(provider.has_value());
+  CHECK(provider->root.filename() == fs::path("cfg%2F1"));
+  CHECK(provider->root.parent_path().parent_path() == scratch.dir / "saves");
+  CHECK(fs::is_directory(provider->root));
+  // No configuration and an empty one are the same folder.
+  const auto unnamed = gs::detail::open_provider(scratch.dir / "saves", "");
+  REQUIRE(unnamed.has_value());
+  CHECK(unnamed->root.filename() == fs::path("default"));
+  CHECK(provider->remaining() == (u64{256} << 20));
+
+  const char* name = "worlds/Slot_1";
+  Container* container = nullptr;
+  CHECK(create_container(self, &*provider, "bad name!", &container) == gs::kInvalidContainerName);
+  REQUIRE(create_container(self, &*provider, name, &container) == rt::kOk);
+  REQUIRE(container != nullptr);
+  const fs::path dir = gs::detail::container_dir(provider->root, name);
+  CHECK(container->dir == dir);
+  // The container exists once an update to it is submitted.
+  CHECK(!fs::exists(dir));
+  alignas(8) u8 buffer[512] = {};
+  u32 count = 0;
+  CHECK(read_blobs(self, container, nullptr, &count, sizeof buffer, buffer) == gs::kBlobNotFound);
+
+  // First version: two blobs.
+  Update* update = nullptr;
+  REQUIRE(create_update(self, container, "First world", &update) == rt::kOk);
+  REQUIRE(update != nullptr);
+  const u8 level[] = {1, 2, 3, 4, 5};
+  CHECK(write_blob(self, update, "level", level, sizeof level) == rt::kOk);
+  CHECK(write_blob(self, update, "Player.dat", reinterpret_cast<const u8*>("hello"), 5) == rt::kOk);
+  CHECK(write_blob(self, update, "", level, 1) == static_cast<Hresult>(0x80070057u));
+  CHECK(write_blob(self, update, "big", level, (usize{16} << 20) + 1) == gs::kUpdateTooBig);
+  CHECK(update->submit() == rt::kOk);
+  close_update(self, update);
+
+  CHECK(fs::is_regular_file(dir / "v1" / "manifest"));
+  CHECK(fs::is_regular_file(dir / "v1" / "0"));
+  CHECK(fs::is_regular_file(dir / "v1" / "1"));
+  CHECK(!fs::exists(dir / "v1.new"));
+  CHECK(fs::file_size(dir / "v1" / "0") == 5);
+
+  // Read back, all blobs, in name order (bytewise).
+  count = 0;
+  CHECK(read_blobs(self, container, nullptr, &count, 8, buffer) == gs::kBufferTooSmall);
+  REQUIRE(read_blobs(self, container, nullptr, &count, sizeof buffer, buffer) == rt::kOk);
+  REQUIRE(count == 2);
+  TitleBlob first = blob_at(buffer, 0);
+  TitleBlob second = blob_at(buffer, 1);
+  CHECK(std::string_view(first.name) == "Player.dat");
+  CHECK(first.size == 5);
+  CHECK(std::memcmp(first.data, "hello", 5) == 0);
+  CHECK(std::string_view(second.name) == "level");
+  CHECK(second.size == 5);
+  CHECK(std::memcmp(second.data, level, 5) == 0);
+  CHECK(provider->remaining() == (u64{256} << 20) - 10);
+
+  // Second version: one blob deleted, one added, one kept; the display name
+  // stays.
+  update = nullptr;
+  REQUIRE(create_update(self, container, nullptr, &update) == rt::kOk);
+  CHECK(delete_blob(self, update, "level") == rt::kOk);
+  CHECK(write_blob(self, update, "extra", nullptr, 0) == rt::kOk);
+  CHECK(update->submit() == rt::kOk);
+  close_update(self, update);
+  CHECK(fs::is_regular_file(dir / "v2" / "manifest"));
+  CHECK(!fs::exists(dir / "v1"));
+
+  const char* wanted[] = {"Player.dat"};
+  count = 1;
+  REQUIRE(read_blobs(self, container, wanted, &count, sizeof buffer, buffer) == rt::kOk);
+  CHECK(count == 1);
+  first = blob_at(buffer, 0);
+  CHECK(std::string_view(first.name) == "Player.dat");
+  CHECK(std::memcmp(first.data, "hello", 5) == 0);
+  const char* gone[] = {"level"};
+  count = 1;
+  CHECK(read_blobs(self, container, gone, &count, sizeof buffer, buffer) == gs::kBlobNotFound);
+
+  std::vector<std::pair<std::string, u32>> blobs;
+  CHECK(enumerate_blobs(self, container, nullptr, &blobs, &see_blob) == rt::kOk);
+  CHECK(blobs == (std::vector<std::pair<std::string, u32>>{{"Player.dat", 5}, {"extra", 0}}));
+  blobs.clear();
+  CHECK(enumerate_blobs(self, container, "ex", &blobs, &see_blob) == rt::kOk);
+  CHECK(blobs.size() == 1);
+
+  Seen seen;
+  CHECK(enumerate(self, &*provider, &seen, &see_container) == rt::kOk);
+  CHECK(seen.count == 1);
+  CHECK(seen.name == name);
+  CHECK(seen.display == "First world");
+  CHECK(seen.blob_count == 2);
+  CHECK(seen.total_size == 5);
+  CHECK(!seen.needs_sync);
+  seen = Seen{};
+  CHECK(container_info(self, &*provider, "worlds/slot_1", &seen, &see_container) == rt::kOk);
+  CHECK(seen.count == 0);  // names are exact
+  CHECK(container_info(self, &*provider, name, &seen, &see_container) == rt::kOk);
+  CHECK(seen.count == 1);
+
+  // The store itself reads the same.
+  const auto all = gs::detail::read(*container, std::nullopt);
+  REQUIRE(all.has_value());
+  REQUIRE(all->size() == 2);
+  CHECK((*all)[0].first == "Player.dat");
+  CHECK((*all)[1].second.empty());
+
+  // Deleting removes the folder; deleting again is no error.
+  CHECK(gs::detail::delete_container(provider->root, name) == rt::kOk);
+  CHECK(!fs::exists(dir));
+  CHECK(gs::detail::delete_container(provider->root, name) == rt::kOk);
+  seen = Seen{};
+  CHECK(enumerate(self, &*provider, &seen, &see_container) == rt::kOk);
+  CHECK(seen.count == 0);
+  CHECK(provider->remaining() == (u64{256} << 20));
+  close_container(self, container);
+}
+
+TEST(xstore_license_and_ownership_defaults) {
+  using xstore::detail::parse_owned;
+  CHECK(parse_owned("").empty());
+  CHECK(parse_owned(" , ,").empty());
+  CHECK(parse_owned(" 9pn4llbr8rch ,9ABC,, x ") == (std::vector<std::string>{"9PN4LLBR8RCH", "9ABC", "X"}));
+
+  Scratch scratch("larp_hle3_store");
+  runtime::Title title;
+  title.id = 0x2468ace0;
+  title.store_id = "9NTESTSTORE1";
+  runtime::set_title(title);
+
+  xstore::GameLicense license = xstore::detail::game_license();
+  CHECK(text_of(license.sku_store_id) == "9NTESTSTORE1/0010");
+  CHECK(license.is_active);
+  CHECK(!license.is_trial);
+  CHECK(!license.is_trial_owned_by_this_user);
+  CHECK(!license.is_disc_license);
+  CHECK(license.trial_seconds_remaining == 0);
+  CHECK(license.trial_unique_id[0] == 0);
+  CHECK(license.expiration == 0);
+
+  const Object* self = &xstore::object;
+  const auto valid = slot<bool(const Object*, const void*)>(xstore::object, 22);
+  CHECK(valid(self, xstore::detail::valid_license()));
+  CHECK(!valid(self, xstore::detail::invalid_license()));
+  CHECK(!valid(self, nullptr));
+  CHECK(xstore::detail::valid_license() != xstore::detail::invalid_license());
+
+  const void* context = nullptr;
+  CHECK(slot<Hresult(const Object*, const void*, const void**)>(xstore::object, 3)(self, nullptr, &context) == rt::kOk);
+  CHECK(context != nullptr);
+  // The user owns no add-ons: queries are empty and have one page.
+  CHECK(!slot<bool(const Object*, const void*)>(xstore::object, 16)(self, context));
+  CHECK(slot<Hresult(const Object*, const void*, void*, const void*)>(xstore::object, 15)(self, context, nullptr,
+                                                                                         nullptr) == rt::kOk);
+
+  // The game's own store id maps to its installation; nothing else does.
+  using PackageId = Hresult(const Object*, const char*, usize, u8*);
+  const auto package_identifier = slot<PackageId>(xstore::object, 65);
+  u8 buffer[64] = {};
+  CHECK(package_identifier(self, "9NTESTSTORE1", sizeof buffer, buffer) == rt::kOk);
+  CHECK(text_of(buffer) == hle::xpackage::identifier());
+  CHECK(package_identifier(self, "9NOTHERSTORE", sizeof buffer, buffer) == hle::xpackage::kNoPackage);
+  CHECK(package_identifier(self, nullptr, sizeof buffer, buffer) == hle::xpackage::kNoPackage);
+
+  // A store id too long for the SKU field is cut, NUL kept.
+  title.store_id = "0123456789ABCDEFGHIJ";
+  runtime::set_title(title);
+  license = xstore::detail::game_license();
+  CHECK(text_of(license.sku_store_id) == "0123456789ABCDEFG");
+
+  // Without a store id in the manifest nothing maps.
+  runtime::set_title(runtime::Title{});
+  CHECK(package_identifier(self, "", sizeof buffer, buffer) == hle::xpackage::kNoPackage);
+  static_assert(xstore::kNetworkError == static_cast<Hresult>(0x89245301u));
+}
+
+TEST(query_api_impl_returns_the_ported_areas) {
+  CHECK(xsystem::interfaces().size() == 3);
+  CHECK(xgame::interfaces().size() == 4);
+  CHECK(storage::interfaces().size() == 2);
+  CHECK(display::interfaces().size() == 3);
+  CHECK(gs::interfaces().size() == 2);
+  CHECK(xstore::interfaces().size() == 2);
+
+  for (const auto list : {xsystem::interfaces(), xgame::interfaces(), storage::interfaces(), display::interfaces(),
+                          gs::interfaces(), xstore::interfaces()}) {
+    for (const rt::Interface& wanted : list) {
+      void* out = nullptr;
+      CHECK(rt::QueryApiImpl(&wanted.provider, &wanted.iid, &out) == rt::kOk);
+      CHECK(out == wanted.object);
+    }
+  }
+
+  void* out = nullptr;
+  CHECK(rt::QueryApiImpl(&xsystem::kProvider, &xsystem::kIid, &out) == rt::kOk);
+  CHECK(out == &xsystem::object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&xsystem::kAnalytics, &xsystem::kAnalytics, &out) == rt::kOk);
+  CHECK(out == &xsystem::analytics_object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&xgame::kFeatures, &xgame::kFeatures, &out) == rt::kOk);
+  CHECK(out == &xgame::features_object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&storage::kProvider, &storage::kIid2026, &out) == rt::kOk);
+  CHECK(out == &storage::object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&display::kShell, &display::kShell, &out) == rt::kOk);
+  CHECK(out == &display::shell_object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&gs::kProvider, &gs::kIid2026, &out) == rt::kOk);
+  CHECK(out == &gs::object);
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&xstore::kProvider, &xstore::kDurablesIid, &out) == rt::kOk);
+  CHECK(out == &xstore::object);
+
+  // An interface id of another area's provider is still refused.
+  out = nullptr;
+  CHECK(rt::QueryApiImpl(&xstore::kProvider, &xsystem::kIid, &out) != rt::kOk);
+}

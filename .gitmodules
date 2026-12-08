@@ -1,0 +1,3 @@
+[submodule "third_party/larp"]
+	path = third_party/larp
+	url = https://github.com/larpcity/larp.git

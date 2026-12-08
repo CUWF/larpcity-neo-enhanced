@@ -1,0 +1,1228 @@
+// BCPack decoder: C++ port of bcpack.rs (see the header for the format).
+//
+// PORTING NOTES (differences from / hazards in the Rust reference):
+//
+//  * Every Rust `Error("...")` is `err(Errc::Malformed)`; the message is kept
+//    as a comment at the return.
+//
+//  * Rust panic site (the only one found reachable from input data):
+//    bc7_pack(), p-bit section: `field(.., prec[0])` computes
+//    `rows >> (16 - prec[0])` on a u16. If the BC7 control word (from the
+//    table file's ctrl7[]) has mode 0, 1 or 3, rotation == 1 and >= 1 subset,
+//    then prec[0] == 0 and Rust shifts a u16 by 16: a panic with overflow
+//    checks on (debug); with overflow checks off (default release) the shift
+//    amount is masked to 0 and the p-bit is bit 0 of the row value. Such
+//    control words presumably do not occur in the shipped tables (rotation
+//    belongs to modes 4/5) but parse() accepts them. Here: Errc::Malformed,
+//    returned before the block is written (blocks before it are written, as
+//    they would be before the Rust panic). See "RUST PANIC SITE" below.
+//
+//  * Everything else that indexes or shifts was checked against the Rust:
+//    lane model < 128 (lane widths >= 3), bucket search bounded by the 65536
+//    sentinels, dictionary index r - i - 1 <= 254, ctrl7 index <= 511, anchor
+//    tables indexed below 64, index widths >= 2 where 1 is subtracted, Reader
+//    never runs past the size-checked table file. No panic there.
+//
+//  * Allocation failure: Rust aborts; here Errc::OutOfMemory (nothrow new).
+#include "larp/formats/bcpack.h"
+
+#include <array>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <new>
+#include <utility>
+
+extern "C" const unsigned char larp_bcpack_tables[];
+extern "C" const larp::usize larp_bcpack_tables_size;
+
+namespace larp::bcpack {
+
+inline constexpr usize kModels = 128;
+inline constexpr usize kBuckets = 9;
+inline constexpr usize kHistory = 256;
+inline constexpr usize kDictionary = 255;
+
+static_assert(kTablesSize == kModels * kBuckets * 2 + 256 + 64 + 256 + 64 + 64 + 512 * 2 +
+                                 kDictionary * 290);
+
+// Endpoints and indices of BC1, BC3, BC4 and BC5: small unsigned values,
+// summed per element modulo the element's width.
+struct Plain {
+  u8 ep[8];
+  u8 ix[32];
+};
+
+struct Bc6Ep {
+  // Endpoint 0 R G B, then endpoints 1-3, left-aligned and biased.
+  u16 e[4][3];
+};
+
+struct Bc6Ix {
+  u8 mode;
+  i16 ix[16];
+};
+
+struct Bc7Ep {
+  u16 ctrl;
+  // Per subset: R0 R1 G0 G1 B0 B1 A0 A1, left-aligned.
+  u16 rows[3][8];
+};
+
+struct Bc7Ix {
+  u8 bits[2];
+  i16 ix[2][16];
+};
+
+struct Bc6Entry {
+  Bc6Ep ep;
+  Bc6Ix ix;
+};
+
+struct Bc7Entry {
+  Bc7Ep ep;
+  Bc7Ix ix;
+};
+
+// The format's constant tables.
+struct Tables {
+  u32 freq[kModels][kBuckets];
+  // Each bucket's first slot; 65536 past the model's last, and one more
+  // 65536 at the end so a bucket always has a next start.
+  u32 start[kModels][kBuckets + 1];
+  // Per model, the bucket of the first slot of each 256-slot window: the
+  // search for a slot's bucket starts there and seldom moves on.
+  u8 bucket[kModels][256];
+  // ceil(2^32 / freq): exact division for the offsets inside a bucket.
+  u64 recip[kModels][kBuckets];
+  u8 rank1[256];
+  u8 rank3a[64];
+  u8 rank3c[256];
+  u8 rank4[64];
+  u8 rank5[64];
+  u16 ctrl7[512];
+  Plain bc1[kDictionary];
+  Plain bc3[kDictionary];
+  Plain bc4[kDictionary];
+  Plain bc5[kDictionary];
+  Bc6Entry bc6[kDictionary];
+  Bc7Entry bc7[kDictionary];
+};
+
+namespace {
+
+// rANS: decode while the state is above this, read while below.
+constexpr u32 kLow = u32{1} << 24;
+// Input bytes per schedule round.
+constexpr u32 kRoundBytes = 8;
+
+template <class T>
+std::unique_ptr<T[]> alloc_zeroed(usize n) noexcept {
+  return std::unique_ptr<T[]>(new (std::nothrow) T[n]());
+}
+
+// Sequential little-endian reader; the caller has checked the total size.
+struct Reader {
+  const u8* p;
+
+  u8 get8() noexcept { return *p++; }
+  u16 get16() noexcept {
+    const u16 v = static_cast<u16>(static_cast<u32>(p[0]) | (static_cast<u32>(p[1]) << 8));
+    p += 2;
+    return v;
+  }
+  void bytes(u8* out, usize n) noexcept {
+    std::memcpy(out, p, n);
+    p += n;
+  }
+};
+
+void read_plain(Reader& r, Plain* out, usize ep, usize ix) noexcept {
+  for (usize n = 0; n < kDictionary; ++n) {
+    Plain v{};
+    for (usize k = 0; k < ep; ++k) v.ep[k] = r.get8();
+    for (usize k = 0; k < ix; ++k) v.ix[k] = r.get8();
+    out[n] = v;
+  }
+}
+
+void store_le16(u8* out, u32 v) noexcept {
+  out[0] = static_cast<u8>(v & 0xffu);
+  out[1] = static_cast<u8>((v >> 8) & 0xffu);
+}
+
+void store_le32(u8* out, u32 v) noexcept {
+  for (u32 k = 0; k < 4; ++k) out[k] = static_cast<u8>((v >> (8 * k)) & 0xffu);
+}
+
+void store_le64(u8* out, u64 v) noexcept {
+  for (u32 k = 0; k < 8; ++k) out[k] = static_cast<u8>((v >> (8 * k)) & 0xffu);
+}
+
+// ---------------------------------------------------------------------------
+// Lanes.
+
+struct Lane {
+  // Symbol bits - 1 at the full alphabet.
+  u8 width;
+  // 0 header, 1 length (low byte), 2 length high byte, 3 payload.
+  u8 phase;
+  bool lng;
+  bool reset;
+  u8 model;
+  bool need;
+  bool has_latch;  // latch: Option<u8>
+  u8 latch;
+  bool has_out;  // out: Option<u8>
+  u8 out;
+  bool stalled;
+  u32 x;
+  u32 left;
+};
+
+// The bucket holding `slot` (below 65536): the last whose start is at or
+// below it. The window table gives the bucket of the window's first slot;
+// later buckets that start inside the window are stepped over.
+// (Bounded: start[m][used..=9] is 65536 > slot, and bucket[][] <= used - 1.)
+inline usize bucket_of(const Tables& t, u8 model, u32 slot) noexcept {
+  const u32* start = t.start[model];
+  usize b = t.bucket[model][slot >> 8];
+  while (start[b + 1] <= slot) ++b;
+  return b;
+}
+
+// One step: take the latched byte (header, length or payload) and
+// decode at most one symbol.
+void lane_step(Lane& l, const Tables& t) noexcept {
+  if (l.phase != 3) {
+    if (!l.has_latch) return;
+    const u32 b = l.latch;
+    l.has_latch = false;
+    l.need = true;
+    switch (l.phase) {
+      case 0: {
+        // The top two bits shrink the alphabet; width >= 3.
+        const u32 group = static_cast<u32>(l.width) - (b >> 6);
+        l.model = static_cast<u8>(group * 16 + (b & 15u));  // <= 7 * 16 + 15
+        l.reset = (b & 0x10u) != 0;
+        l.lng = (b & 0x20u) != 0;
+        l.left = 0;
+        l.phase = 1;
+        break;
+      }
+      case 1:
+        if (l.lng) {
+          l.left = b;
+          l.phase = 2;
+        } else {
+          l.left = b + 1u;
+          l.phase = 3;
+        }
+        break;
+      default:
+        l.left = ((b << 8) | l.left) + 257u;
+        l.phase = 3;
+        break;
+    }
+    return;
+  }
+  u32 x = l.x;
+  if (x < kLow && l.has_latch) {
+    l.has_latch = false;
+    l.left -= 1u;  // wrapping_sub
+    x = (x << 8) | static_cast<u32>(l.latch);
+  }
+  l.need = l.left != 0 && !l.has_latch;
+  if (x > kLow) {
+    const u32* freq = t.freq[l.model];
+    const u32* start = t.start[l.model];
+    const u32 slot = x & 0xffffu;
+    // The bucket: starts are ascending, and 65536 past the model's last.
+    const usize b = bucket_of(t, l.model, slot);
+    // Bucket 0 holds symbol 0, which owns slots 1 .. f[0] - 1 (slot 0
+    // is never used). Bucket b > 0 holds 2^(b-1) symbols of frequency
+    // f[b] from start[b] on; offset and frequency are below 2^16, where
+    // the reciprocal divides exactly.
+    u32 sym = 0;
+    u32 f = 0;
+    u32 rem = 0;
+    if (b == 0) {
+      sym = 0;
+      f = freq[0] - 1u;  // freq[0] >= 1 (parse)
+      rem = slot - 1u;   // wrapping_sub
+    } else {
+      const u32 offset = slot - start[b];
+      const u32 q = static_cast<u32>((static_cast<u64>(offset) * t.recip[l.model][b]) >> 32);
+      sym = (u32{1} << (b - 1)) + q;
+      f = freq[b];
+      rem = offset - q * f;
+    }
+    l.x = (x >> 16) * f + rem;  // wrapping_mul, wrapping_add
+    l.out = static_cast<u8>(sym & 0xffu);
+    l.has_out = true;
+  } else if (l.left != 0) {
+    // At exactly 2^24 the lane neither reads nor decodes again; only a
+    // lane that has delivered its symbols may end up there.
+    l.x = x;
+  } else {
+    // The fragment ends; a byte read in this step does not reach the carried state.
+    l.phase = 0;
+    l.need = !l.has_latch;
+    if (l.reset) l.x = 0;
+  }
+}
+
+// Decodes `per` symbols per block on every lane into `records` (one record
+// of `widths.size() * per` symbols per block), taking input from `src` in
+// the order of the schedule: each round the lanes step in order and take at
+// most 8 bytes between them.
+Result<void> run_lanes(const Tables& t, std::span<const u8> lane_widths, usize per, usize blocks,
+                       std::span<const u8> src, u8* records) noexcept {
+  Lane lanes[16] = {};
+  const usize n = lane_widths.size();
+  for (usize j = 0; j < n; ++j) {
+    lanes[j].width = lane_widths[j];
+    lanes[j].need = true;
+  }
+  const usize stride = n * per;
+  const u32 full = (u32{1} << n) - 1u;
+  const usize total = blocks * per;
+  const u8* in = src.data();
+  const u8* const in_end = in + src.size();
+  usize pos = 0;
+  u32 done = 0;
+  u32 idle = 0;
+  // Where symbol `pos` of lane 0 goes; lane j's is `per * j` further on.
+  usize at = 0;
+  while (pos < total) {
+    u32 taken = 0;
+    bool moved = false;
+    for (usize j = 0; j < n; ++j) {
+      Lane& lane = lanes[j];
+      const u32 bit = u32{1} << j;
+      const u32 before = taken;
+      if (!lane.stalled) lane_step(lane, t);
+      const bool waiting = lane.has_out && (done & bit) != 0;
+      if (lane.need && !waiting && taken < kRoundBytes) {
+        // Past the end nothing arrives; in a valid stream only finished lanes ask there.
+        if (in != in_end) {
+          lane.latch = *in++;
+          lane.has_latch = true;
+          ++taken;
+        }
+      }
+      lane.stalled = (lane.need && before >= kRoundBytes) || waiting;
+      if (!lane.stalled && lane.has_out) {
+        lane.has_out = false;
+        records[at + j * per] = lane.out;
+        done |= bit;
+        moved = true;
+      }
+    }
+    if (done == full) {
+      ++pos;
+      at += (pos % per == 0) ? (stride - per + 1) : usize{1};
+      done = 0;
+      moved = true;
+    }
+    // Nothing read and nothing delivered for a few rounds: no lane can go on.
+    idle = (taken > 0 || moved) ? 0u : idle + 1u;
+    if (idle > 3) {
+      return err(Errc::Malformed);  // "the stream ends early or is corrupt"
+    }
+  }
+  return {};
+}
+
+// ---------------------------------------------------------------------------
+// Blocks.
+
+// Two 4-bit symbols, the first on the even bits.
+u8 interleave(u8 a, u8 b) noexcept {
+  u32 acc = 0;
+  for (u32 k = 0; k < 4; ++k) {
+    acc |= ((static_cast<u32>(a) >> k) & 1u) << (2 * k);
+    acc |= ((static_cast<u32>(b) >> k) & 1u) << (2 * k + 1);
+  }
+  return static_cast<u8>(acc);
+}
+
+struct Refs {
+  usize ep;
+  usize ix;
+};
+
+// The record's endpoint and index references.
+Refs references(const u8* s, bool paired) noexcept {
+  u32 d = 0;
+  u32 ix = 0;
+  if (paired) {
+    d = interleave(s[0], s[1]);
+    ix = interleave(s[2], s[3]);
+  } else {
+    d = s[0];
+    ix = s[1];
+  }
+  const u32 delta = ((d >> 1) ^ (0u - (d & 1u))) & 0xffu;
+  return Refs{static_cast<usize>((ix + delta) & 0xffu), static_cast<usize>(ix)};
+}
+
+// Block `i`'s reference `r`: 0 none, else `r` blocks back, before the first
+// block into the dictionary. (r <= 255, so r - i - 1 <= 254.)
+template <class T>
+const T& pick(usize i, usize r, const T* history, const T* dictionary, const T& zero) noexcept {
+  if (r == 0) return zero;
+  if (r <= i) return history[(i - r) % kHistory];
+  return dictionary[r - i - 1];
+}
+
+// Zigzag residual (0, -1, 1, -2, ...) modulo 2^bits.
+u8 zz(u8 v, u32 bits) noexcept {
+  const u32 mask = ((u32{1} << bits) - 1u) & 0xffu;
+  const u32 x = (static_cast<u32>(v) >> 1) ^ ((v & 1u) != 0 ? mask : 0u);
+  return static_cast<u8>(x & mask);
+}
+
+// Element widths of the plain formats' endpoints and indices.
+struct PlainWidths {
+  u8 ep[8];
+  u8 ix[32];
+  bool paired;
+};
+
+constexpr PlainWidths make_widths(std::array<u8, 8> ep, usize ix3, usize ix2,
+                                  bool paired) noexcept {
+  PlainWidths w{};
+  for (usize k = 0; k < 8; ++k) w.ep[k] = ep[k];
+  for (usize k = 0; k < ix3 + ix2; ++k) w.ix[k] = static_cast<u8>(k < ix3 ? 3 : 2);
+  w.paired = paired;
+  return w;
+}
+
+constexpr PlainWidths kBc1 = make_widths({5, 6, 5, 5, 6, 5, 0, 0}, 0, 16, false);
+constexpr PlainWidths kBc3 = make_widths({5, 6, 5, 5, 6, 5, 8, 8}, 16, 16, true);
+constexpr PlainWidths kBc4 = make_widths({8, 8, 0, 0, 0, 0, 0, 0}, 16, 0, false);
+constexpr PlainWidths kBc5 = make_widths({8, 8, 8, 8, 0, 0, 0, 0}, 32, 0, true);
+
+// 2-bit index residuals: one symbol per 2x2 quad (4 symbols, 16 indices).
+void quads(const u8* rank, const u8* s, u8* ix) noexcept {
+  static constexpr usize kQuad[4] = {0, 1, 4, 5};
+  for (usize q = 0; q < 4; ++q) {
+    const u32 v = rank[s[q]];
+    const usize base = (q >> 1) * 8 + (q & 1) * 2;
+    for (u32 k = 0; k < 4; ++k) {
+      ix[base + kQuad[k]] = static_cast<u8>((v >> (2 * k)) & 3u);
+    }
+  }
+}
+
+// 3-bit index residuals: one symbol per two pixels in raster order.
+void pairs(const u8* rank, const u8* s, usize count, u8* ix) noexcept {
+  for (usize k = 0; k < count; ++k) {
+    const u32 v = rank[s[k] & 63u];
+    ix[2 * k] = static_cast<u8>(v & 7u);
+    ix[2 * k + 1] = static_cast<u8>((v >> 4) & 7u);
+  }
+}
+
+Plain bc1_residual(const Tables& t, const u8* s) noexcept {
+  static constexpr u32 kEpBits[6] = {5, 6, 5, 5, 6, 5};
+  Plain v{};
+  for (usize k = 0; k < 6; ++k) v.ep[k] = zz(s[2 + k], kEpBits[k]);
+  quads(t.rank1, s + 8, v.ix);
+  return v;
+}
+
+Plain bc3_residual(const Tables& t, const u8* s) noexcept {
+  // Colour lanes carry each channel's two endpoints together.
+  Plain v{};
+  v.ep[0] = zz(s[14], 5);
+  v.ep[1] = zz(s[16], 6);
+  v.ep[2] = zz(s[18], 5);
+  v.ep[3] = zz(s[15], 5);
+  v.ep[4] = zz(s[17], 6);
+  v.ep[5] = zz(s[19], 5);
+  v.ep[6] = zz(s[4], 8);
+  v.ep[7] = zz(s[5], 8);
+  pairs(t.rank3a, s + 6, 8, v.ix);
+  quads(t.rank3c, s + 20, v.ix + 16);
+  return v;
+}
+
+Plain bc4_residual(const Tables& t, const u8* s) noexcept {
+  Plain v{};
+  v.ep[0] = zz(s[2], 8);
+  v.ep[1] = zz(s[3], 8);
+  pairs(t.rank4, s + 4, 8, v.ix);
+  return v;
+}
+
+Plain bc5_residual(const Tables& t, const u8* s) noexcept {
+  Plain v{};
+  for (usize k = 0; k < 4; ++k) v.ep[k] = zz(s[4 + k], 8);
+  pairs(t.rank5, s + 8, 16, v.ix);
+  return v;
+}
+
+// Indices along the endpoint line -> BC1 and BC4 codes.
+constexpr u32 kBc1Code[4] = {0, 2, 3, 1};
+constexpr u64 kBc4Code[8] = {0, 2, 3, 4, 5, 6, 7, 1};
+
+// ep: 6 values, ix: 16 values, out: 8 bytes.
+void bc1_color(const u8* ep, const u8* ix, u8* out) noexcept {
+  const u32 c0 = ((static_cast<u32>(ep[0]) << 11) | (static_cast<u32>(ep[1]) << 5) |
+                  static_cast<u32>(ep[2])) & 0xffffu;
+  const u32 c1 = ((static_cast<u32>(ep[3]) << 11) | (static_cast<u32>(ep[4]) << 5) |
+                  static_cast<u32>(ep[5])) & 0xffffu;
+  u32 codes = 0;
+  for (u32 p = 0; p < 16; ++p) codes |= kBc1Code[ix[p] & 3u] << (2 * p);
+  store_le16(out, c0);
+  store_le16(out + 2, c1);
+  store_le32(out + 4, codes);
+}
+
+// BC4 half: endpoints are kept 128 below their stored value.
+// ix: 16 values, out: 8 bytes.
+void bc4_alpha(u8 e0, u8 e1, const u8* ix, u8* out) noexcept {
+  u64 codes = 0;
+  for (u32 p = 0; p < 16; ++p) codes |= kBc4Code[ix[p] & 7u] << (16 + 3 * p);
+  const u64 v = static_cast<u64>(e0 ^ 0x80u) | (static_cast<u64>(e1 ^ 0x80u) << 8) | codes;
+  store_le64(out, v);
+}
+
+void bc1_pack(const Plain& v, u8* out) noexcept { bc1_color(v.ep, v.ix, out); }
+
+void bc3_pack(const Plain& v, u8* out) noexcept {
+  bc4_alpha(v.ep[6], v.ep[7], v.ix, out);
+  bc1_color(v.ep, v.ix + 16, out + 8);
+}
+
+void bc4_pack(const Plain& v, u8* out) noexcept { bc4_alpha(v.ep[0], v.ep[1], v.ix, out); }
+
+void bc5_pack(const Plain& v, u8* out) noexcept {
+  bc4_alpha(v.ep[0], v.ep[1], v.ix, out);
+  bc4_alpha(v.ep[2], v.ep[3], v.ix + 16, out + 8);
+}
+
+using ResidualFn = Plain (*)(const Tables&, const u8*) noexcept;
+using PackFn = void (*)(const Plain&, u8*) noexcept;
+
+Result<void> decode_plain(const u8* records, usize stride, u8* out, usize block_size,
+                          usize blocks, const Plain* dictionary, const PlainWidths& w,
+                          ResidualFn residual, PackFn pack, const Tables& t) noexcept {
+  const auto history = alloc_zeroed<Plain>(kHistory);
+  if (!history) return err(Errc::OutOfMemory);
+  const Plain zero{};
+  for (usize i = 0; i < blocks; ++i) {
+    const u8* s = records + i * stride;
+    const Refs refs = references(s, w.paired);
+    const Plain& ep_ref = pick(i, refs.ep, history.get(), dictionary, zero);
+    const Plain& ix_ref = pick(i, refs.ix, history.get(), dictionary, zero);
+    Plain v = residual(t, s);
+    for (usize k = 0; k < 8; ++k) {
+      const u32 mask = ((u32{1} << w.ep[k]) - 1u) & 0xffu;
+      v.ep[k] = static_cast<u8>((static_cast<u32>(v.ep[k]) + ep_ref.ep[k]) & mask);
+    }
+    for (usize k = 0; k < 32; ++k) {
+      const u32 mask = (u32{1} << w.ix[k]) - 1u;
+      v.ix[k] = static_cast<u8>((static_cast<u32>(v.ix[k]) + ix_ref.ix[k]) & mask);
+    }
+    history[i % kHistory] = v;
+    pack(v, out + i * block_size);
+  }
+  return {};
+}
+
+// 4-bit zigzag (0, -1, 1, -2, ...) as i16.
+i16 zigzag4(u32 u) noexcept {
+  const i32 h = static_cast<i32>(u >> 1);
+  return static_cast<i16>((u & 1u) != 0 ? ~h : h);
+}
+
+struct NibblePair {
+  i16 v[2];
+};
+
+// A byte's even and odd bits as two zigzag-coded 4-bit residuals.
+NibblePair nibbles(u8 b, bool odd_first) noexcept {
+  u32 even = 0;
+  u32 odd = 0;
+  for (u32 k = 0; k < 4; ++k) {
+    even |= ((static_cast<u32>(b) >> (2 * k)) & 1u) << k;
+    odd |= ((static_cast<u32>(b) >> (2 * k + 1)) & 1u) << k;
+  }
+  const i16 e = zigzag4(even);
+  const i16 o = zigzag4(odd);
+  return odd_first ? NibblePair{{o, e}} : NibblePair{{e, o}};
+}
+
+u32 up16(i16 v, u32 b) noexcept {
+  if (b == 0 || b > 16) return 0;
+  return (static_cast<u32>(static_cast<u16>(v)) << (16u - b)) & 0xffffu;
+}
+
+// Index residual plus reference, both left-aligned to 16 bits at their own
+// widths, back to `bits` bits (signed). `bits` is 0 or 2..4 at every call.
+i16 add_index(i16 cur, u32 bits, i16 refv, u32 ref_bits) noexcept {
+  const u16 sum = static_cast<u16>((up16(cur, bits) + up16(refv, ref_bits)) & 0xffffu);
+  if (bits == 0) return 0;
+  // Arithmetic shift of the i16 (well-defined since C++20).
+  return static_cast<i16>(static_cast<i32>(static_cast<i16>(sum)) >> (16u - bits));
+}
+
+// Little-endian bit writer for one 128-bit block.
+struct Bits {
+  u64 lo = 0;
+  u64 hi = 0;
+  u32 at = 0;
+
+  void put(u64 value, u32 n) noexcept {
+    if (n > 0 && at < 128) {
+      const u64 v = n >= 64 ? value : (value & ((u64{1} << n) - 1u));
+      if (at < 64) {
+        lo |= v << at;
+        if (at != 0) hi |= v >> (64u - at);
+      } else {
+        hi |= v << (at - 64u);
+      }
+    }
+    at += n;
+  }
+
+  void store(u8* out) const noexcept {
+    store_le64(out, lo);
+    store_le64(out + 8, hi);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// BC7.
+
+// Public BC7 anchor indices: second subset of two; second and third of three.
+constexpr u8 kAnchor2[64] = {
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2,  8,  2, 2, 8,
+    8,  15, 2,  8,  2,  2,  8,  8,  2,  2,  15, 15, 6,  8,  2,  8,  15, 15, 2,  8, 2, 2,
+    2,  15, 15, 6,  6,  2,  6,  8,  15, 15, 2,  2,  15, 15, 15, 15, 15, 2,  2,  15,
+};
+constexpr u8 kAnchor3A[64] = {
+    3,  3,  15, 15, 8,  3, 15, 15, 8,  8, 6,  6, 6,  5,  3,  3,  3,  3,  8, 15, 3, 3,
+    6,  10, 5,  8,  8,  6, 8,  5,  15, 15, 8, 15, 3, 5,  6,  10, 8,  15, 15, 3, 15, 5,
+    15, 15, 15, 15, 3,  15, 5, 5,  5,  8, 5,  10, 5, 10, 8,  13, 15, 12, 3, 3,
+};
+constexpr u8 kAnchor3B[64] = {
+    15, 8,  8, 3,  15, 15, 3,  8,  15, 15, 15, 15, 15, 15, 15, 8, 15, 8,  15, 3,  15, 8,
+    15, 8,  3, 15, 6,  10, 15, 15, 10, 8,  15, 3,  15, 10, 10, 8, 9,  10, 6,  15, 8,  15,
+    3,  6,  6, 8,  15, 3,  15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
+};
+
+// Endpoint bits of R G B A per mode (public), before p-bits and rotation.
+constexpr u8 kBc7Bits[8][4] = {
+    {4, 4, 4, 0}, {6, 6, 6, 0}, {5, 5, 5, 0}, {7, 7, 7, 0},
+    {5, 5, 5, 6}, {7, 7, 7, 8}, {7, 7, 7, 7}, {5, 5, 5, 5},
+};
+// Index bits of the primary and secondary sets per mode.
+constexpr u8 kBc7Index[8][2] = {
+    {3, 0}, {3, 0}, {2, 0}, {2, 0}, {3, 2}, {2, 2}, {4, 0}, {2, 0},
+};
+
+constexpr bool pbits(u32 mode) noexcept {
+  return mode == 0 || mode == 1 || mode == 3 || mode == 6 || mode == 7;
+}
+
+// Channel precisions: the p-bit is red's lowest bit; rotation swaps alpha
+// with the rotated channel.
+std::array<u8, 4> bc7_precision(u16 ctrl) noexcept {
+  const u32 mode = ctrl & 7u;
+  const usize rot = (static_cast<u32>(ctrl) >> 3) & 3u;
+  std::array<u8, 4> p = {kBc7Bits[mode][0], kBc7Bits[mode][1], kBc7Bits[mode][2],
+                         kBc7Bits[mode][3]};
+  if (rot != 0) {
+    std::swap(p[3], p[rot - 1]);
+  } else if (pbits(mode)) {
+    p[0] = static_cast<u8>(p[0] + 1u);
+  }
+  return p;
+}
+
+// Returns false where the Rust would panic (see RUST PANIC SITE); nothing is
+// written to `out` then.
+[[nodiscard]] bool bc7_pack(const Bc7Ep& ep, const Bc7Ix& ix, const std::array<u8, 4>& prec,
+                            u8* out) noexcept {
+  const u32 ctrl = ep.ctrl;
+  const u32 mode = ctrl & 7u;
+  const usize subsets = (ctrl & 0xffu) >> 6;
+  const usize part = (ctrl >> 8) & 63u;
+  const usize rot = (ctrl >> 3) & 3u;
+  Bits w;
+  w.put(u64{1} << mode, mode + 1u);
+  switch (mode) {
+    case 0:
+      w.put(static_cast<u64>(part), 4);
+      break;
+    case 1:
+    case 2:
+    case 3:
+    case 7:
+      w.put(static_cast<u64>(part), 6);
+      break;
+    case 4:
+      w.put(static_cast<u64>(rot), 2);
+      w.put(static_cast<u64>((ctrl >> 5) & 1u), 1);
+      break;
+    case 5:
+      w.put(static_cast<u64>(rot), 2);
+      break;
+    default:
+      break;
+  }
+  const usize ends = 2 * subsets;
+  // Requires 1 <= p <= 16.
+  const auto field = [&ep](usize row, usize col, u32 p) noexcept -> u64 {
+    return static_cast<u64>(static_cast<u32>(ep.rows[row][col]) >> (16u - p));
+  };
+  usize order[4] = {0, 1, 2, 3};
+  if (rot != 0) std::swap(order[3], order[rot - 1]);
+  for (const usize ch : order) {
+    const u32 p = prec[ch];
+    if (p == 0) continue;
+    const u32 drop = (ch == 0 && pbits(mode)) ? 1u : 0u;
+    for (usize e = 0; e < ends; ++e) {
+      w.put(field(e / 2, 2 * ch + e % 2, p) >> drop, p - drop);
+    }
+  }
+  const u32 p0 = prec[0];
+  if (mode == 1) {
+    // RUST PANIC SITE: `rows >> (16 - prec[0])` with prec[0] == 0 (mode 0/1/3
+    // with rotation 1) shifts a u16 by 16: panic with overflow checks; without
+    // them Rust masks the shift to 0 and takes bit 0 of the row (to mirror
+    // that instead, use `ep.rows[row][col] & 1` when p0 == 0).
+    if (subsets > 0 && p0 == 0) return false;
+    for (usize row = 0; row < subsets; ++row) w.put(field(row, 0, p0) & 1u, 1);
+  } else if (pbits(mode)) {
+    // RUST PANIC SITE: as above.
+    if (ends > 0 && p0 == 0) return false;
+    for (usize e = 0; e < ends; ++e) w.put(field(e / 2, e % 2, p0) & 1u, 1);
+  }
+  u8 anchors[3] = {0, 0, 0};
+  usize anchor_count = 1;
+  if (subsets == 2) {
+    anchors[1] = kAnchor2[part];
+    anchor_count = 2;
+  } else if (subsets == 3) {
+    anchors[1] = kAnchor3A[part];
+    anchors[2] = kAnchor3B[part];
+    anchor_count = 3;
+  }
+  const auto indices = [&](usize set) noexcept {
+    const u32 nb = ix.bits[set];  // >= 2 for every set written
+    for (usize p = 0; p < 16; ++p) {
+      bool is_anchor = false;
+      for (usize a = 0; a < anchor_count; ++a) {
+        if (anchors[a] == p) is_anchor = true;
+      }
+      w.put(static_cast<u64>(static_cast<u16>(ix.ix[set][p])), nb - (is_anchor ? 1u : 0u));
+    }
+  };
+  switch (mode) {
+    case 4:
+      indices(1);
+      indices(0);
+      break;
+    case 5:
+      indices(0);
+      indices(1);
+      break;
+    default:
+      indices(0);
+      break;
+  }
+  w.store(out);
+  return true;
+}
+
+Result<void> decode_bc7(const u8* records, usize stride, u8* out, usize blocks,
+                        const Tables& t) noexcept {
+  static constexpr usize kOffsets[2][4] = {{22, 24, 26, 28}, {12, 14, 16, 20}};
+  const auto history = alloc_zeroed<Bc7Entry>(kHistory);
+  if (!history) return err(Errc::OutOfMemory);
+  const Bc7Entry zero{};
+  for (usize i = 0; i < blocks; ++i) {
+    const u8* s = records + i * stride;
+    const Refs refs = references(s, true);
+    const usize code = (static_cast<usize>(s[31] & 15u) << 5) | static_cast<usize>(s[30] & 31u);
+    const u16 ctrl = t.ctrl7[code];
+    if (ctrl == 0) {
+      return err(Errc::Malformed);  // "unused BC7 control code"
+    }
+    const usize mode = ctrl & 7u;
+    const usize subsets = (ctrl & 0xffu) >> 6;
+    const std::array<u8, 4> prec = bc7_precision(ctrl);
+    const bool three = subsets == 3;
+    const u8 zero8 = 0;
+    const u8 stored[3][8] = {
+        {s[4], s[5], s[6], s[7], s[8], s[9], three ? zero8 : s[10], three ? zero8 : s[11]},
+        {s[12], s[13], s[14], s[15], s[16], s[17], three ? zero8 : s[18], three ? zero8 : s[19]},
+        {s[20], s[21], three ? s[10] : zero8, three ? s[11] : zero8, three ? s[18] : zero8,
+         three ? s[19] : zero8, zero8, zero8},
+    };
+    const Bc7Ep& r = pick(i, refs.ep, history.get(), t.bc7, zero).ep;
+    Bc7Ep ep{};
+    ep.ctrl = ctrl;
+    // Rows the reference lacks build on its first row.
+    const usize ref_subsets = (r.ctrl & 0xffu) >> 6;
+    const usize common = subsets < ref_subsets ? subsets : ref_subsets;
+    const usize columns = prec[3] > 0 ? 8 : 6;
+    for (usize c = 0; c < columns; ++c) {
+      const u32 p = prec[c / 2];
+      if (p == 0) continue;
+      const u32 sh = 16u - p;  // p <= 8
+      const u32 mask = (0xffffu << sh) & 0xffffu;
+      for (usize row = 0; row < subsets; ++row) {
+        const u32 v = stored[row][c];
+        const u32 residual = (((v >> 1) ^ ((v & 1u) != 0 ? 0xffffu : 0u)) << sh) & 0xffffu;
+        const u32 base = static_cast<u32>(r.rows[row < common ? row : 0][c]) & mask;
+        ep.rows[row][c] = static_cast<u16>((base + residual) & 0xffffu);
+      }
+    }
+    const Bc7Ix& rx = pick(i, refs.ix, history.get(), t.bc7, zero).ix;
+    Bc7Ix ix{};
+    ix.bits[0] = kBc7Index[mode][0];
+    ix.bits[1] = kBc7Index[mode][1];
+    for (usize set = 0; set < 2; ++set) {
+      if (ix.bits[set] == 0) continue;
+      for (usize k = 0; k < 4; ++k) {
+        const usize o = kOffsets[set][k];
+        for (usize b = 0; b < 2; ++b) {
+          const NibblePair pair = nibbles(s[o + b], k < 3);
+          for (usize h = 0; h < 2; ++h) {
+            const usize p = 4 * k + 2 * b + h;
+            ix.ix[set][p] = add_index(pair.v[h], ix.bits[set], rx.ix[set][p], rx.bits[set]);
+          }
+        }
+      }
+    }
+    history[i % kHistory] = Bc7Entry{ep, ix};
+    if (!bc7_pack(ep, ix, prec, out + i * 16)) {
+      return err(Errc::Malformed);  // Rust: shift-overflow panic (see top of file)
+    }
+  }
+  return {};
+}
+
+// ---------------------------------------------------------------------------
+// BC6H.
+
+// Bits of endpoint 0, then of the other endpoints' R, G, B, per mode 1-14.
+constexpr u8 kBc6Bits[15][4] = {
+    {0, 0, 0, 0},     {10, 5, 5, 5}, {7, 6, 6, 6},  {11, 5, 4, 4}, {11, 4, 5, 4},
+    {11, 4, 4, 5},    {9, 5, 5, 5},  {8, 6, 5, 5},  {8, 5, 6, 5},  {8, 5, 5, 6},
+    {6, 6, 6, 6},     {10, 10, 10, 10}, {11, 9, 9, 9}, {12, 8, 8, 8}, {16, 4, 4, 4},
+};
+
+// Mode code and its width, modes 1-14.
+struct Bc6Code {
+  u64 code;
+  u32 n;
+};
+constexpr Bc6Code kBc6Code[15] = {
+    {0, 0},  {0, 2},  {1, 2},  {2, 5},  {6, 5}, {10, 5}, {14, 5}, {18, 5},
+    {22, 5}, {26, 5}, {30, 5}, {3, 5},  {7, 5}, {11, 5}, {15, 5},
+};
+
+// A run of the public BC6H layout: `len` bits of channel `ch` (0-2; 3 is
+// the partition) of endpoint `ep`, from bit `first` up.
+struct Run {
+  u8 ch;
+  u8 ep;
+  u8 first;
+  u8 len;
+};
+
+constexpr Run rn(u8 ch, u8 ep, u8 first, u8 len) noexcept { return Run{ch, ep, first, len}; }
+
+constexpr u8 R = 0;
+constexpr u8 G = 1;
+constexpr u8 B = 2;
+constexpr Run D = rn(3, 0, 0, 5);
+
+// The header after the mode bits, per mode 1-14. Modes 13 and 14 write the
+// high base bits in ascending order (what the console's packer does).
+// clang-format off
+constexpr Run kLayout1[] = {
+    rn(G, 2, 4, 1), rn(B, 2, 4, 1), rn(B, 3, 4, 1), rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10),
+    rn(R, 1, 0, 5), rn(G, 3, 4, 1), rn(G, 2, 0, 4), rn(G, 1, 0, 5), rn(B, 3, 0, 1), rn(G, 3, 0, 4),
+    rn(B, 1, 0, 5), rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 5), rn(B, 3, 2, 1), rn(R, 3, 0, 5),
+    rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout2[] = {
+    rn(G, 2, 5, 1), rn(G, 3, 4, 1), rn(G, 3, 5, 1), rn(R, 0, 0, 7), rn(B, 3, 0, 1), rn(B, 3, 1, 1),
+    rn(B, 2, 4, 1), rn(G, 0, 0, 7), rn(B, 2, 5, 1), rn(B, 3, 2, 1), rn(G, 2, 4, 1), rn(B, 0, 0, 7),
+    rn(B, 3, 3, 1), rn(B, 3, 5, 1), rn(B, 3, 4, 1), rn(R, 1, 0, 6), rn(G, 2, 0, 4), rn(G, 1, 0, 6),
+    rn(G, 3, 0, 4), rn(B, 1, 0, 6), rn(B, 2, 0, 4), rn(R, 2, 0, 6), rn(R, 3, 0, 6), D,
+};
+constexpr Run kLayout3[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 5), rn(R, 0, 10, 1), rn(G, 2, 0, 4),
+    rn(G, 1, 0, 4), rn(G, 0, 10, 1), rn(B, 3, 0, 1), rn(G, 3, 0, 4), rn(B, 1, 0, 4), rn(B, 0, 10, 1),
+    rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 5), rn(B, 3, 2, 1), rn(R, 3, 0, 5), rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout4[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 4), rn(R, 0, 10, 1), rn(G, 3, 4, 1),
+    rn(G, 2, 0, 4), rn(G, 1, 0, 5), rn(G, 0, 10, 1), rn(G, 3, 0, 4), rn(B, 1, 0, 4), rn(B, 0, 10, 1),
+    rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 4), rn(B, 3, 0, 1), rn(B, 3, 2, 1), rn(R, 3, 0, 4),
+    rn(G, 2, 4, 1), rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout5[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 4), rn(R, 0, 10, 1), rn(B, 2, 4, 1),
+    rn(G, 2, 0, 4), rn(G, 1, 0, 4), rn(G, 0, 10, 1), rn(B, 3, 0, 1), rn(G, 3, 0, 4), rn(B, 1, 0, 5),
+    rn(B, 0, 10, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 4), rn(B, 3, 1, 1), rn(B, 3, 2, 1), rn(R, 3, 0, 4),
+    rn(B, 3, 4, 1), rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout6[] = {
+    rn(R, 0, 0, 9), rn(B, 2, 4, 1), rn(G, 0, 0, 9), rn(G, 2, 4, 1), rn(B, 0, 0, 9), rn(B, 3, 4, 1),
+    rn(R, 1, 0, 5), rn(G, 3, 4, 1), rn(G, 2, 0, 4), rn(G, 1, 0, 5), rn(B, 3, 0, 1), rn(G, 3, 0, 4),
+    rn(B, 1, 0, 5), rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 5), rn(B, 3, 2, 1), rn(R, 3, 0, 5),
+    rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout7[] = {
+    rn(R, 0, 0, 8), rn(G, 3, 4, 1), rn(B, 2, 4, 1), rn(G, 0, 0, 8), rn(B, 3, 2, 1), rn(G, 2, 4, 1),
+    rn(B, 0, 0, 8), rn(B, 3, 3, 1), rn(B, 3, 4, 1), rn(R, 1, 0, 6), rn(G, 2, 0, 4), rn(G, 1, 0, 5),
+    rn(B, 3, 0, 1), rn(G, 3, 0, 4), rn(B, 1, 0, 5), rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 6),
+    rn(R, 3, 0, 6), D,
+};
+constexpr Run kLayout8[] = {
+    rn(R, 0, 0, 8), rn(B, 3, 0, 1), rn(B, 2, 4, 1), rn(G, 0, 0, 8), rn(G, 2, 5, 1), rn(G, 2, 4, 1),
+    rn(B, 0, 0, 8), rn(G, 3, 5, 1), rn(B, 3, 4, 1), rn(R, 1, 0, 5), rn(G, 3, 4, 1), rn(G, 2, 0, 4),
+    rn(G, 1, 0, 6), rn(G, 3, 0, 4), rn(B, 1, 0, 5), rn(B, 3, 1, 1), rn(B, 2, 0, 4), rn(R, 2, 0, 5),
+    rn(B, 3, 2, 1), rn(R, 3, 0, 5), rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout9[] = {
+    rn(R, 0, 0, 8), rn(B, 3, 1, 1), rn(B, 2, 4, 1), rn(G, 0, 0, 8), rn(B, 2, 5, 1), rn(G, 2, 4, 1),
+    rn(B, 0, 0, 8), rn(B, 3, 5, 1), rn(B, 3, 4, 1), rn(R, 1, 0, 5), rn(G, 3, 4, 1), rn(G, 2, 0, 4),
+    rn(G, 1, 0, 5), rn(B, 3, 0, 1), rn(G, 3, 0, 4), rn(B, 1, 0, 6), rn(B, 2, 0, 4), rn(R, 2, 0, 5),
+    rn(B, 3, 2, 1), rn(R, 3, 0, 5), rn(B, 3, 3, 1), D,
+};
+constexpr Run kLayout10[] = {
+    rn(R, 0, 0, 6), rn(G, 3, 4, 1), rn(B, 3, 0, 1), rn(B, 3, 1, 1), rn(B, 2, 4, 1), rn(G, 0, 0, 6),
+    rn(G, 2, 5, 1), rn(B, 2, 5, 1), rn(B, 3, 2, 1), rn(G, 2, 4, 1), rn(B, 0, 0, 6), rn(G, 3, 5, 1),
+    rn(B, 3, 3, 1), rn(B, 3, 5, 1), rn(B, 3, 4, 1), rn(R, 1, 0, 6), rn(G, 2, 0, 4), rn(G, 1, 0, 6),
+    rn(G, 3, 0, 4), rn(B, 1, 0, 6), rn(B, 2, 0, 4), rn(R, 2, 0, 6), rn(R, 3, 0, 6), D,
+};
+constexpr Run kLayout11[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 10), rn(G, 1, 0, 10), rn(B, 1, 0, 10),
+};
+constexpr Run kLayout12[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 9), rn(R, 0, 10, 1), rn(G, 1, 0, 9),
+    rn(G, 0, 10, 1), rn(B, 1, 0, 9), rn(B, 0, 10, 1),
+};
+constexpr Run kLayout13[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 8), rn(R, 0, 10, 2), rn(G, 1, 0, 8),
+    rn(G, 0, 10, 2), rn(B, 1, 0, 8), rn(B, 0, 10, 2),
+};
+constexpr Run kLayout14[] = {
+    rn(R, 0, 0, 10), rn(G, 0, 0, 10), rn(B, 0, 0, 10), rn(R, 1, 0, 4), rn(R, 0, 10, 6), rn(G, 1, 0, 4),
+    rn(G, 0, 10, 6), rn(B, 1, 0, 4), rn(B, 0, 10, 6),
+};
+// clang-format on
+
+constexpr std::span<const Run> kBc6Layout[15] = {
+    std::span<const Run>{}, kLayout1,  kLayout2,  kLayout3,  kLayout4,
+    kLayout5,               kLayout6,  kLayout7,  kLayout8,  kLayout9,
+    kLayout10,              kLayout11, kLayout12, kLayout13, kLayout14,
+};
+
+constexpr u32 bc6_index_bits(u32 mode) noexcept {
+  if (mode >= 1 && mode <= 10) return 3;
+  if (mode >= 11 && mode <= 14) return 4;
+  return 0;
+}
+
+// 16-bit zigzag: (v >> 1) ^ (v & 1).wrapping_neg().
+constexpr u16 zigzag16(u32 v) noexcept {
+  return static_cast<u16>(((v >> 1) ^ (0u - (v & 1u))) & 0xffffu);
+}
+
+// Two bytes interleaved bit by bit, the first on the even bits.
+constexpr u32 wide(u8 a, u8 b) noexcept {
+  u32 acc = 0;
+  for (u32 k = 0; k < 8; ++k) {
+    acc |= ((static_cast<u32>(a) >> k) & 1u) << (2 * k);
+    acc |= ((static_cast<u32>(b) >> k) & 1u) << (2 * k + 1);
+  }
+  return acc;
+}
+
+Result<void> decode_bc6(const u8* records, usize stride, u8* out, usize blocks,
+                        const Bc6Entry* dictionary) noexcept {
+  const auto history = alloc_zeroed<Bc6Entry>(kHistory);
+  if (!history) return err(Errc::OutOfMemory);
+  Bc6Entry zero{};
+  zero.ix.mode = 11;
+  for (usize i = 0; i < blocks; ++i) {
+    const u8* s = records + i * stride;
+    const Refs refs = references(s, true);
+    const u32 mode = (static_cast<u32>(s[30]) + 1u) & 0xffu;
+    if (mode < 1 || mode > 14) {
+      return err(Errc::Malformed);  // "BC6H mode out of range"
+    }
+    const bool two = mode < 11;
+    u32 shift[4] = {};
+    for (usize k = 0; k < 4; ++k) shift[k] = 16u - kBc6Bits[mode][k];
+    // res[0] = e0, res[1..3] = e1, e2, e3.
+    u16 res[4][3] = {};
+    res[0][0] = zigzag16(wide(s[4], s[5]));
+    res[0][1] = zigzag16(wide(s[6], s[7]));
+    res[0][2] = zigzag16(wide(s[8], s[9]));
+    res[1][0] = zigzag16(wide(s[10], s[11]));
+    res[1][1] = zigzag16(wide(s[12], s[13]));
+    res[1][2] = zigzag16(wide(s[14], s[15]));
+    if (two) {
+      res[2][0] = zigzag16(s[16]);
+      res[2][1] = zigzag16(s[18]);
+      res[2][2] = zigzag16(s[20]);
+      res[3][0] = zigzag16(s[17]);
+      res[3][1] = zigzag16(s[19]);
+      res[3][2] = zigzag16(s[21]);
+    } else {
+      for (usize c = 0; c < 3; ++c) {
+        res[2][c] = res[0][c];
+        res[3][c] = res[1][c];
+      }
+    }
+    const Bc6Ep& r = pick(i, refs.ep, history.get(), dictionary, zero).ep;
+    Bc6Ep ep{};
+    // Endpoint 0 at the base precision, the others per channel; the
+    // reference is cut by the mask after the sum.
+    for (usize c = 0; c < 3; ++c) {
+      const u32 sum = static_cast<u32>(r.e[0][c]) + (static_cast<u32>(res[0][c]) << shift[0]);
+      ep.e[0][c] = static_cast<u16>(sum & (0xffffu << shift[0]) & 0xffffu);
+    }
+    const usize others = two ? 3 : 1;
+    for (usize k = 0; k < others; ++k) {
+      for (usize c = 0; c < 3; ++c) {
+        const u32 sh = shift[1 + c];
+        const u32 sum = static_cast<u32>(r.e[k + 1][c]) + (static_cast<u32>(res[k + 1][c]) << sh);
+        ep.e[k + 1][c] = static_cast<u16>(sum & (0xffffu << sh) & 0xffffu);
+      }
+    }
+    if (!two) {
+      for (usize c = 0; c < 3; ++c) {
+        ep.e[2][c] =
+            static_cast<u16>(((static_cast<u32>(ep.e[0][c]) >> shift[0]) << shift[1]) & 0xffffu);
+        ep.e[3][c] = ep.e[1][c];
+      }
+    }
+    const Bc6Ix& rx = pick(i, refs.ix, history.get(), dictionary, zero).ix;
+    const u32 bits = bc6_index_bits(mode);  // 3 or 4
+    const u32 ref_bits = bc6_index_bits(rx.mode);
+    Bc6Ix ix{};
+    ix.mode = static_cast<u8>(mode);
+    for (usize k = 0; k < 8; ++k) {
+      const NibblePair pair = nibbles(s[22 + k], k < 6);
+      for (usize h = 0; h < 2; ++h) {
+        const usize p = 2 * k + h;
+        ix.ix[p] = add_index(pair.v[h], bits, rx.ix[p], ref_bits);
+      }
+    }
+    history[i % kHistory] = Bc6Entry{ep, ix};
+    // Fields: the working value has its top bit flipped.
+    const auto field = [&ep, &shift](usize k, usize c) noexcept -> u64 {
+      const u32 sh = k == 0 ? shift[0] : shift[1 + c];
+      return static_cast<u64>((static_cast<u32>(ep.e[k][c]) ^ 0x8000u) >> sh);
+    };
+    Bits w;
+    w.put(kBc6Code[mode].code, kBc6Code[mode].n);
+    const u32 part = s[31] & 31u;
+    for (const Run& run : kBc6Layout[mode]) {
+      if (run.ch == 3) {
+        w.put(part, 5);
+      } else {
+        w.put(field(run.ep, run.ch) >> run.first, run.len);
+      }
+    }
+    const usize anchor = two ? kAnchor2[part] : 0;
+    for (usize p = 0; p < 16; ++p) {
+      const bool is_short = p == 0 || p == anchor;
+      const u32 v = (static_cast<u32>(static_cast<u16>(ix.ix[p])) + (u32{1} << (bits - 1u))) &
+                    0xffffu;
+      w.put(v, bits - (is_short ? 1u : 0u));
+    }
+    w.store(out + i * 16);
+  }
+  return {};
+}
+
+// Lane widths per format (symbol bits - 1); `per` symbols per block per lane.
+constexpr u8 kLanes1[12] = {7, 7, 4, 5, 4, 4, 5, 4, 7, 7, 7, 7};
+constexpr u8 kLanes3[12] = {3, 3, 7, 5, 5, 5, 5, 4, 5, 4, 7, 7};
+constexpr u8 kLanes4[12] = {7, 7, 7, 7, 5, 5, 5, 5, 5, 5, 5, 5};
+constexpr u8 kLanes5[12] = {3, 3, 7, 7, 5, 5, 5, 5, 5, 5, 5, 5};
+constexpr u8 kLanes6[16] = {3, 3, 7, 7, 7, 4, 4, 4, 5, 5, 5, 7, 7, 7, 7, 4};
+constexpr u8 kLanes7[16] = {3, 3, 7, 7, 7, 7, 7, 6, 6, 4, 5, 7, 7, 7, 7, 4};
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Tables.
+
+Result<Tables*> parse(std::span<const u8> blob) noexcept {
+  if (blob.size() != kTablesSize) {
+    return err(Errc::Malformed);  // "table file has the wrong size"
+  }
+  std::unique_ptr<Tables> t(new (std::nothrow) Tables());
+  if (!t) return err(Errc::OutOfMemory);
+  Reader r{blob.data()};
+  for (usize m = 0; m < kModels; ++m) {
+    for (usize b = 0; b < kBuckets; ++b) t->freq[m][b] = r.get16();
+    // Model 16 g + shape has g + 2 buckets; bucket b > 0 holds 2^(b-1) symbols.
+    const usize used = m / 16 + 2;
+    u32 at = 0;
+    for (usize b = 0; b < used; ++b) {
+      const u32 f = t->freq[m][b];
+      if (f == 0) {
+        return err(Errc::Malformed);  // "a model has an empty bucket"
+      }
+      t->start[m][b] = at;
+      t->recip[m][b] = ((u64{1} << 32) + f - 1u) / f;  // div_ceil
+      at += f << (b == 0 ? 0u : static_cast<u32>(b - 1));  // < 2^24 in total
+    }
+    if (at != (u32{1} << 16)) {
+      return err(Errc::Malformed);  // "a model does not tile 65536"
+    }
+    for (usize b = used; b <= kBuckets; ++b) t->start[m][b] = u32{1} << 16;
+    for (usize window = 0; window < 256; ++window) {
+      const u32 first = static_cast<u32>(window) << 8;
+      u32 count = 0;
+      for (usize k = 1; k <= kBuckets; ++k) {
+        if (t->start[m][k] <= first) ++count;
+      }
+      t->bucket[m][window] = static_cast<u8>(count);
+    }
+  }
+  r.bytes(t->rank1, sizeof t->rank1);
+  r.bytes(t->rank3a, sizeof t->rank3a);
+  r.bytes(t->rank3c, sizeof t->rank3c);
+  r.bytes(t->rank4, sizeof t->rank4);
+  r.bytes(t->rank5, sizeof t->rank5);
+  for (usize k = 0; k < 512; ++k) t->ctrl7[k] = r.get16();
+  read_plain(r, t->bc1, 6, 16);
+  read_plain(r, t->bc3, 8, 32);
+  read_plain(r, t->bc4, 2, 16);
+  read_plain(r, t->bc5, 4, 32);
+  for (usize n = 0; n < kDictionary; ++n) {
+    Bc6Entry& e = t->bc6[n];
+    // The endpoint entry's mode byte plays no part in decoding.
+    (void)r.get8();
+    for (usize k = 0; k < 4; ++k) {
+      for (usize c = 0; c < 3; ++c) e.ep.e[k][c] = r.get16();
+    }
+    e.ix.mode = r.get8();
+    for (usize k = 0; k < 16; ++k) e.ix.ix[k] = static_cast<i16>(r.get16());
+  }
+  for (usize n = 0; n < kDictionary; ++n) {
+    Bc7Entry& e = t->bc7[n];
+    e.ep.ctrl = r.get16();
+    for (usize row = 0; row < 3; ++row) {
+      for (usize c = 0; c < 8; ++c) e.ep.rows[row][c] = r.get16();
+    }
+    e.ix.bits[0] = r.get8();
+    e.ix.bits[1] = r.get8();
+    // Unused: the widths again in all entries but the first.
+    (void)r.get16();
+    // Only 15 slots for set 1, which no entry uses (0 bits).
+    for (usize k = 0; k < 31; ++k) e.ix.ix[k / 16][k % 16] = static_cast<i16>(r.get16());
+  }
+  LARP_ASSERT(r.p == blob.data() + blob.size());
+  return t.release();
+}
+
+void destroy(Tables* t) noexcept { delete t; }
+
+std::span<const u8> builtin_blob() noexcept { return {larp_bcpack_tables, larp_bcpack_tables_size}; }
+
+Result<const Tables*> builtin() noexcept {
+  // Parsed once; lives until process exit.
+  static const Result<Tables*> parsed =
+      parse(std::span<const u8>(larp_bcpack_tables, larp_bcpack_tables_size));
+  if (!parsed) return std::unexpected(parsed.error());
+  return static_cast<const Tables*>(*parsed);
+}
+
+// ---------------------------------------------------------------------------
+// Decode.
+
+Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
+                    const Tables& t) noexcept {
+  usize block_size = 0;
+  std::span<const u8> lane_widths;
+  usize per = 0;
+  switch (bc) {
+    case 1:
+      block_size = 8;
+      lane_widths = kLanes1;
+      per = 1;
+      break;
+    case 3:
+      block_size = 16;
+      lane_widths = kLanes3;
+      per = 2;
+      break;
+    case 4:
+      block_size = 8;
+      lane_widths = kLanes4;
+      per = 1;
+      break;
+    case 5:
+      block_size = 16;
+      lane_widths = kLanes5;
+      per = 2;
+      break;
+    case 6:
+      block_size = 16;
+      lane_widths = kLanes6;
+      per = 2;
+      break;
+    case 7:
+      block_size = 16;
+      lane_widths = kLanes7;
+      per = 2;
+      break;
+    default:
+      return err(Errc::Malformed);  // "unsupported BC format"
+  }
+  if (dst.empty() || dst.size() % block_size != 0) {
+    return err(Errc::Malformed);  // "destination is not a whole number of blocks"
+  }
+  const usize blocks = dst.size() / block_size;
+  const usize stride = lane_widths.size() * per;
+  // Rust aborts when the allocation is impossible; here an error.
+  if (blocks > std::numeric_limits<usize>::max() / stride) return err(Errc::OutOfMemory);
+  const auto records = alloc_zeroed<u8>(blocks * stride);
+  if (!records) return err(Errc::OutOfMemory);
+  // All lanes are decoded before any block is written: a lane failure
+  // leaves dst untouched.
+  if (auto lanes_r = run_lanes(t, lane_widths, per, blocks, src, records.get()); !lanes_r) {
+    return std::unexpected(lanes_r.error());
+  }
+  const u8* rec = records.get();
+  u8* out = dst.data();
+  switch (bc) {
+    case 1:
+      return decode_plain(rec, stride, out, block_size, blocks, t.bc1, kBc1, bc1_residual,
+                          bc1_pack, t);
+    case 3:
+      return decode_plain(rec, stride, out, block_size, blocks, t.bc3, kBc3, bc3_residual,
+                          bc3_pack, t);
+    case 4:
+      return decode_plain(rec, stride, out, block_size, blocks, t.bc4, kBc4, bc4_residual,
+                          bc4_pack, t);
+    case 5:
+      return decode_plain(rec, stride, out, block_size, blocks, t.bc5, kBc5, bc5_residual,
+                          bc5_pack, t);
+    case 6:
+      return decode_bc6(rec, stride, out, blocks, t.bc6);
+    default:
+      return decode_bc7(rec, stride, out, blocks, t);
+  }
+}
+
+}  // namespace larp::bcpack

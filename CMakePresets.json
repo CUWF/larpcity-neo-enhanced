@@ -1,0 +1,16 @@
+{
+  "version": 6,
+  "configurePresets": [
+    { "name": "msvc-debug", "generator": "Ninja", "binaryDir": "${sourceDir}/../larpcity-neo-build/msvc-debug",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "CMAKE_CXX_COMPILER": "cl" } },
+    { "name": "msvc-release", "generator": "Ninja", "binaryDir": "${sourceDir}/../larpcity-neo-build/msvc-release",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "CMAKE_CXX_COMPILER": "cl" } }
+  ],
+  "buildPresets": [
+    { "name": "msvc-debug", "configurePreset": "msvc-debug" },
+    { "name": "msvc-release", "configurePreset": "msvc-release" }
+  ],
+  "testPresets": [
+    { "name": "msvc-debug", "configurePreset": "msvc-debug", "output": { "outputOnFailure": true } }
+  ]
+}

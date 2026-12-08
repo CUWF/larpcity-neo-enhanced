@@ -1,0 +1,600 @@
+0 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+1 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+2 n ok 53:3e6dc4daeec47d0a | l ok 53:3e6dc4daeec47d0a | eog -
+3 n ok 53:a561f827849dd74e | l ok 53:a561f827849dd74e | eog -
+4 n ok 53:f9cab1bbbc67b26b | l ok 53:f9cab1bbbc67b26b | eog -
+5 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+6 n err GFX10 code at 0x44: an address with an untracked high half is not supported | l err GFX10 code at 0x44: an address with an untracked high half is not supported | eog -
+7 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+8 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+9 n ok 47:f12d8c13d0731650 | l ok 47:f12d8c13d0731650 | eog ok 47:f12d8c13d0731650
+10 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog err GFX10 code at 0x2c: an address with an untracked high half is not supported
+11 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+12 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+13 n ok 53:77fd21e68705d587 | l ok 53:77fd21e68705d587 | eog -
+14 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+15 n ok 53:f9cab1bbbc67b26b | l ok 53:f9cab1bbbc67b26b | eog -
+16 -
+17 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+18 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+19 n ok 59:e2c2aee5a29f0b60 | l ok 59:e2c2aee5a29f0b60 | eog ok 59:e2c2aee5a29f0b60
+20 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+21 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+22 -
+23 n err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | eog -
+24 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+25 n ok 65:4535dbed50eddddc | l ok 65:4535dbed50eddddc | eog -
+26 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+27 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+28 n ok 81:a52eb2bb32e2ab8d | l ok 81:a52eb2bb32e2ab8d | eog -
+29 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+30 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+31 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog ok 47:c904121343993566
+32 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+33 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+34 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+35 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+36 n ok 49:b70148423932a397 | l ok 49:b70148423932a397 | eog -
+37 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+38 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+39 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+40 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+41 -
+42 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+43 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+44 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+45 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+46 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+47 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+48 n ok 53:6533c557dc5fa663 | l ok 53:6533c557dc5fa663 | eog -
+49 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+50 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+51 n ok 53:ebaa8501d72a57f5 | l ok 53:ebaa8501d72a57f5 | eog -
+52 n ok 60:4692dfdd97efc917 | l ok 60:4692dfdd97efc917 | eog ok 60:4692dfdd97efc917
+53 n ok 59:8e6b0f22d4973755 | l ok 59:8e6b0f22d4973755 | eog -
+54 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported
+55 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+56 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+57 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+58 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+59 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+60 -
+61 -
+62 n ok 49:f85efedf4830b189 | l ok 49:f85efedf4830b189 | eog -
+63 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+64 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+65 n ok 53:d447799f3cf72bfd | l ok 53:d447799f3cf72bfd | eog -
+66 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+67 n err GFX10 code at 0x68: an address with an untracked high half is not supported | l err GFX10 code at 0x68: an address with an untracked high half is not supported | eog -
+68 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+69 -
+70 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+71 -
+72 n ok 59:88cbabcfd564831e | l ok 59:88cbabcfd564831e | eog -
+73 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+74 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+75 n ok 53:3be9634446abfc3e | l ok 53:3be9634446abfc3e | eog ok 53:3be9634446abfc3e
+76 n err GFX10 code at 0x34: an address with an untracked high half is not supported | l err GFX10 code at 0x34: an address with an untracked high half is not supported | eog -
+77 n err GFX10 code at 0x40: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x40: an address in an SGPR that is no root parameter is not supported | eog -
+78 n err GFX10 code at 0x48: an address from a phi is not supported | l err GFX10 code at 0x48: an address from a phi is not supported | eog -
+79 -
+80 n ok 65:803274e307d7abe8 | l ok 65:803274e307d7abe8 | eog -
+81 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+82 n ok 47:b7ac83ac017f263b | l ok 47:b7ac83ac017f263b | eog -
+83 n ok 53:4ac25002a725983d | l ok 53:4ac25002a725983d | eog -
+84 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+85 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+86 n ok 71:61b5ed6f9f909bd0 | l ok 71:61b5ed6f9f909bd0 | eog ok 71:61b5ed6f9f909bd0
+87 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+88 n ok 65:2e8f846995be4138 | l ok 65:2e8f846995be4138 | eog -
+89 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+90 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+91 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+92 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+93 n ok 53:4ac25002a725983d | l ok 53:4ac25002a725983d | eog -
+94 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+95 n ok 47:f12d8c13d0731650 | l ok 47:f12d8c13d0731650 | eog -
+96 n ok 66:da1bf1efd45f7a1d | l ok 66:da1bf1efd45f7a1d | eog -
+97 n ok 53:48eeb003db0d6709 | l ok 53:48eeb003db0d6709 | eog -
+98 n ok 59:dd4d023e73a0b89d | l ok 59:dd4d023e73a0b89d | eog -
+99 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog -
+100 n ok 47:18711cc95e9fb9f7 | l ok 47:18711cc95e9fb9f7 | eog -
+101 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+102 n ok 53:3be9634446abfc3e | l ok 53:3be9634446abfc3e | eog -
+103 n err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | eog -
+104 n ok 60:bb203eb4de8d9858 | l ok 60:bb203eb4de8d9858 | eog -
+105 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+106 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+107 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog ok 47:c238de68756c3294
+108 n ok 54:4f3d27edfdd7d3c0 | l ok 54:4f3d27edfdd7d3c0 | eog -
+109 n ok 53:c3535ceadc8037c8 | l ok 53:c3535ceadc8037c8 | eog -
+110 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+111 n ok 47:5c26c0d22234ec40 | l ok 47:5c26c0d22234ec40 | eog -
+112 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+113 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+114 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+115 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+116 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+117 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+118 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+119 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+120 n ok 47:6744250e8b1dcd74 | l ok 47:6744250e8b1dcd74 | eog -
+121 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+122 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+123 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog ok 47:c238de68756c3294
+124 -
+125 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+126 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+127 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+128 n ok 49:f34c6a738c8faebc | l ok 49:f34c6a738c8faebc | eog -
+129 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+130 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+131 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+132 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+133 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+134 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog ok 47:c238de68756c3294
+135 n ok 74:1286c2811b60e6de | l ok 74:1286c2811b60e6de | eog -
+136 n ok 53:fb31d692c9ed8105 | l ok 53:fb31d692c9ed8105 | eog -
+137 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+138 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+139 n ok 53:44f5806e2c3b86d5 | l ok 53:44f5806e2c3b86d5 | eog -
+140 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+141 n err GFX10 code at 0x40: an address with an untracked high half is not supported | l err GFX10 code at 0x40: an address with an untracked high half is not supported | eog -
+142 -
+143 -
+144 n ok 53:9a326e803587249e | l ok 53:9a326e803587249e | eog -
+145 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+146 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+147 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+148 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+149 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+150 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+151 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+152 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+153 n err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | eog -
+154 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+155 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+156 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+157 n err GFX10 code at 0xa0: an address with an untracked high half is not supported | l err GFX10 code at 0xa0: an address with an untracked high half is not supported | eog err GFX10 code at 0xa0: an address with an untracked high half is not supported
+158 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+159 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+160 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+161 n ok 54:eb3233f4c718fc4f | l ok 54:eb3233f4c718fc4f | eog -
+162 n ok 59:1b3a1186cbf38c3e | l ok 59:1b3a1186cbf38c3e | eog -
+163 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+164 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+165 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+166 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+167 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+168 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+169 -
+170 n ok 47:5c26c0d22234ec40 | l ok 47:5c26c0d22234ec40 | eog -
+171 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+172 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+173 n ok 53:77fd21e68705d587 | l ok 53:77fd21e68705d587 | eog -
+174 n err GFX10 code at 0x0: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x0: an address from a root parameter that is no address is not supported | eog -
+175 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+176 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+177 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+178 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+179 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+180 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+181 n ok 59:3cd82b6aafcea76f | l ok 59:3cd82b6aafcea76f | eog -
+182 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+183 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+184 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+185 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+186 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+187 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+188 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+189 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+190 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+191 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+192 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+193 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+194 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+195 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+196 n err GFX10 code at 0x0: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x0: an address from a root parameter that is no address is not supported | eog -
+197 -
+198 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+199 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog ok 47:1407ca3fb0e0f463
+200 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+201 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+202 n ok 47:f12d8c13d0731650 | l ok 47:f12d8c13d0731650 | eog -
+203 n err GFX10 code at 0x1c: an address from a phi is not supported | l err GFX10 code at 0x1c: an address from a phi is not supported | eog -
+204 n err GFX10 code at 0x2c: a root descriptor without its high half is not supported | l err GFX10 code at 0x2c: a root descriptor without its high half is not supported | eog -
+205 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+206 n err GFX10 code at 0x58: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x58: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x58: an address in an SGPR that is no root parameter is not supported
+207 n ok 59:e2c2aee5a29f0b60 | l ok 59:e2c2aee5a29f0b60 | eog -
+208 n ok 61:4c2bf6c537b3ca8b | l ok 61:4c2bf6c537b3ca8b | eog -
+209 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog ok 53:d7ea116a3265af3b
+210 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+211 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+212 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+213 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+214 n ok 49:b1d3f82ac3fdf50e | l ok 49:b1d3f82ac3fdf50e | eog -
+215 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+216 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+217 n ok 59:7c398740f31a173d | l ok 59:7c398740f31a173d | eog -
+218 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+219 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+220 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog ok 53:16844515380ee40f
+221 n ok 65:cb9022f128039b75 | l ok 65:cb9022f128039b75 | eog -
+222 n ok 53:ab4b9693f777377a | l ok 53:ab4b9693f777377a | eog -
+223 -
+224 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+225 n ok 49:fdb557ca20aad6a7 | l ok 49:fdb557ca20aad6a7 | eog -
+226 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+227 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+228 n ok 70:a68459bdf0fba7a7 | l ok 70:a68459bdf0fba7a7 | eog ok 70:a68459bdf0fba7a7
+229 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+230 n ok 53:ab4b9693f777377a | l ok 53:ab4b9693f777377a | eog -
+231 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+232 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+233 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+234 n err GFX10 code at 0x18: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x18: an address from a root parameter that is no address is not supported | eog -
+235 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+236 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+237 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+238 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+239 n err GFX10 code at 0x5c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x5c: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x5c: an address in an SGPR that is no root parameter is not supported
+240 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+241 n err GFX10 code at 0x90: an address from a phi is not supported | l err GFX10 code at 0x90: an address from a phi is not supported | eog -
+242 n err GFX10 code at 0x34: an address with an untracked high half is not supported | l err GFX10 code at 0x34: an address with an untracked high half is not supported | eog -
+243 n ok 49:9910194081149482 | l ok 49:9910194081149482 | eog -
+244 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog -
+245 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+246 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+247 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+248 -
+249 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+250 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+251 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog ok 53:16844515380ee40f
+252 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+253 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog ok 53:d7ea116a3265af3b
+254 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+255 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+256 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+257 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+258 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+259 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+260 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+261 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+262 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+263 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+264 n ok 66:6ab4e9038be84f5a | l ok 66:6ab4e9038be84f5a | eog -
+265 n ok 54:7d6343e90d6051ec | l ok 54:7d6343e90d6051ec | eog -
+266 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+267 n ok 78:7b1d9129cc29d452 | l ok 78:7b1d9129cc29d452 | eog ok 78:7b1d9129cc29d452
+268 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+269 n ok 53:cc53c1ee9b21ebfb | l ok 53:cc53c1ee9b21ebfb | eog -
+270 n err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | eog -
+271 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+272 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+273 n err GFX10 code at 0x54: an address not from a root parameter is not supported | l err GFX10 code at 0x54: an address not from a root parameter is not supported | eog -
+274 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+275 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+276 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+277 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+278 -
+279 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+280 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog ok 53:16844515380ee40f
+281 -
+282 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+283 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+284 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+285 n err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported
+286 n ok 66:54ff1e941d8eea34 | l ok 66:54ff1e941d8eea34 | eog -
+287 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+288 n ok 53:fe200ef5f364bd61 | l ok 53:fe200ef5f364bd61 | eog -
+289 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+290 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+291 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+292 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+293 -
+294 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+295 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+296 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+297 n ok 54:396288a73422d355 | l ok 54:396288a73422d355 | eog -
+298 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+299 n ok 53:3be9634446abfc3e | l ok 53:3be9634446abfc3e | eog -
+300 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+301 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+302 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+303 -
+304 n err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported
+305 n ok 49:dacc17b375d77e2b | l ok 49:dacc17b375d77e2b | eog -
+306 n ok 60:b475be027079fbcc | l ok 60:b475be027079fbcc | eog -
+307 n err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | eog -
+308 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+309 n ok 53:f9cab1bbbc67b26b | l ok 53:f9cab1bbbc67b26b | eog -
+310 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+311 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+312 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+313 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+314 n ok 65:b636fb96c714ee00 | l ok 65:b636fb96c714ee00 | eog -
+315 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+316 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+317 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+318 -
+319 n err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | eog -
+320 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+321 -
+322 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+323 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+324 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+325 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+326 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+327 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+328 n err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | eog -
+329 n ok 53:6533c557dc5fa663 | l ok 53:6533c557dc5fa663 | eog -
+330 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+331 n err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | eog -
+332 n ok 60:2cca8362b0c3e1cd | l ok 60:2cca8362b0c3e1cd | eog ok 60:2cca8362b0c3e1cd
+333 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+334 n ok 59:e2c2aee5a29f0b60 | l ok 59:e2c2aee5a29f0b60 | eog -
+335 n err GFX10 code at 0x8c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8c: an address in an SGPR that is no root parameter is not supported | eog -
+336 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+337 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+338 n err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported
+339 -
+340 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+341 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+342 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+343 -
+344 n ok 59:f7c808c500588301 | l ok 59:f7c808c500588301 | eog ok 59:f7c808c500588301
+345 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+346 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+347 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+348 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+349 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+350 -
+351 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+352 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+353 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+354 n ok 60:65e4fae482cc3c1a | l ok 60:65e4fae482cc3c1a | eog -
+355 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+356 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+357 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+358 -
+359 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog ok 47:c904121343993566
+360 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+361 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+362 n ok 66:da5084bfd6bf4c98 | l ok 66:da5084bfd6bf4c98 | eog -
+363 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+364 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+365 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+366 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+367 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+368 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+369 n ok 65:1e24b6fe8694899c | l ok 65:1e24b6fe8694899c | eog -
+370 n ok 47:37d91017bd405ea5 | l ok 47:37d91017bd405ea5 | eog -
+371 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+372 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+373 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+374 n err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | eog -
+375 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+376 n ok 53:ff1426fcba57c9ad | l ok 53:ff1426fcba57c9ad | eog -
+377 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+378 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+379 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+380 n ok 80:df91a1889f085d7f | l ok 80:df91a1889f085d7f | eog -
+381 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+382 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+383 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+384 n ok 47:f12d8c13d0731650 | l ok 47:f12d8c13d0731650 | eog -
+385 n ok 59:d6007e4955d462cf | l ok 59:d6007e4955d462cf | eog -
+386 n ok 59:88cbabcfd564831e | l ok 59:88cbabcfd564831e | eog -
+387 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+388 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+389 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+390 n ok 47:31dd116447f3324f | l ok 47:31dd116447f3324f | eog -
+391 n ok 65:b088e212ca60ccee | l ok 65:b088e212ca60ccee | eog -
+392 n err GFX10 code at 0x28: an address not from a root parameter is not supported | l err GFX10 code at 0x28: an address not from a root parameter is not supported | eog -
+393 n ok 74:852658e89806a789 | l ok 74:852658e89806a789 | eog -
+394 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+395 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+396 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+397 -
+398 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+399 n ok 57:d31ba8e40eb2c212 | l ok 57:d31ba8e40eb2c212 | eog -
+400 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+401 n ok 80:94a510a4c75969d5 | l ok 80:94a510a4c75969d5 | eog -
+402 -
+403 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+404 n err GFX10 code at 0x44: an address with an untracked high half is not supported | l err GFX10 code at 0x44: an address with an untracked high half is not supported | eog -
+405 -
+406 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+407 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+408 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+409 -
+410 n err GFX10 code at 0x10: an address not from a root parameter is not supported | l err GFX10 code at 0x10: an address not from a root parameter is not supported | eog err GFX10 code at 0x10: an address not from a root parameter is not supported
+411 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+412 -
+413 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog ok 47:c238de68756c3294
+414 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+415 n err GFX10 code at 0x20: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x20: an address from a root parameter that is no address is not supported | eog -
+416 n ok 53:800fb116b8aa45e | l ok 53:800fb116b8aa45e | eog -
+417 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+418 n ok 47:cad312087adb8372 | l ok 47:cad312087adb8372 | eog -
+419 n err GFX10 code at 0x8: an address from a phi is not supported | l err GFX10 code at 0x8: an address from a phi is not supported | eog -
+420 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+421 n ok 47:18711cc95e9fb9f7 | l ok 47:18711cc95e9fb9f7 | eog -
+422 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+423 n err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | eog -
+424 n err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x28: an address in an SGPR that is no root parameter is not supported | eog -
+425 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+426 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+427 n ok 66:1081de1b1e68c660 | l ok 66:1081de1b1e68c660 | eog -
+428 n ok 49:f85efedf4830b189 | l ok 49:f85efedf4830b189 | eog ok 49:f85efedf4830b189
+429 -
+430 n err GFX10 code at 0x38: an address with an untracked high half is not supported | l err GFX10 code at 0x38: an address with an untracked high half is not supported | eog -
+431 n ok 47:1babd58615c5733e | l ok 47:1babd58615c5733e | eog ok 47:1babd58615c5733e
+432 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+433 n ok 47:7f7bd7372d0e6c79 | l ok 47:7f7bd7372d0e6c79 | eog -
+434 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog ok 47:1407ca3fb0e0f463
+435 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+436 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+437 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+438 n ok 50:d048a78a63f4b0b2 | l ok 50:d048a78a63f4b0b2 | eog -
+439 n err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | eog -
+440 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+441 n ok 65:83803107732d472f | l ok 65:83803107732d472f | eog -
+442 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+443 n err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | eog -
+444 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+445 n ok 69:e09b40ffd9e5b4d4 | l ok 69:e09b40ffd9e5b4d4 | eog -
+446 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+447 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+448 n ok 78:652a32d0564e9a5 | l ok 78:652a32d0564e9a5 | eog -
+449 n ok 53:4ac25002a725983d | l ok 53:4ac25002a725983d | eog ok 53:4ac25002a725983d
+450 n ok 59:31c4777ef338757f | l ok 59:31c4777ef338757f | eog -
+451 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+452 n err GFX10 code at 0x6c: an address not from a root parameter is not supported | l err GFX10 code at 0x6c: an address not from a root parameter is not supported | eog -
+453 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+454 n err GFX10 code at 0x58: an address with an untracked high half is not supported | l err GFX10 code at 0x58: an address with an untracked high half is not supported | eog -
+455 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+456 n ok 53:cbc011dd8c26a0cf | l ok 53:cbc011dd8c26a0cf | eog -
+457 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+458 n ok 49:f85efedf4830b189 | l ok 49:f85efedf4830b189 | eog ok 49:f85efedf4830b189
+459 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+460 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+461 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+462 -
+463 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+464 -
+465 n err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | eog -
+466 n ok 53:41e0219cf46fa42d | l ok 53:41e0219cf46fa42d | eog -
+467 n ok 61:e4766218a2d85564 | l ok 61:e4766218a2d85564 | eog -
+468 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+469 -
+470 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+471 n ok 53:3d08088ea1115805 | l ok 53:3d08088ea1115805 | eog -
+472 n ok 63:825908b7db79fb6b | l ok 63:825908b7db79fb6b | eog -
+473 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+474 n ok 59:7c65b8b2a3034e33 | l ok 59:7c65b8b2a3034e33 | eog -
+475 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+476 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+477 n ok 53:e9b4c35a95f106e3 | l ok 53:e9b4c35a95f106e3 | eog -
+478 n err GFX10 code at 0x24: an address not from a root parameter is not supported | l err GFX10 code at 0x24: an address not from a root parameter is not supported | eog -
+479 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog -
+480 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+481 n ok 59:fa1e5ab1dce2ce52 | l ok 59:fa1e5ab1dce2ce52 | eog ok 59:fa1e5ab1dce2ce52
+482 n ok 60:75ad6dbf76a6a5fc | l ok 60:75ad6dbf76a6a5fc | eog -
+483 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+484 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+485 -
+486 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+487 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+488 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+489 n ok 53:b11f8917d3c6ca31 | l ok 53:b11f8917d3c6ca31 | eog -
+490 n err GFX10 code at 0xb0: an address with an untracked high half is not supported | l err GFX10 code at 0xb0: an address with an untracked high half is not supported | eog -
+491 n ok 53:3be9634446abfc3e | l ok 53:3be9634446abfc3e | eog -
+492 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+493 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+494 n ok 65:d703f868a7b307f3 | l ok 65:d703f868a7b307f3 | eog -
+495 n err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | eog -
+496 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+497 n ok 53:f9cab1bbbc67b26b | l ok 53:f9cab1bbbc67b26b | eog -
+498 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+499 n err GFX10 code at 0x70: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x70: an address in an SGPR that is no root parameter is not supported | eog -
+500 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+501 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+502 n err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | eog -
+503 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+504 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+505 -
+506 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+507 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+508 n ok 59:bb3a23d4cc092b56 | l ok 59:bb3a23d4cc092b56 | eog -
+509 n err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | eog -
+510 n ok 53:77fd21e68705d587 | l ok 53:77fd21e68705d587 | eog -
+511 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+512 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog ok 53:d7ea116a3265af3b
+513 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+514 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+515 n err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | eog -
+516 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+517 n ok 53:3be9634446abfc3e | l ok 53:3be9634446abfc3e | eog -
+518 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+519 n ok 54:7b076bd3a5cb1c0d | l ok 54:7b076bd3a5cb1c0d | eog -
+520 n ok 66:3e61cc1cd80ddd15 | l ok 66:3e61cc1cd80ddd15 | eog -
+521 n ok 71:297b1eb70317fe39 | l ok 71:297b1eb70317fe39 | eog -
+522 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+523 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+524 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+525 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+526 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+527 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+528 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+529 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+530 n err GFX10 code at 0x94: an address with an untracked high half is not supported | l err GFX10 code at 0x94: an address with an untracked high half is not supported | eog -
+531 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+532 n err GFX10 code at 0x48: a constant address is not supported | l err GFX10 code at 0x48: a constant address is not supported | eog err GFX10 code at 0x48: a constant address is not supported
+533 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+534 n ok 60:e1e2fac6d09eeaff | l ok 60:e1e2fac6d09eeaff | eog -
+535 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+536 n ok 60:85e4ee8b7249a92a | l ok 60:85e4ee8b7249a92a | eog -
+537 n ok 55:4f54010a455f42c4 | l ok 55:4f54010a455f42c4 | eog -
+538 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+539 n ok 59:1af149964b3f79a3 | l ok 59:1af149964b3f79a3 | eog -
+540 n ok 72:89410224e39e45d0 | l ok 72:89410224e39e45d0 | eog -
+541 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+542 n ok 74:2b95028baf955fda | l ok 74:2b95028baf955fda | eog ok 74:2b95028baf955fda
+543 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+544 n ok 53:9a326e803587249e | l ok 53:9a326e803587249e | eog -
+545 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+546 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+547 n ok 47:7002cd7103b135a0 | l ok 47:7002cd7103b135a0 | eog -
+548 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+549 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+550 n ok 86:afb734b58a844b31 | l ok 86:afb734b58a844b31 | eog ok 86:afb734b58a844b31
+551 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+552 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+553 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+554 n ok 60:11f5841f342037f8 | l ok 60:11f5841f342037f8 | eog -
+555 n err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | eog -
+556 n ok 53:d7ea116a3265af3b | l ok 53:d7ea116a3265af3b | eog -
+557 -
+558 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+559 n ok 74:5dbc5612e417c688 | l ok 74:5dbc5612e417c688 | eog ok 74:5dbc5612e417c688
+560 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+561 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+562 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog ok 47:c904121343993566
+563 n ok 53:77fd21e68705d587 | l ok 53:77fd21e68705d587 | eog -
+564 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+565 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog -
+566 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog err GFX10 code at 0x18: an address with an untracked high half is not supported
+567 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+568 n err GFX10 code at 0x58: an address from a phi is not supported | l err GFX10 code at 0x58: an address from a phi is not supported | eog err GFX10 code at 0x58: an address from a phi is not supported
+569 n err GFX10 code at 0x44: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x44: an address in an SGPR that is no root parameter is not supported | eog -
+570 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+571 n ok 53:c3535ceadc8037c8 | l ok 53:c3535ceadc8037c8 | eog -
+572 n err GFX10 code at 0x48: an address with an untracked high half is not supported | l err GFX10 code at 0x48: an address with an untracked high half is not supported | eog -
+573 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+574 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+575 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+576 n ok 62:89ffc069bb208afb | l ok 62:89ffc069bb208afb | eog ok 62:89ffc069bb208afb
+577 n ok 47:5b735891f58e3d57 | l ok 47:5b735891f58e3d57 | eog -
+578 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+579 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+580 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+581 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+582 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+583 n ok 47:ade82be48ed917ad | l ok 47:ade82be48ed917ad | eog -
+584 n ok 53:9bfed5f57eb58551 | l ok 53:9bfed5f57eb58551 | eog -
+585 n err GFX10 code at 0x30: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x30: an address from a root parameter that is no address is not supported | eog -
+586 n ok 53:16844515380ee40f | l ok 53:16844515380ee40f | eog -
+587 n err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported
+588 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+589 n ok 53:4ac25002a725983d | l ok 53:4ac25002a725983d | eog -
+590 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+591 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+592 n ok 49:24f5ce037ca3048d | l ok 49:24f5ce037ca3048d | eog -
+593 -
+594 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+595 n ok 65:2ace1610c56c07cf | l ok 65:2ace1610c56c07cf | eog -
+596 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+597 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+598 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+599 n ok 47:ddd0140f5b0fb26a | l ok 47:ddd0140f5b0fb26a | eog ok 47:ddd0140f5b0fb26a

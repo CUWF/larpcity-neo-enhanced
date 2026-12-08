@@ -1,0 +1,39 @@
+# The Rust GPU layer (ref/src/crates/larp-gpu, unchanged) as a static
+# library behind a C ABI, for the C++ larp.exe (design/HYBRID.md).
+#
+# Built by CMake (LARP_RUST_GPU=ON), or by hand:
+#   RUSTUP_TOOLCHAIN=1.98.1 CARGO_TARGET_DIR=<build root>/ffi-target \
+#     cargo build --release --offline -j 4
+[package]
+name = "larp-gpu-ffi"
+description = "C ABI over larp-gpu for the C++ runtime."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "larp_gpu_ffi"
+crate-type = ["staticlib"]
+
+[dependencies]
+larp-gpu = { path = "../../ref/src/crates/larp-gpu" }
+tracing = "0.1.44"
+# Opus decoding for the C++ runtime's xapu.dll (src/opus.rs), as larp-hle's.
+opus-pure = "0.2.4"
+
+[features]
+# The Rust layer's debugging switches (frame capture, pass recorder, counters).
+diagnostics = ["larp-gpu/diagnostics"]
+# larp-gpu is the released source (cmake/RustGpu.cmake, LARP_RUST_SRC=release,
+# which writes a manifest with that path): the wrappers follow its interface.
+release-src = []
+
+# Not a member of ref/src's workspace: its own root, with that workspace's
+# release profile (and its Cargo.lock, copied, so the same versions build).
+[workspace]
+
+[profile.release]
+debug = "line-tables-only"
+lto = "thin"

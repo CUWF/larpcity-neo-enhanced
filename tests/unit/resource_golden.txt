@@ -1,0 +1,800 @@
+0 n ok 141:80c28ada8f0ec3b1 | l ok 141:80c28ada8f0ec3b1 | eog ok 141:80c28ada8f0ec3b1
+1 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+2 n err GFX10 code at 0x74: an address with two computed terms is not supported | l err GFX10 code at 0x74: an address with two computed terms is not supported | eog -
+3 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+4 n err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | eog -
+5 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+6 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+7 n err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x2c: an address in an SGPR that is no root parameter is not supported | eog -
+8 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog err GFX10 code at 0x2c: an address with an untracked high half is not supported
+9 n err GFX10 code at 0x34: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x34: a descriptor partly read from the first lane is not supported | eog -
+10 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+11 n err GFX10 code at 0x44: an address with two computed terms is not supported | l err GFX10 code at 0x44: an address with two computed terms is not supported | eog -
+12 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+13 n ok 75:6826903a3a86be46 | l ok 75:6826903a3a86be46 | eog -
+14 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+15 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+16 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+17 n err GFX10 code at 0x38: a descriptor changed after loading is not supported | l err GFX10 code at 0x38: a descriptor changed after loading is not supported | eog -
+18 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+19 n err GFX10 code at 0x7c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x7c: an address in an SGPR that is no root parameter is not supported | eog -
+20 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+21 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+22 n err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | eog -
+23 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog err GFX10 code at 0xc: an address with two computed terms is not supported
+24 n err GFX10 code at 0x5c: an offset from a root parameter is not supported | l err GFX10 code at 0x5c: an offset from a root parameter is not supported | eog -
+25 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+26 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+27 n err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | eog -
+28 n ok 49:f85efedf4830b189 | l ok 49:f85efedf4830b189 | eog ok 49:f85efedf4830b189
+29 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+30 n err GFX10 code at 0x90: a descriptor changed after loading is not supported | l err GFX10 code at 0x90: a descriptor changed after loading is not supported | eog -
+31 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog err GFX10 code at 0x4: an address with an untracked high half is not supported
+32 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+33 n err GFX10 code at 0x48: an address not from a root parameter is not supported | l err GFX10 code at 0x48: an address not from a root parameter is not supported | eog -
+34 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+35 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+36 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+37 n ok 66:ddc28262fd0955d6 | l ok 66:ddc28262fd0955d6 | eog -
+38 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog err GFX10 code at 0x10: an address with two computed terms is not supported
+39 n err GFX10 code at 0x34: an offset from a root parameter is not supported | l err GFX10 code at 0x34: an offset from a root parameter is not supported | eog -
+40 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+41 n err GFX10 code at 0x44: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x44: a descriptor partly joined by control flow is not supported | eog -
+42 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+43 n ok 83:df23724a9430f5b8 | l ok 83:df23724a9430f5b8 | eog -
+44 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+45 n err GFX10 code at 0x34: an address with an untracked high half is not supported | l err GFX10 code at 0x34: an address with an untracked high half is not supported | eog -
+46 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+47 n ok 115:bdaf4057a110655c | l ok 115:bdaf4057a110655c | eog -
+48 n err GFX10 code at 0x18: an address loaded from memory is not supported | l err GFX10 code at 0x18: an address loaded from memory is not supported | eog -
+49 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+50 n err GFX10 code at 0x40: an address with an untracked high half is not supported | l err GFX10 code at 0x40: an address with an untracked high half is not supported | eog -
+51 n err GFX10 code at 0x44: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x44: a descriptor partly read from the first lane is not supported | eog -
+52 n err GFX10 code at 0x3c: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x3c: a descriptor partly read from the first lane is not supported | eog -
+53 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog err GFX10 code at 0x14: an address with an untracked high half is not supported
+54 n err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | eog -
+55 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+56 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+57 n err GFX10 code at 0x28: an address loaded from memory is not supported | l err GFX10 code at 0x28: an address loaded from memory is not supported | eog -
+58 n err GFX10 code at 0x34: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x34: an address in an SGPR that is no root parameter is not supported | eog -
+59 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+60 n err GFX10 code at 0xc: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0xc: a descriptor neither loaded nor built is not supported | eog -
+61 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+62 n ok 49:b1d3f82ac3fdf50e | l ok 49:b1d3f82ac3fdf50e | eog ok 49:b1d3f82ac3fdf50e
+63 n ok 74:78a2861a76f2ae50 | l ok 74:78a2861a76f2ae50 | eog -
+64 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+65 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+66 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+67 n err GFX10 code at 0x40: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x40: an address in an SGPR that is no root parameter is not supported | eog -
+68 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+69 n err GFX10 code at 0x84: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x84: a descriptor partly read from the first lane is not supported | eog -
+70 n err GFX10 code at 0x30: an address not from a root parameter is not supported | l err GFX10 code at 0x30: an address not from a root parameter is not supported | eog -
+71 n err GFX10 code at 0x40: an address with two computed terms is not supported | l err GFX10 code at 0x40: an address with two computed terms is not supported | eog -
+72 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+73 n err GFX10 code at 0x44: a descriptor read from the first lane of an input VGPR is not supported | l err GFX10 code at 0x44: a descriptor read from the first lane of an input VGPR is not supported | eog -
+74 n err GFX10 code at 0x24: an address with two computed terms is not supported | l err GFX10 code at 0x24: an address with two computed terms is not supported | eog -
+75 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+76 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+77 n err GFX10 code at 0x54: an offset from a root parameter is not supported | l err GFX10 code at 0x54: an offset from a root parameter is not supported | eog -
+78 -
+79 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+80 n err GFX10 code at 0x34: an address with two computed terms is not supported | l err GFX10 code at 0x34: an address with two computed terms is not supported | eog -
+81 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+82 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+83 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+84 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+85 n err GFX10 code at 0x44: an address with two computed terms is not supported | l err GFX10 code at 0x44: an address with two computed terms is not supported | eog -
+86 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+87 n err GFX10 code at 0x68: an address with an untracked high half is not supported | l err GFX10 code at 0x68: an address with an untracked high half is not supported | eog -
+88 n err GFX10 code at 0x48: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported | eog -
+89 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported
+90 n err GFX10 code at 0xb4: an offset from a root parameter is not supported | l err GFX10 code at 0xb4: an offset from a root parameter is not supported | eog -
+91 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+92 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+93 n err GFX10 code at 0x68: a constant address is not supported | l err GFX10 code at 0x68: a constant address is not supported | eog -
+94 n err GFX10 code at 0x8c: an address with two computed terms is not supported | l err GFX10 code at 0x8c: an address with two computed terms is not supported | eog -
+95 n err GFX10 code at 0xa8: an address with two computed terms is not supported | l err GFX10 code at 0xa8: an address with two computed terms is not supported | eog -
+96 n ok 82:e9d11e529f384e94 | l ok 82:e9d11e529f384e94 | eog -
+97 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+98 n err GFX10 code at 0x28: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x28: an address from a root parameter that is no address is not supported | eog -
+99 n ok 95:85efcc876a1912ad | l ok 95:85efcc876a1912ad | eog -
+100 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+101 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+102 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+103 n ok 54:35e2470805e45445 | l ok 54:35e2470805e45445 | eog -
+104 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog err GFX10 code at 0xc: an address with two computed terms is not supported
+105 n err GFX10 code at 0x8: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x8: a descriptor neither loaded nor built is not supported | eog -
+106 n err GFX10 code at 0x20: a descriptor changed after loading is not supported | l err GFX10 code at 0x20: a descriptor changed after loading is not supported | eog -
+107 n err GFX10 code at 0xac: an address not from a root parameter is not supported | l err GFX10 code at 0xac: an address not from a root parameter is not supported | eog -
+108 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+109 n err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+110 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+111 n err GFX10 code at 0x1c: an address loaded from memory is not supported | l err GFX10 code at 0x1c: an address loaded from memory is not supported | eog -
+112 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+113 n ok 104:635ce16e634e7984 | l ok 112:b7a89022127e3150 | eog ok 112:b7a89022127e3150
+114 n ok 47:1407ca3fb0e0f463 | l ok 47:1407ca3fb0e0f463 | eog -
+115 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+116 n err GFX10 code at 0x54: an address with an untracked high half is not supported | l err GFX10 code at 0x54: an address with an untracked high half is not supported | eog -
+117 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+118 n ok 47:c904121343993566 | l ok 47:c904121343993566 | eog -
+119 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog -
+120 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog err GFX10 code at 0x4: an address with an untracked high half is not supported
+121 n ok 100:f997c5f6c49cb670 | l ok 100:f997c5f6c49cb670 | eog -
+122 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+123 n err GFX10 code at 0x28: an offset from a root parameter is not supported | l err GFX10 code at 0x28: an offset from a root parameter is not supported | eog err GFX10 code at 0x28: an offset from a root parameter is not supported
+124 n ok 104:b0dca1863ec3d320 | l ok 104:b0dca1863ec3d320 | eog -
+125 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+126 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+127 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+128 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+129 n err GFX10 code at 0x1c: a descriptor changed after loading is not supported | l err GFX10 code at 0x1c: a descriptor changed after loading is not supported | eog -
+130 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+131 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+132 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+133 n ok 70:d00d43d2299300e3 | l err GFX10 code at 0x50: a waterfall loop nested in another or split over blocks is not supported | eog -
+134 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+135 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+136 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+137 n err GFX10 code at 0x2c: an address with two computed terms is not supported | l err GFX10 code at 0x2c: an address with two computed terms is not supported | eog err GFX10 code at 0x2c: an address with two computed terms is not supported
+138 n err GFX10 code at 0x28: a descriptor read from the first lane of loads that do not line up is not supported | l err GFX10 code at 0x28: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+139 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+140 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+141 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog -
+142 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+143 n err GFX10 code at 0x4c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4c: a descriptor neither loaded nor built is not supported | eog -
+144 n err GFX10 code at 0x5c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x5c: a descriptor read from the first lane of an input VGPR is not supported | eog -
+145 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+146 n ok 71:bf9be356e261f4cf | l ok 97:21f632d75d7fb764 | eog -
+147 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+148 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+149 n err GFX10 code at 0x14: an address loaded from memory is not supported | l err GFX10 code at 0x14: an address loaded from memory is not supported | eog -
+150 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+151 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+152 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+153 n err GFX10 code at 0x20: an address loaded from memory is not supported | l err GFX10 code at 0x20: an address loaded from memory is not supported | eog -
+154 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog err GFX10 code at 0xc: an offset from a root parameter is not supported
+155 n err GFX10 code at 0x1c: an address with two computed terms is not supported | l err GFX10 code at 0x1c: an address with two computed terms is not supported | eog -
+156 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+157 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+158 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+159 n err GFX10 code at 0x2c: an address with two computed terms is not supported | l err GFX10 code at 0x2c: an address with two computed terms is not supported | eog -
+160 n err GFX10 code at 0x98: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x98: a descriptor partly read from the first lane is not supported | eog -
+161 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+162 n ok 58:9f83801998bee485 | l ok 58:9f83801998bee485 | eog -
+163 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+164 n err GFX10 code at 0x8: an address with two computed terms is not supported | l err GFX10 code at 0x8: an address with two computed terms is not supported | eog -
+165 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+166 n ok 98:3d43db62c874236d | l ok 98:3d43db62c874236d | eog -
+167 n err GFX10 code at 0x2c: a descriptor changed after loading is not supported | l err GFX10 code at 0x2c: a descriptor changed after loading is not supported | eog -
+168 n err GFX10 code at 0x6c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xe4: a descriptor partly joined by control flow is not supported | eog -
+169 n err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | eog -
+170 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+171 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+172 n ok 51:ded083095afb772d | l ok 51:ded083095afb772d | eog -
+173 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+174 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+175 n err GFX10 code at 0x70: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xc4: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0xc4: an address in an SGPR that is no root parameter is not supported
+176 n err GFX10 code at 0x74: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x74: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+177 n err GFX10 code at 0x78: a descriptor read from the first lane of a phi at a loop header is not supported | l err GFX10 code at 0x78: a descriptor read from the first lane of a phi at a loop header is not supported | eog -
+178 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+179 n err GFX10 code at 0x4c: a descriptor changed after loading is not supported | l err GFX10 code at 0x4c: a descriptor changed after loading is not supported | eog -
+180 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+181 n err GFX10 code at 0x14: an address loaded from memory is not supported | l err GFX10 code at 0x14: an address loaded from memory is not supported | eog -
+182 n ok 57:b9817c55e6b0fdb | l ok 57:b9817c55e6b0fdb | eog -
+183 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+184 n ok 59:2985b7b707b00b0d | l ok 59:2985b7b707b00b0d | eog -
+185 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+186 n err GFX10 code at 0x24: an address with two computed terms is not supported | l err GFX10 code at 0x24: an address with two computed terms is not supported | eog -
+187 n err GFX10 code at 0x30: an address with an untracked high half is not supported | l err GFX10 code at 0x30: an address with an untracked high half is not supported | eog -
+188 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+189 n err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | eog -
+190 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+191 n err GFX10 code at 0x28: a descriptor changed after loading is not supported | l err GFX10 code at 0x28: a descriptor changed after loading is not supported | eog -
+192 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+193 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+194 n err GFX10 code at 0x3c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x3c: a descriptor partly joined by control flow is not supported | eog -
+195 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+196 n err GFX10 code at 0x28: an offset from a root parameter is not supported | l err GFX10 code at 0x28: an offset from a root parameter is not supported | eog -
+197 n err GFX10 code at 0x20: a descriptor changed after loading is not supported | l err GFX10 code at 0x20: a descriptor changed after loading is not supported | eog -
+198 n ok 111:44ca2cdf16f93632 | l ok 137:dbe0c9decfc1bc6b | eog -
+199 n err GFX10 code at 0x8c: an address with two computed terms is not supported | l err GFX10 code at 0x8c: an address with two computed terms is not supported | eog -
+200 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+201 n ok 55:ca939cb6be7a29d9 | l ok 55:ca939cb6be7a29d9 | eog -
+202 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+203 n err GFX10 code at 0x30: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x30: a descriptor partly read from the first lane is not supported | eog -
+204 n err GFX10 code at 0x50: an address with two computed terms is not supported | l err GFX10 code at 0x50: an address with two computed terms is not supported | eog -
+205 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+206 n err GFX10 code at 0x18: an address loaded from memory is not supported | l err GFX10 code at 0x18: an address loaded from memory is not supported | eog -
+207 n err GFX10 code at 0x24: an address with two computed terms is not supported | l err GFX10 code at 0x24: an address with two computed terms is not supported | eog -
+208 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+209 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+210 n ok 64:3f2879541c62c9ce | l ok 64:3f2879541c62c9ce | eog -
+211 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+212 n err GFX10 code at 0x3c: an offset from a root parameter is not supported | l err GFX10 code at 0x3c: an offset from a root parameter is not supported | eog -
+213 n ok 49:b1d3f82ac3fdf50e | l ok 49:b1d3f82ac3fdf50e | eog -
+214 n err GFX10 code at 0x30: a descriptor changed after loading is not supported | l err GFX10 code at 0x30: a descriptor changed after loading is not supported | eog -
+215 n err GFX10 code at 0x5c: an address with an untracked high half is not supported | l err GFX10 code at 0x5c: an address with an untracked high half is not supported | eog -
+216 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+217 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+218 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+219 n err GFX10 code at 0x2c: a descriptor changed after loading is not supported | l err GFX10 code at 0x2c: a descriptor changed after loading is not supported | eog -
+220 n err GFX10 code at 0x0: an offset from a root parameter is not supported | l err GFX10 code at 0x0: an offset from a root parameter is not supported | eog -
+221 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+222 n err GFX10 code at 0x30: an address with an untracked high half is not supported | l err GFX10 code at 0x30: an address with an untracked high half is not supported | eog -
+223 n err GFX10 code at 0x50: a descriptor changed after loading is not supported | l err GFX10 code at 0x50: a descriptor changed after loading is not supported | eog -
+224 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+225 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+226 n err GFX10 code at 0x68: a descriptor that changes in a loop is not supported | l err GFX10 code at 0x68: a descriptor that changes in a loop is not supported | eog -
+227 n err GFX10 code at 0x3c: a descriptor changed after loading is not supported | l err GFX10 code at 0x3c: a descriptor changed after loading is not supported | eog -
+228 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+229 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog err GFX10 code at 0x8: an offset from a root parameter is not supported
+230 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+231 n err GFX10 code at 0x54: a descriptor chosen per lane by several masks is not supported | l err GFX10 code at 0x54: a descriptor chosen per lane by several masks is not supported | eog -
+232 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+233 n err GFX10 code at 0x4c: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x4c: an address from a root parameter that is no address is not supported | eog err GFX10 code at 0x4c: an address from a root parameter that is no address is not supported
+234 n err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | eog -
+235 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+236 n ok 52:a8b290604152adfb | l ok 52:a8b290604152adfb | eog -
+237 n ok 160:4ea0bd271a3e2bff | l ok 160:4ea0bd271a3e2bff | eog -
+238 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported
+239 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+240 n err GFX10 code at 0x44: an offset from a root parameter is not supported | l err GFX10 code at 0x44: an offset from a root parameter is not supported | eog -
+241 n err GFX10 code at 0x18: an offset from a root parameter is not supported | l err GFX10 code at 0x18: an offset from a root parameter is not supported | eog err GFX10 code at 0x18: an offset from a root parameter is not supported
+242 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+243 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+244 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+245 n err GFX10 code at 0x90: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x90: a per-lane descriptor written where some lanes may keep the old one is not supported | eog err GFX10 code at 0x90: a per-lane descriptor written where some lanes may keep the old one is not supported
+246 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+247 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog err GFX10 code at 0xc: an offset from a root parameter is not supported
+248 n ok 47:c238de68756c3294 | l ok 47:c238de68756c3294 | eog -
+249 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+250 n ok 109:9778c43e1e840ec6 | l ok 109:9778c43e1e840ec6 | eog -
+251 n err GFX10 code at 0x58: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x58: a descriptor read from the first lane of an input VGPR is not supported | eog -
+252 n ok 71:60d59a019bbf257c | l err GFX10 code at 0x4c: a waterfall loop whose compares do not select the access's lanes is not supported | eog -
+253 n err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | eog -
+254 n err GFX10 code at 0x30: an address with two computed terms is not supported | l err GFX10 code at 0x30: an address with two computed terms is not supported | eog -
+255 n err GFX10 code at 0x88: an address with two computed terms is not supported | l err GFX10 code at 0x88: an address with two computed terms is not supported | eog -
+256 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported
+257 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+258 n ok 49:998c8ef2f77df9f6 | l ok 49:998c8ef2f77df9f6 | eog -
+259 n err GFX10 code at 0x78: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x78: a descriptor partly read from the first lane is not supported | eog -
+260 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+261 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+262 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+263 n err GFX10 code at 0x48: a descriptor changed after loading is not supported | l err GFX10 code at 0x48: a descriptor changed after loading is not supported | eog -
+264 n err GFX10 code at 0x48: an offset from a root parameter is not supported | l err GFX10 code at 0x48: an offset from a root parameter is not supported | eog -
+265 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+266 n ok 165:1086e82b9b9d5ec9 | l ok 165:1086e82b9b9d5ec9 | eog ok 165:1086e82b9b9d5ec9
+267 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+268 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+269 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+270 n err GFX10 code at 0x14: an address not from a root parameter is not supported | l err GFX10 code at 0x14: an address not from a root parameter is not supported | eog -
+271 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+272 n err GFX10 code at 0x14: a descriptor changed after loading is not supported | l err GFX10 code at 0x14: a descriptor changed after loading is not supported | eog -
+273 n err GFX10 code at 0x18: an address loaded from memory is not supported | l err GFX10 code at 0x18: an address loaded from memory is not supported | eog -
+274 n err GFX10 code at 0x28: an address not from a root parameter is not supported | l err GFX10 code at 0x28: an address not from a root parameter is not supported | eog -
+275 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+276 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+277 n err GFX10 code at 0x2c: an offset from a root parameter is not supported | l err GFX10 code at 0x2c: an offset from a root parameter is not supported | eog -
+278 n err GFX10 code at 0x40: an address with two computed terms is not supported | l err GFX10 code at 0x40: an address with two computed terms is not supported | eog err GFX10 code at 0x40: an address with two computed terms is not supported
+279 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+280 n err GFX10 code at 0x6c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x6c: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+281 n err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+282 n ok 66:e4275aee98753755 | l ok 66:e4275aee98753755 | eog -
+283 n err GFX10 code at 0x88: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x88: a descriptor partly joined by control flow is not supported | eog -
+284 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+285 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+286 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+287 n err GFX10 code at 0x44: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x44: an address from a root parameter that is no address is not supported | eog -
+288 n err GFX10 code at 0x30: an offset from a root parameter is not supported | l err GFX10 code at 0x30: an offset from a root parameter is not supported | eog -
+289 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+290 n err GFX10 code at 0x34: an address with an untracked high half is not supported | l err GFX10 code at 0x34: an address with an untracked high half is not supported | eog -
+291 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+292 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+293 n ok 83:252f1d3858f368f7 | l ok 109:2b7c14cd9507321c | eog -
+294 -
+295 n ok 78:7dd391eadeb05f7e | l ok 78:7dd391eadeb05f7e | eog -
+296 n err GFX10 code at 0x2c: an offset from a root parameter is not supported | l err GFX10 code at 0x2c: an offset from a root parameter is not supported | eog -
+297 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+298 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+299 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+300 n ok 49:432910cc063cd4cb | l ok 49:432910cc063cd4cb | eog ok 49:432910cc063cd4cb
+301 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+302 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+303 n err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | eog -
+304 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+305 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+306 n ok 47:18711cc95e9fb9f7 | l ok 47:18711cc95e9fb9f7 | eog -
+307 n ok 60:6a64acd41e0e7b08 | l ok 60:6a64acd41e0e7b08 | eog ok 60:6a64acd41e0e7b08
+308 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+309 n err GFX10 code at 0x18: an address with two computed terms is not supported | l err GFX10 code at 0x18: an address with two computed terms is not supported | eog err GFX10 code at 0x18: an address with two computed terms is not supported
+310 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+311 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+312 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+313 n ok 70:9d9339a7046105db | l ok 70:9d9339a7046105db | eog -
+314 n err GFX10 code at 0x38: an address with an untracked high half is not supported | l err GFX10 code at 0x38: an address with an untracked high half is not supported | eog err GFX10 code at 0x38: an address with an untracked high half is not supported
+315 n err GFX10 code at 0x74: an address with an untracked high half is not supported | l err GFX10 code at 0x74: an address with an untracked high half is not supported | eog -
+316 n err GFX10 code at 0x18: an offset from a root parameter is not supported | l err GFX10 code at 0x18: an offset from a root parameter is not supported | eog -
+317 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+318 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog -
+319 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+320 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+321 n err GFX10 code at 0x38: a descriptor changed after loading is not supported | l err GFX10 code at 0x38: a descriptor changed after loading is not supported | eog -
+322 n ok 128:dc996557440743c5 | l ok 128:dc996557440743c5 | eog -
+323 n err GFX10 code at 0x50: a descriptor changed after loading is not supported | l err GFX10 code at 0x50: a descriptor changed after loading is not supported | eog -
+324 n err GFX10 code at 0x14: a descriptor changed after loading is not supported | l err GFX10 code at 0x14: a descriptor changed after loading is not supported | eog -
+325 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+326 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+327 n err GFX10 code at 0x30: an address with two computed terms is not supported | l err GFX10 code at 0x30: an address with two computed terms is not supported | eog -
+328 n err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | eog -
+329 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+330 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+331 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+332 n err GFX10 code at 0x38: an address with two computed terms is not supported | l err GFX10 code at 0x38: an address with two computed terms is not supported | eog -
+333 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+334 n err GFX10 code at 0x20: an address with two computed terms is not supported | l err GFX10 code at 0x20: an address with two computed terms is not supported | eog -
+335 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported
+336 n err GFX10 code at 0x20: an address with two computed terms is not supported | l err GFX10 code at 0x20: an address with two computed terms is not supported | eog -
+337 n ok 68:fcba32dcc1aaa2ea | l ok 68:fcba32dcc1aaa2ea | eog -
+338 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+339 n ok 78:ee02a5aee35255ed | l ok 78:ee02a5aee35255ed | eog -
+340 n err GFX10 code at 0x1c: an address with two computed terms is not supported | l err GFX10 code at 0x1c: an address with two computed terms is not supported | eog -
+341 n err GFX10 code at 0x50: an address with two computed terms is not supported | l err GFX10 code at 0x50: an address with two computed terms is not supported | eog -
+342 n err GFX10 code at 0x80: an address loaded from memory is not supported | l err GFX10 code at 0x80: an address loaded from memory is not supported | eog -
+343 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+344 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+345 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+346 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+347 n err GFX10 code at 0x4c: an address with an untracked high half is not supported | l err GFX10 code at 0x4c: an address with an untracked high half is not supported | eog -
+348 n err GFX10 code at 0x28: an address loaded from memory is not supported | l err GFX10 code at 0x28: an address loaded from memory is not supported | eog err GFX10 code at 0x28: an address loaded from memory is not supported
+349 n err GFX10 code at 0x8: an address with two computed terms is not supported | l err GFX10 code at 0x8: an address with two computed terms is not supported | eog -
+350 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+351 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+352 n err GFX10 code at 0x2c: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x2c: a descriptor partly read from the first lane is not supported | eog -
+353 n err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | eog -
+354 n err GFX10 code at 0x38: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x38: a descriptor read from the first lane of an input VGPR is not supported | eog err GFX10 code at 0x38: a descriptor read from the first lane of an input VGPR is not supported
+355 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+356 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+357 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+358 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+359 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+360 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+361 n err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x18: an address in an SGPR that is no root parameter is not supported | eog -
+362 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+363 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+364 n ok 59:6612de23d1fcc14c | l ok 59:6612de23d1fcc14c | eog -
+365 n ok 69:663802c2aeadb083 | l err GFX10 code at 0x58: a waterfall loop nested in another or split over blocks is not supported | eog -
+366 n err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | eog -
+367 n err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x24: an address in an SGPR that is no root parameter is not supported | eog -
+368 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+369 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+370 n err GFX10 code at 0x48: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x48: an address from a root parameter that is no address is not supported | eog -
+371 n err GFX10 code at 0x84: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xb0: an offset from a root parameter is not supported | eog -
+372 n err GFX10 code at 0x84: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x84: a descriptor neither loaded nor built is not supported | eog -
+373 n err GFX10 code at 0x80: an address not from a root parameter is not supported | l err GFX10 code at 0x80: an address not from a root parameter is not supported | eog -
+374 n err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | eog -
+375 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+376 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+377 n err GFX10 code at 0x54: a descriptor read from the first lane of an input VGPR is not supported | l err GFX10 code at 0x54: a descriptor read from the first lane of an input VGPR is not supported | eog -
+378 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+379 n err GFX10 code at 0x3c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x3c: a descriptor neither loaded nor built is not supported | eog -
+380 n err GFX10 code at 0x64: a descriptor changed after loading is not supported | l err GFX10 code at 0x64: a descriptor changed after loading is not supported | eog -
+381 n err GFX10 code at 0x28: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x28: a descriptor read from the first lane of an input VGPR is not supported | eog -
+382 n err GFX10 code at 0x28: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x28: a descriptor neither loaded nor built is not supported | eog -
+383 n ok 47:7f7bd7372d0e6c79 | l ok 47:7f7bd7372d0e6c79 | eog -
+384 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog err GFX10 code at 0xc: an address with an untracked high half is not supported
+385 n err GFX10 code at 0x4: an offset from a root parameter is not supported | l err GFX10 code at 0x4: an offset from a root parameter is not supported | eog -
+386 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+387 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog err GFX10 code at 0x1c: an offset from a root parameter is not supported
+388 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+389 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+390 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+391 n ok 70:6cf2295da1ae266c | l ok 70:6cf2295da1ae266c | eog -
+392 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog -
+393 n err GFX10 code at 0x80: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x80: a descriptor partly joined by control flow is not supported | eog -
+394 n err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | eog -
+395 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+396 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+397 n err GFX10 code at 0x28: an address with an untracked high half is not supported | l err GFX10 code at 0x28: an address with an untracked high half is not supported | eog -
+398 n ok 55:38cd224e027f13e4 | l ok 55:38cd224e027f13e4 | eog -
+399 n err GFX10 code at 0x28: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x28: a descriptor partly read from the first lane is not supported | eog -
+400 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+401 n err GFX10 code at 0x60: an offset from a root parameter is not supported | l err GFX10 code at 0x60: an offset from a root parameter is not supported | eog -
+402 n err GFX10 code at 0x4c: an address with an untracked high half is not supported | l err GFX10 code at 0x4c: an address with an untracked high half is not supported | eog -
+403 n ok 107:9319df6849ecbd78 | l ok 133:d09fc19db772d95f | eog -
+404 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+405 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+406 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+407 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+408 n err GFX10 code at 0x58: an address with an untracked high half is not supported | l err GFX10 code at 0x58: an address with an untracked high half is not supported | eog -
+409 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+410 n err GFX10 code at 0x18: an offset from a root parameter is not supported | l err GFX10 code at 0x18: an offset from a root parameter is not supported | eog -
+411 n err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x14: an address in an SGPR that is no root parameter is not supported | eog -
+412 n err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x50: an address in an SGPR that is no root parameter is not supported | eog -
+413 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+414 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+415 n err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | eog -
+416 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+417 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+418 n ok 66:a42d434d9bf26e0b | l ok 66:a42d434d9bf26e0b | eog -
+419 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+420 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog err GFX10 code at 0x14: an address with two computed terms is not supported
+421 n err GFX10 code at 0x44: a descriptor changed after loading is not supported | l err GFX10 code at 0x44: a descriptor changed after loading is not supported | eog -
+422 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported
+423 n err GFX10 code at 0x34: an address not from a root parameter is not supported | l err GFX10 code at 0x34: an address not from a root parameter is not supported | eog -
+424 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+425 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+426 n err GFX10 code at 0x58: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x58: a per-lane descriptor written where some lanes may keep the old one is not supported | eog -
+427 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+428 n err GFX10 code at 0x14: a descriptor changed after loading is not supported | l err GFX10 code at 0x14: a descriptor changed after loading is not supported | eog -
+429 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+430 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+431 n ok 65:eca20bf91060ef8 | l ok 65:eca20bf91060ef8 | eog -
+432 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+433 n ok 55:ed47f890ac3bc6bb | l ok 55:ed47f890ac3bc6bb | eog -
+434 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+435 n ok 61:63f7b345c034006c | l ok 61:63f7b345c034006c | eog -
+436 n ok 83:c5600686a8aa2c87 | l ok 83:c5600686a8aa2c87 | eog -
+437 n err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | eog err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported
+438 n err GFX10 code at 0xb0: an address with an untracked high half is not supported | l err GFX10 code at 0xb0: an address with an untracked high half is not supported | eog -
+439 n err GFX10 code at 0x24: a descriptor that changes in a loop is not supported | l err GFX10 code at 0x24: a descriptor that changes in a loop is not supported | eog -
+440 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+441 n err GFX10 code at 0x18: an address loaded from memory is not supported | l err GFX10 code at 0x18: an address loaded from memory is not supported | eog -
+442 n err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | eog -
+443 n err GFX10 code at 0xc: an address not from a root parameter is not supported | l err GFX10 code at 0xc: an address not from a root parameter is not supported | eog -
+444 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+445 n ok 53:33fdce0fff35e7ad | l ok 53:33fdce0fff35e7ad | eog -
+446 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog err GFX10 code at 0x38: an offset from a root parameter is not supported
+447 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+448 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+449 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+450 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+451 n err GFX10 code at 0x6c: an address with two computed terms is not supported | l err GFX10 code at 0x6c: an address with two computed terms is not supported | eog -
+452 n err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | eog -
+453 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+454 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog err GFX10 code at 0x10: an address loaded from memory is not supported
+455 n err GFX10 code at 0x28: a descriptor that changes in a loop is not supported | l err GFX10 code at 0x28: a descriptor that changes in a loop is not supported | eog -
+456 n err GFX10 code at 0x14: a root descriptor without its high half is not supported | l err GFX10 code at 0x14: a root descriptor without its high half is not supported | eog -
+457 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+458 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+459 n err GFX10 code at 0x58: an address with two computed terms is not supported | l err GFX10 code at 0x58: an address with two computed terms is not supported | eog err GFX10 code at 0x58: an address with two computed terms is not supported
+460 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+461 n err GFX10 code at 0x8: an address loaded from memory is not supported | l err GFX10 code at 0x8: an address loaded from memory is not supported | eog -
+462 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+463 n ok 56:6f79ef023241b0 | l ok 56:6f79ef023241b0 | eog ok 56:6f79ef023241b0
+464 n ok 58:74ccb49a2a603365 | l ok 58:74ccb49a2a603365 | eog -
+465 n err GFX10 code at 0x44: a descriptor chosen by several conditions is not supported | l err GFX10 code at 0x44: a descriptor chosen by several conditions is not supported | eog -
+466 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+467 n err GFX10 code at 0x3c: an offset from a root parameter is not supported | l err GFX10 code at 0x3c: an offset from a root parameter is not supported | eog -
+468 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+469 n err GFX10 code at 0x14: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x14: an address from a root parameter that is no address is not supported | eog -
+470 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+471 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+472 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+473 n err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | eog -
+474 n err GFX10 code at 0x18: an address with two computed terms is not supported | l err GFX10 code at 0x18: an address with two computed terms is not supported | eog err GFX10 code at 0x18: an address with two computed terms is not supported
+475 n err GFX10 code at 0x9c: an address loaded from memory is not supported | l err GFX10 code at 0x9c: an address loaded from memory is not supported | eog -
+476 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+477 n err GFX10 code at 0xc0: a descriptor chosen per lane by several masks is not supported | l err GFX10 code at 0xc0: a descriptor chosen per lane by several masks is not supported | eog -
+478 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog err GFX10 code at 0x24: an address with an untracked high half is not supported
+479 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+480 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog err GFX10 code at 0xc: an offset from a root parameter is not supported
+481 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+482 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+483 n err GFX10 code at 0x90: a descriptor changed after loading is not supported | l err GFX10 code at 0x90: a descriptor changed after loading is not supported | eog -
+484 n err GFX10 code at 0x1c: an address with two computed terms is not supported | l err GFX10 code at 0x1c: an address with two computed terms is not supported | eog -
+485 n err GFX10 code at 0x40: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x40: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+486 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+487 n err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | eog -
+488 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+489 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+490 n err GFX10 code at 0x38: an address with two computed terms is not supported | l err GFX10 code at 0x38: an address with two computed terms is not supported | eog -
+491 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+492 n err GFX10 code at 0x38: an address loaded from memory is not supported | l err GFX10 code at 0x38: an address loaded from memory is not supported | eog -
+493 n ok 59:e1b9215446e65008 | l ok 59:e1b9215446e65008 | eog -
+494 n err GFX10 code at 0x18: an address with two computed terms is not supported | l err GFX10 code at 0x18: an address with two computed terms is not supported | eog -
+495 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+496 n err GFX10 code at 0x3c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x60: a descriptor changed after loading is not supported | eog -
+497 n err GFX10 code at 0x50: a descriptor changed after loading is not supported | l err GFX10 code at 0x50: a descriptor changed after loading is not supported | eog -
+498 n err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | eog -
+499 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+500 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+501 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+502 n ok 97:ff24a136c9f07895 | l ok 100:40e0f43d7e9fd921 | eog -
+503 n ok 67:dee92bd8c7f9a2ec | l ok 67:dee92bd8c7f9a2ec | eog -
+504 n err GFX10 code at 0x2c: a descriptor changed after loading is not supported | l err GFX10 code at 0x2c: a descriptor changed after loading is not supported | eog err GFX10 code at 0x2c: a descriptor changed after loading is not supported
+505 n err GFX10 code at 0xd0: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xd0: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+506 n err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | eog -
+507 n err GFX10 code at 0x80: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x80: a descriptor partly joined by control flow is not supported | eog -
+508 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+509 n err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | eog -
+510 n err GFX10 code at 0x2c: an address with two computed terms is not supported | l err GFX10 code at 0x2c: an address with two computed terms is not supported | eog -
+511 n err GFX10 code at 0x28: a descriptor changed after loading is not supported | l err GFX10 code at 0x28: a descriptor changed after loading is not supported | eog -
+512 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+513 n err GFX10 code at 0x6c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x6c: a waterfall loop whose compares do not select the access's lanes is not supported | eog -
+514 n ok 64:b6a297beda7f3d33 | l ok 64:b6a297beda7f3d33 | eog -
+515 n err GFX10 code at 0x10: an address loaded from memory is not supported | l err GFX10 code at 0x10: an address loaded from memory is not supported | eog -
+516 n err GFX10 code at 0x3c: an address with an untracked high half is not supported | l err GFX10 code at 0x3c: an address with an untracked high half is not supported | eog -
+517 n ok 70:420ff68e31f2f044 | l ok 70:420ff68e31f2f044 | eog ok 70:420ff68e31f2f044
+518 n err GFX10 code at 0x48: an address with an untracked high half is not supported | l err GFX10 code at 0x48: an address with an untracked high half is not supported | eog -
+519 n err GFX10 code at 0x5c: a descriptor changed after loading is not supported | l err GFX10 code at 0x5c: a descriptor changed after loading is not supported | eog -
+520 n err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x1c: an address in an SGPR that is no root parameter is not supported
+521 n err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | eog -
+522 n err GFX10 code at 0x60: an address with two computed terms is not supported | l err GFX10 code at 0x60: an address with two computed terms is not supported | eog -
+523 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+524 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog err GFX10 code at 0x14: an address with an untracked high half is not supported
+525 n err GFX10 code at 0x68: a descriptor changed after loading is not supported | l err GFX10 code at 0x68: a descriptor changed after loading is not supported | eog -
+526 n ok 84:747cdefa892ffc | l ok 84:747cdefa892ffc | eog ok 84:747cdefa892ffc
+527 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+528 n err GFX10 code at 0x18: an offset from a root parameter is not supported | l err GFX10 code at 0x18: an offset from a root parameter is not supported | eog -
+529 n err GFX10 code at 0x3c: an address with an untracked high half is not supported | l err GFX10 code at 0x3c: an address with an untracked high half is not supported | eog err GFX10 code at 0x3c: an address with an untracked high half is not supported
+530 n err GFX10 code at 0x94: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0xb4: an offset from a root parameter is not supported | eog -
+531 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+532 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+533 n err GFX10 code at 0x2c: a descriptor changed after loading is not supported | l err GFX10 code at 0x2c: a descriptor changed after loading is not supported | eog -
+534 n err GFX10 code at 0x2c: an address with two computed terms is not supported | l err GFX10 code at 0x2c: an address with two computed terms is not supported | eog err GFX10 code at 0x2c: an address with two computed terms is not supported
+535 n err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | eog -
+536 n err GFX10 code at 0x30: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x30: an address from a root parameter that is no address is not supported | eog -
+537 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+538 n ok 92:272924a7a5c87142 | l ok 92:272924a7a5c87142 | eog -
+539 n err GFX10 code at 0x34: an address with two computed terms is not supported | l err GFX10 code at 0x34: an address with two computed terms is not supported | eog -
+540 n err GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x48: an address in an SGPR that is no root parameter is not supported | eog -
+541 n ok 51:71e49eb52e61276e | l ok 51:71e49eb52e61276e | eog -
+542 n ok 58:6da4340fe2b4dc6e | l ok 58:6da4340fe2b4dc6e | eog -
+543 n ok 67:94733b78a0cb9b4c | l ok 67:94733b78a0cb9b4c | eog -
+544 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog -
+545 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+546 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+547 n err GFX10 code at 0x38: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x38: an address in an SGPR that is no root parameter is not supported | eog -
+548 n err GFX10 code at 0x30: an address with an untracked high half is not supported | l err GFX10 code at 0x30: an address with an untracked high half is not supported | eog err GFX10 code at 0x30: an address with an untracked high half is not supported
+549 n err GFX10 code at 0x40: an address with two computed terms is not supported | l err GFX10 code at 0x40: an address with two computed terms is not supported | eog -
+550 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+551 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+552 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+553 n err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+554 n err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | eog -
+555 n err GFX10 code at 0x2c: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x2c: a descriptor read from the first lane of an input VGPR is not supported | eog -
+556 n err GFX10 code at 0x20: an address not from a root parameter is not supported | l err GFX10 code at 0x20: an address not from a root parameter is not supported | eog -
+557 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+558 n err GFX10 code at 0x8: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x8: a descriptor neither loaded nor built is not supported | eog -
+559 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+560 n ok 79:bdc689ee55de2c35 | l ok 79:bdc689ee55de2c35 | eog -
+561 n ok 99:8d1e6a6597c9cd95 | l ok 99:8d1e6a6597c9cd95 | eog -
+562 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+563 n err GFX10 code at 0x80: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x80: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+564 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+565 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+566 n err GFX10 code at 0x4c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4c: an address in an SGPR that is no root parameter is not supported | eog -
+567 n err GFX10 code at 0x38: an address with two computed terms is not supported | l err GFX10 code at 0x38: an address with two computed terms is not supported | eog -
+568 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+569 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+570 n err GFX10 code at 0x30: an address with two computed terms is not supported | l err GFX10 code at 0x30: an address with two computed terms is not supported | eog -
+571 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+572 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+573 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+574 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+575 n ok 62:a43dece5555e8a23 | l ok 62:a43dece5555e8a23 | eog -
+576 n err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x68: an address in an SGPR that is no root parameter is not supported | eog -
+577 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+578 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+579 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+580 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+581 n ok 71:7af4b663b989245c | l ok 97:987820fb43c21fe3 | eog -
+582 n err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x10: an address in an SGPR that is no root parameter is not supported | eog -
+583 n err GFX10 code at 0x54: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x54: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+584 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+585 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog err GFX10 code at 0x20: an offset from a root parameter is not supported
+586 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+587 n err GFX10 code at 0x14: an address loaded from memory is not supported | l err GFX10 code at 0x14: an address loaded from memory is not supported | eog -
+588 n err GFX10 code at 0xc4: a constant address is not supported | l err GFX10 code at 0xc4: a constant address is not supported | eog -
+589 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported
+590 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+591 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog ok 42:109b22374d0d0c4b
+592 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+593 n err GFX10 code at 0x68: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x68: a descriptor partly joined by control flow is not supported | eog -
+594 n err GFX10 code at 0x70: an address with an untracked high half is not supported | l err GFX10 code at 0x70: an address with an untracked high half is not supported | eog -
+595 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+596 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+597 n err GFX10 code at 0x44: a descriptor changed after loading is not supported | l err GFX10 code at 0x44: a descriptor changed after loading is not supported | eog -
+598 n err GFX10 code at 0x1c: an address loaded from memory is not supported | l err GFX10 code at 0x1c: an address loaded from memory is not supported | eog -
+599 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+600 n err GFX10 code at 0x20: an address with two computed terms is not supported | l err GFX10 code at 0x20: an address with two computed terms is not supported | eog -
+601 n err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x0: an address in an SGPR that is no root parameter is not supported | eog -
+602 n ok 49:be3c848e201d9857 | l ok 49:be3c848e201d9857 | eog -
+603 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+604 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+605 n err GFX10 code at 0x14: an address with two computed terms is not supported | l err GFX10 code at 0x14: an address with two computed terms is not supported | eog -
+606 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog err GFX10 code at 0xc: an address with two computed terms is not supported
+607 n err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | eog -
+608 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+609 n err GFX10 code at 0x4c: an offset from a root parameter is not supported | l err GFX10 code at 0x4c: an offset from a root parameter is not supported | eog -
+610 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog err GFX10 code at 0x8: an offset from a root parameter is not supported
+611 n err GFX10 code at 0xb4: an address with two computed terms is not supported | l err GFX10 code at 0xb4: an address with two computed terms is not supported | eog -
+612 n err GFX10 code at 0x40: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x40: a descriptor read from the first lane outside a waterfall loop is not supported | eog -
+613 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+614 n ok 62:f5cf7513fe411aef | l ok 62:f5cf7513fe411aef | eog -
+615 n ok 190:f69314ccfa0bf334 | l ok 190:f69314ccfa0bf334 | eog -
+616 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+617 n err GFX10 code at 0x34: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x34: a descriptor partly read from the first lane is not supported | eog -
+618 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog err GFX10 code at 0x10: an address with two computed terms is not supported
+619 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+620 n err GFX10 code at 0x4: an offset from a root parameter is not supported | l err GFX10 code at 0x4: an offset from a root parameter is not supported | eog err GFX10 code at 0x4: an offset from a root parameter is not supported
+621 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog -
+622 n err GFX10 code at 0x38: an offset from a root parameter is not supported | l err GFX10 code at 0x38: an offset from a root parameter is not supported | eog -
+623 n err GFX10 code at 0x2c: an offset from a root parameter is not supported | l err GFX10 code at 0x2c: an offset from a root parameter is not supported | eog -
+624 n err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x1c: a descriptor neither loaded nor built is not supported | eog -
+625 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+626 n ok 64:717fba13e7793f51 | l ok 64:717fba13e7793f51 | eog -
+627 n err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x24: a descriptor neither loaded nor built is not supported | eog -
+628 n err GFX10 code at 0x28: an offset from a root parameter is not supported | l err GFX10 code at 0x28: an offset from a root parameter is not supported | eog -
+629 n err GFX10 code at 0x40: an offset from a root parameter is not supported | l err GFX10 code at 0x40: an offset from a root parameter is not supported | eog -
+630 n err GFX10 code at 0x74: an address with two computed terms is not supported | l err GFX10 code at 0x74: an address with two computed terms is not supported | eog -
+631 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+632 n err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x10: a descriptor neither loaded nor built is not supported | eog -
+633 n err GFX10 code at 0x3c: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x3c: a descriptor partly read from the first lane is not supported | eog -
+634 n err GFX10 code at 0x60: an address with an untracked high half is not supported | l err GFX10 code at 0x60: an address with an untracked high half is not supported | eog -
+635 n ok 57:d7395e33f53c3f16 | l ok 57:d7395e33f53c3f16 | eog -
+636 n err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported | eog err GFX10 code at 0x4: an address in an SGPR that is no root parameter is not supported
+637 n ok 74:ab9173aa5f9daaf8 | l ok 74:ab9173aa5f9daaf8 | eog -
+638 n err GFX10 code at 0x14: an address loaded from memory is not supported | l err GFX10 code at 0x14: an address loaded from memory is not supported | eog -
+639 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+640 n err GFX10 code at 0x18: an offset from a root parameter is not supported | l err GFX10 code at 0x18: an offset from a root parameter is not supported | eog -
+641 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+642 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+643 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+644 n err GFX10 code at 0x4c: an address with an untracked high half is not supported | l err GFX10 code at 0x4c: an address with an untracked high half is not supported | eog -
+645 n ok 122:9d3a6e1008636874 | l ok 122:9d3a6e1008636874 | eog -
+646 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+647 n err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x8: an address from a root parameter that is no address is not supported | eog -
+648 n err GFX10 code at 0x3c: an address with two computed terms is not supported | l err GFX10 code at 0x3c: an address with two computed terms is not supported | eog -
+649 n err GFX10 code at 0x38: a descriptor neither loaded nor built is not supported | l ok 70:d38c9f4dda52607c | eog -
+650 n err GFX10 code at 0x2c: a descriptor that changes in a loop is not supported | l err GFX10 code at 0x2c: a descriptor that changes in a loop is not supported | eog -
+651 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+652 n err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x4c: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+653 n ok 64:b65c1028e591f7b7 | l ok 64:b65c1028e591f7b7 | eog -
+654 n err GFX10 code at 0x24: an address with two computed terms is not supported | l err GFX10 code at 0x24: an address with two computed terms is not supported | eog -
+655 n err GFX10 code at 0x34: an address with two computed terms is not supported | l err GFX10 code at 0x34: an address with two computed terms is not supported | eog -
+656 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+657 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+658 n err GFX10 code at 0x4: an address with an untracked high half is not supported | l err GFX10 code at 0x4: an address with an untracked high half is not supported | eog -
+659 n err GFX10 code at 0x50: a root descriptor without its high half is not supported | l err GFX10 code at 0x50: a root descriptor without its high half is not supported | eog -
+660 n err GFX10 code at 0x0: an address with an untracked high half is not supported | l err GFX10 code at 0x0: an address with an untracked high half is not supported | eog -
+661 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog err GFX10 code at 0x1c: an offset from a root parameter is not supported
+662 n ok 109:b5e756ddb7c056ff | l ok 109:b5e756ddb7c056ff | eog -
+663 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+664 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+665 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+666 n err GFX10 code at 0x1c: an address with an untracked high half is not supported | l err GFX10 code at 0x1c: an address with an untracked high half is not supported | eog -
+667 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+668 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+669 n ok 128:d4bd38504dae2676 | l ok 157:6580d43bb433a7b4 | eog ok 157:6580d43bb433a7b4
+670 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+671 n err GFX10 code at 0x88: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xc8: an address with an untracked high half is not supported | eog -
+672 n err GFX10 code at 0x24: an offset from a root parameter is not supported | l err GFX10 code at 0x24: an offset from a root parameter is not supported | eog -
+673 n err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x20: an address in an SGPR that is no root parameter is not supported | eog -
+674 n err GFX10 code at 0x44: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x44: a descriptor neither loaded nor built is not supported | eog -
+675 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+676 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog -
+677 n err GFX10 code at 0xc: an address with two computed terms is not supported | l err GFX10 code at 0xc: an address with two computed terms is not supported | eog -
+678 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog -
+679 n ok 55:411b85702dc46965 | l ok 55:411b85702dc46965 | eog -
+680 n err GFX10 code at 0x38: a descriptor changed after loading is not supported | l err GFX10 code at 0x38: a descriptor changed after loading is not supported | eog -
+681 n err GFX10 code at 0x30: an offset from a root parameter is not supported | l err GFX10 code at 0x30: an offset from a root parameter is not supported | eog -
+682 n err GFX10 code at 0x1c: a descriptor changed after loading is not supported | l err GFX10 code at 0x1c: a descriptor changed after loading is not supported | eog -
+683 n err GFX10 code at 0x18: an address with an untracked high half is not supported | l err GFX10 code at 0x18: an address with an untracked high half is not supported | eog -
+684 n err GFX10 code at 0x3c: an offset from a root parameter is not supported | l err GFX10 code at 0x3c: an offset from a root parameter is not supported | eog -
+685 n ok 86:2fe83f76ea60a0ac | l ok 86:2fe83f76ea60a0ac | eog -
+686 n err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x8: an address in an SGPR that is no root parameter is not supported | eog -
+687 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+688 n err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0xc: an address in an SGPR that is no root parameter is not supported | eog -
+689 n err GFX10 code at 0x28: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x28: a descriptor neither loaded nor built is not supported | eog -
+690 n ok 60:f4178d13dcb1dfe | l ok 60:f4178d13dcb1dfe | eog -
+691 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+692 n err GFX10 code at 0x74: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x74: an address in an SGPR that is no root parameter is not supported | eog -
+693 n err GFX10 code at 0x4c: an offset from a root parameter is not supported | l err GFX10 code at 0x4c: an offset from a root parameter is not supported | eog -
+694 n err GFX10 code at 0x44: a descriptor read from the first lane of an input VGPR is not supported | l err GFX10 code at 0x44: a descriptor read from the first lane of an input VGPR is not supported | eog -
+695 n ok 49:24f5ce037ca3048d | l ok 49:24f5ce037ca3048d | eog -
+696 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog err GFX10 code at 0x10: an address with two computed terms is not supported
+697 n err GFX10 code at 0x3c: a constant address is not supported | l err GFX10 code at 0x3c: a constant address is not supported | eog -
+698 n ok 157:50730bac6a6c1aa5 | l ok 157:50730bac6a6c1aa5 | eog -
+699 n ok 49:998c8ef2f77df9f6 | l ok 49:998c8ef2f77df9f6 | eog -
+700 n ok 133:c9e8ba67086b609c | l ok 133:c9e8ba67086b609c | eog -
+701 n err GFX10 code at 0x14: a descriptor changed after loading is not supported | l err GFX10 code at 0x14: a descriptor changed after loading is not supported | eog -
+702 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+703 n ok 119:d43cf30f6c7eb7a8 | l err GFX10 code at 0x84: a waterfall loop whose retry does not keep the lanes still waiting is not supported | eog -
+704 n err GFX10 code at 0x60: an offset from a root parameter is not supported | l err GFX10 code at 0x60: an offset from a root parameter is not supported | eog -
+705 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+706 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+707 n ok 53:258f5ff23925a26a | l ok 53:258f5ff23925a26a | eog -
+708 n ok 71:317176e13d821bcd | l err GFX10 code at 0x4c: a waterfall loop whose compares do not select the access's lanes is not supported | eog -
+709 n err GFX10 code at 0x3c: an address with two computed terms is not supported | l err GFX10 code at 0x3c: an address with two computed terms is not supported | eog -
+710 n err GFX10 code at 0x80: an address with two computed terms is not supported | l err GFX10 code at 0x80: an address with two computed terms is not supported | eog -
+711 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+712 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+713 n err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | eog -
+714 n err GFX10 code at 0x44: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x44: an address in an SGPR that is no root parameter is not supported | eog -
+715 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+716 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+717 n err GFX10 code at 0x24: a descriptor that changes in a loop is not supported | l err GFX10 code at 0x24: a descriptor that changes in a loop is not supported | eog err GFX10 code at 0x24: a descriptor that changes in a loop is not supported
+718 n err GFX10 code at 0x28: an address with two computed terms is not supported | l err GFX10 code at 0x28: an address with two computed terms is not supported | eog -
+719 n ok 121:88a0ff66112de609 | l ok 121:88a0ff66112de609 | eog -
+720 n ok 66:70885541a68e277c | l ok 66:70885541a68e277c | eog -
+721 n ok 49:432910cc063cd4cb | l ok 49:432910cc063cd4cb | eog -
+722 n err GFX10 code at 0x24: a descriptor changed after loading is not supported | l err GFX10 code at 0x24: a descriptor changed after loading is not supported | eog -
+723 n ok 70:224079d029bf3b68 | l ok 70:224079d029bf3b68 | eog -
+724 n ok 135:1e4dd7bb8120380a | l ok 138:8c795cbfc5fa9481 | eog -
+725 n err GFX10 code at 0x30: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x30: a descriptor read from the first lane of an input VGPR is not supported | eog -
+726 n err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x14: a descriptor neither loaded nor built is not supported | eog -
+727 n err GFX10 code at 0x2c: an address with an untracked high half is not supported | l err GFX10 code at 0x2c: an address with an untracked high half is not supported | eog -
+728 n err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x60: an address in an SGPR that is no root parameter is not supported | eog -
+729 n ok 107:5dc15ad2527c460b | l err GFX10 code at 0x94: a per-lane descriptor written where some lanes may keep the old one is not supported | eog -
+730 n err GFX10 code at 0x14: a constant address is not supported | l err GFX10 code at 0x14: a constant address is not supported | eog -
+731 n err GFX10 code at 0x28: an offset from a root parameter is not supported | l err GFX10 code at 0x28: an offset from a root parameter is not supported | eog -
+732 n err GFX10 code at 0x54: an address with two computed terms is not supported | l err GFX10 code at 0x54: an address with two computed terms is not supported | eog -
+733 n err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x4: a descriptor neither loaded nor built is not supported | eog -
+734 n err GFX10 code at 0x90: an address with two computed terms is not supported | l err GFX10 code at 0x90: an address with two computed terms is not supported | eog -
+735 n err GFX10 code at 0x6c: a descriptor read from the first lane of computed VGPRs is not supported | l err GFX10 code at 0x6c: a descriptor read from the first lane of computed VGPRs is not supported | eog -
+736 n err GFX10 code at 0xc: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0xc: a descriptor neither loaded nor built is not supported | eog -
+737 n err GFX10 code at 0x58: an address with two computed terms is not supported | l err GFX10 code at 0x58: an address with two computed terms is not supported | eog -
+738 n ok 69:26bbabb702f38a31 | l ok 69:26bbabb702f38a31 | eog -
+739 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+740 n err GFX10 code at 0x64: a descriptor read from the first lane of loads that do not line up is not supported | l err GFX10 code at 0x64: a descriptor read from the first lane of loads that do not line up is not supported | eog -
+741 n ok 100:1c0b49d343934db7 | l ok 100:1c0b49d343934db7 | eog -
+742 n err GFX10 code at 0x38: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x38: an address in an SGPR that is no root parameter is not supported | eog -
+743 n ok 62:cd7c46d5479101c7 | l ok 62:cd7c46d5479101c7 | eog -
+744 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+745 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog err GFX10 code at 0xc: an offset from a root parameter is not supported
+746 n err GFX10 code at 0x68: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x68: a waterfall loop whose compares do not select the access's lanes is not supported | eog -
+747 n err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x18: a descriptor neither loaded nor built is not supported | eog -
+748 n err GFX10 code at 0x10: an address with an untracked high half is not supported | l err GFX10 code at 0x10: an address with an untracked high half is not supported | eog -
+749 n err GFX10 code at 0xa0: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0xa0: a per-lane descriptor written where some lanes may keep the old one is not supported | eog -
+750 n ok 56:366f5104413dec3b | l ok 56:366f5104413dec3b | eog -
+751 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+752 n err GFX10 code at 0x20: an address with an untracked high half is not supported | l err GFX10 code at 0x20: an address with an untracked high half is not supported | eog -
+753 n err GFX10 code at 0x84: a descriptor changed after loading is not supported | l err GFX10 code at 0x84: a descriptor changed after loading is not supported | eog err GFX10 code at 0x84: a descriptor changed after loading is not supported
+754 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+755 n ok 116:68f20b6bc70b0c8f | l ok 116:68f20b6bc70b0c8f | eog -
+756 n err GFX10 code at 0x2c: a root descriptor without its high half is not supported | l err GFX10 code at 0x2c: a root descriptor without its high half is not supported | eog -
+757 n err GFX10 code at 0x14: an address not from a root parameter is not supported | l err GFX10 code at 0x14: an address not from a root parameter is not supported | eog -
+758 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+759 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+760 n ok 102:ec370047bdd4bb3d | l ok 128:495ee54726bed30 | eog -
+761 n err GFX10 code at 0x1c: an address with two computed terms is not supported | l err GFX10 code at 0x1c: an address with two computed terms is not supported | eog -
+762 n err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x2c: a descriptor neither loaded nor built is not supported | eog -
+763 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+764 n err GFX10 code at 0x30: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x30: an address in an SGPR that is no root parameter is not supported | eog -
+765 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+766 n err GFX10 code at 0x38: an address from a root parameter that is no address is not supported | l err GFX10 code at 0x38: an address from a root parameter that is no address is not supported | eog -
+767 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+768 n ok 67:43b7b82aeee71e09 | l ok 67:43b7b82aeee71e09 | eog -
+769 n ok 53:25a1768dd8dffbea | l ok 53:25a1768dd8dffbea | eog -
+770 n err GFX10 code at 0x14: an offset from a root parameter is not supported | l err GFX10 code at 0x14: an offset from a root parameter is not supported | eog -
+771 n err GFX10 code at 0x64: an address with an untracked high half is not supported | l err GFX10 code at 0x64: an address with an untracked high half is not supported | eog -
+772 n err GFX10 code at 0x1c: an offset from a root parameter is not supported | l err GFX10 code at 0x1c: an offset from a root parameter is not supported | eog -
+773 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+774 n err GFX10 code at 0xc: an address with an untracked high half is not supported | l err GFX10 code at 0xc: an address with an untracked high half is not supported | eog err GFX10 code at 0xc: an address with an untracked high half is not supported
+775 n ok 51:677a0353ba6e82df | l ok 51:677a0353ba6e82df | eog -
+776 n err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x0: a descriptor neither loaded nor built is not supported | eog -
+777 n ok 64:cfe1b96ff25f4f84 | l ok 64:cfe1b96ff25f4f84 | eog -
+778 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+779 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+780 n err GFX10 code at 0x54: a descriptor read from the first lane of a phi, without the lanes' paths is not supported | l err GFX10 code at 0x54: an address in an SGPR that is no root parameter is not supported | eog -
+781 n err GFX10 code at 0x10: an offset from a root parameter is not supported | l err GFX10 code at 0x10: an offset from a root parameter is not supported | eog -
+782 n err GFX10 code at 0x18: a descriptor changed after loading is not supported | l err GFX10 code at 0x18: a descriptor changed after loading is not supported | eog -
+783 n err GFX10 code at 0x24: an address with an untracked high half is not supported | l err GFX10 code at 0x24: an address with an untracked high half is not supported | eog -
+784 n err GFX10 code at 0x4c: an address in an SGPR that is no root parameter is not supported | l err GFX10 code at 0x4c: an address in an SGPR that is no root parameter is not supported | eog -
+785 n ok 42:109b22374d0d0c4b | l ok 42:109b22374d0d0c4b | eog -
+786 n ok 101:989bc69bcbdcf526 | l ok 101:989bc69bcbdcf526 | eog -
+787 n err GFX10 code at 0x14: a descriptor changed after loading is not supported | l err GFX10 code at 0x14: a descriptor changed after loading is not supported | eog -
+788 n err GFX10 code at 0x50: a descriptor partly read from the first lane is not supported | l err GFX10 code at 0x50: a descriptor partly read from the first lane is not supported | eog -
+789 n err GFX10 code at 0x20: an offset from a root parameter is not supported | l err GFX10 code at 0x20: an offset from a root parameter is not supported | eog -
+790 n err GFX10 code at 0x8: an offset from a root parameter is not supported | l err GFX10 code at 0x8: an offset from a root parameter is not supported | eog -
+791 n err GFX10 code at 0xc: an offset from a root parameter is not supported | l err GFX10 code at 0xc: an offset from a root parameter is not supported | eog -
+792 n err GFX10 code at 0x20: a descriptor changed after loading is not supported | l err GFX10 code at 0x20: a descriptor changed after loading is not supported | eog err GFX10 code at 0x20: a descriptor changed after loading is not supported
+793 n err GFX10 code at 0x8: an address with an untracked high half is not supported | l err GFX10 code at 0x8: an address with an untracked high half is not supported | eog -
+794 n err GFX10 code at 0x14: an address with an untracked high half is not supported | l err GFX10 code at 0x14: an address with an untracked high half is not supported | eog -
+795 n err GFX10 code at 0x10: an address with two computed terms is not supported | l err GFX10 code at 0x10: an address with two computed terms is not supported | eog -
+796 n ok 58:61b36935833b14b1 | l ok 58:61b36935833b14b1 | eog -
+797 n ok 93:cb7d3fc9cd2d8c13 | l err GFX10 code at 0x70: a waterfall loop whose retry does not keep the lanes still waiting is not supported | eog -
+798 n err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | l err GFX10 code at 0x20: a descriptor neither loaded nor built is not supported | eog -
+799 n err GFX10 code at 0x4: an address with two computed terms is not supported | l err GFX10 code at 0x4: an address with two computed terms is not supported | eog -

@@ -1,0 +1,239 @@
+#include "larp/shader/emit/by_hash.h"
+
+#include <algorithm>
+#include <vector>
+
+#include "larp/shader/emit/emit.h"
+#include "larp/shader/emit/sites.h"
+
+namespace larp::shader::emit::by_hash {
+
+namespace {
+
+#include "by_hash_tables.inc"
+
+constexpr u32 kSNop = 0xBF80'0000;
+
+thread_local Rules t_current{};
+thread_local u64 t_hash = 0;
+thread_local Lowering t_lowering{};
+
+bool contains(std::span<const u64> list, u64 h) noexcept { return std::ranges::find(list, h) != list.end(); }
+
+// The first 8 bytes of a BLAKE3 hash, big-endian.
+u64 first8(std::span<const u8> bytes) noexcept {
+  const std::array<u8, 32> h = blake3_256(bytes);
+  u64 v = 0;
+  for (usize i = 0; i < 8; ++i) v = v << 8 | h[i];
+  return v;
+}
+
+// The rules of the code table for a program's GFX10 code as stored, on this
+// host, in the table's order: a program may have several, each a stretch of
+// its own.
+std::vector<const Code*> code_rules(std::span<const u8> code) {
+  const usize len = code.size();
+  const u64 fnv = code_key(code);
+  std::vector<const Code*> out;
+  for (const Code& r : kCode) {
+    if (!(r.every_host || host_uses_wave32())) continue;
+    if (r.len == len && r.fnv == fnv) out.push_back(&r);
+  }
+  return out;
+}
+
+}  // namespace
+
+std::span<const Code> codes() noexcept { return kCode; }
+std::span<const Row> table() noexcept { return kTable; }
+std::span<const Whole> whole() noexcept { return kWhole; }
+std::span<const u64> stripped_gone_list() noexcept { return kStrippedGone; }
+std::span<const OwnBarriers> own_barriers() noexcept { return kOwnBarriers; }
+std::span<const NamedList> lists() noexcept {
+  static constexpr NamedList kLists[] = {
+      {"idle_lds_reads", kIdleLdsReads},
+      {"alike", kAlike},
+      {"half_wave_lds", kHalfWaveLds},
+      {"batched_lane_reads", kBatchedLaneReads},
+      {"counted_views", kCountedViews},
+      {"chosen_samplers", kChosenSamplers},
+      {"ordered_views", kOrderedViews},
+      {"exchanged_adds", kExchangedAdds},
+      {"stripped_gone", kStrippedGone},
+  };
+  return kLists;
+}
+
+bool replace_code(std::span<u8> code) {
+  for (const Code* rule : code_rules(code)) {
+    usize k = 0;
+    for (usize at = rule->from; at < rule->to; at += 4, ++k) {
+      const u32 word = k < rule->words.size() ? rule->words[k] : kSNop;
+      if (at + 4 < at || at + 4 > code.size()) return false;
+      for (usize i = 0; i < 4; ++i) code[at + i] = static_cast<u8>(word >> (8 * i));
+    }
+  }
+  return true;
+}
+
+std::optional<u64> key(const Container& c) {
+  const Part* part = c.part(fourcc::kDxil);
+  if (!part) return std::nullopt;
+  return first8(part->data);
+}
+
+Rules rules_of(std::optional<u64> key) {
+  if (!key) return {};
+  for (const Row& row : kTable)
+    if (row.key == *key) return row.rules;
+  return {};
+}
+
+Rules rules(const Container& c) { return rules_of(key(c)); }
+
+Entered::Entered(Rules rules) noexcept : before_(t_current) { t_current = rules; }
+Entered::~Entered() { t_current = before_; }
+Rules current() noexcept { return t_current; }
+
+EnteredHash::EnteredHash(u64 hash) noexcept : before_(t_hash) { t_hash = hash; }
+EnteredHash::~EnteredHash() { t_hash = before_; }
+u64 current_hash() noexcept { return t_hash; }
+
+bool idle_lds_reads_of(u64 h) noexcept { return contains(kIdleLdsReads, h); }
+bool idle_lds_reads(const Container& c) { return idle_lds_reads_of(hash(c)); }
+
+Lowering lowering_of(u64 h) noexcept {
+  Lowering l;
+  l.alike = contains(kAlike, h);
+  l.halves = contains(kHalfWaveLds, h);
+  l.batch = contains(kBatchedLaneReads, h);
+  l.counted = contains(kCountedViews, h);
+  l.chosen_samplers = contains(kChosenSamplers, h);
+  for (const OwnBarriers& e : kOwnBarriers) {
+    if (e.hash == h) {
+      l.own_barriers = e.dwords;
+      break;
+    }
+  }
+  l.ordered_views = contains(kOrderedViews, h);
+  l.exchanged_adds = contains(kExchangedAdds, h);
+  return l;
+}
+Lowering lowering(const Container& c) { return lowering_of(hash(c)); }
+
+EnteredLowering::EnteredLowering(Lowering l) noexcept : before_(t_lowering) { t_lowering = l; }
+EnteredLowering::~EnteredLowering() { t_lowering = before_; }
+Lowering current_lowering() noexcept { return t_lowering; }
+
+bool stripped_gone_of(u64 h) noexcept { return contains(kStrippedGone, h); }
+bool stripped_gone(const Container& c) { return stripped_gone_of(hash(c)); }
+
+u64 hash(const Container& c) { return first8(c.raw); }
+
+std::optional<Rule> rule_of(u64 h) noexcept {
+  for (const Whole& e : kWhole)
+    if (e.hash == h) return e.rule;
+  return std::nullopt;
+}
+std::optional<Rule> rule(const Container& c) { return rule_of(hash(c)); }
+
+void Feed::u64_(u64 v) noexcept {
+  std::array<u8, 8> le{};
+  for (usize i = 0; i < 8; ++i) le[i] = static_cast<u8>(v >> (8 * i));
+  hasher_.update(le);
+}
+
+void Feed::reg(ir::Reg r) noexcept {
+  if (r.is_s()) {
+    u64_(0);
+    u8_(r.n());
+  } else if (r.is_scc()) {
+    u64_(1);
+  } else {
+    u64_(2);
+    u8_(r.n());
+  }
+}
+
+namespace detail {
+
+std::array<u8, 32> rules_for_keyed(const NativeProgram* program, std::optional<u64> key, u64 h) {
+  Feed f;
+  bool any = false;
+  // The code table, by the code of the program translate builds from, on this host.
+  if (program) {
+    for (const Code* rule : code_rules(program->code)) {
+      f.u64_(1);
+      f.usize_(rule->len);
+      f.u64_(rule->fnv);
+      f.usize_(rule->from);
+      f.usize_(rule->to);
+      f.list(rule->words, [](Feed& g, const u32& w) { g.u32_(w); });
+      f.bool_(rule->every_host);
+      any = true;
+    }
+  }
+  // The lowering rules, by the code's key.
+  const Rules r = rules_of(key);
+  if (r != Rules{}) {
+    f.u64_(2);
+    f.bool_(r.swizzle_exec);
+    f.list(r.unread.span(), [](Feed& g, const Unread& u) {
+      g.usize_(u.join);
+      g.usize_(u.from);
+      g.list(u.regs.span(), [](Feed& g2, const ir::Reg& reg) { g2.reg(reg); });
+    });
+    any = true;
+  }
+  // The forms by hash.
+  if (const auto rule = rule_of(h)) {
+    f.u64_(3);
+    u64 n = 0;
+    switch (*rule) {
+      case Rule::WaveWide: n = 0; break;
+      case Rule::LanePairs: n = 1; break;
+      case Rule::ConsoleBranches: n = 2; break;
+      case Rule::WaveWideMade: n = 3; break;
+      case Rule::LocalWaves: n = 4; break;
+    }
+    f.u64_(n);
+    any = true;
+  }
+  // The lowering lists.
+  const Lowering l = lowering_of(h);
+  if (l != Lowering{}) {
+    f.u64_(4);
+    for (const bool on : {l.alike, l.halves, l.batch, l.counted, l.chosen_samplers}) f.bool_(on);
+    if (l.own_barriers) {
+      f.u64_(1);
+      f.u32_(*l.own_barriers);
+    } else {
+      f.u64_(0);
+    }
+    f.bool_(l.ordered_views);
+    f.bool_(l.exchanged_adds);
+    any = true;
+  }
+  if (idle_lds_reads_of(h)) {
+    f.u64_(5);
+    any = true;
+  }
+  if (stripped_gone_of(h)) {
+    f.u64_(6);
+    any = true;
+  }
+  // (tag 7)
+  if (sites::feed(h, f)) any = true;
+  return any ? f.finish() : kNoRules;
+}
+
+}  // namespace detail
+
+std::array<u8, 32> rules_for(std::span<const u8> container) {
+  const auto c = Container::parse(container);
+  if (!c) return kNoRules;
+  const auto program = translated_program(*c);
+  return detail::rules_for_keyed(program ? &*program : nullptr, key(*c), hash(*c));
+}
+
+}  // namespace larp::shader::emit::by_hash

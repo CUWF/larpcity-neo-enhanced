@@ -1,0 +1,863 @@
+// Port of larp-hle modules/dstorage.rs (see dstorage.h). Diagnostics-only
+// statistics (stats.rs) are not ported: a release build's calls to them do
+// nothing, and so do these.
+#include "larp/hle/modules/dstorage.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+#include "larp/core/log.h"
+#include "larp/core/prof.h"
+#include "larp/formats/bcpack.h"
+#include "larp/formats/deflate.h"
+#include "larp/hle/gpu_hooks.h"
+#include "larp/hle/modules/dstorage/store.h"
+#include "larp/hle/modules/files.h"
+#include "larp/hle/modules/xasync.h"
+
+namespace larp::hle::dstorage {
+namespace {
+
+using xgameruntime::kOk;
+using xgameruntime::Object;
+constexpr Hresult kInvalidArg = xasync::kInvalidArg;
+constexpr Hresult kNotImpl = xasync::kNotImpl;
+constexpr Hresult kPending = xasync::kPending;
+
+using Out = void**;
+
+std::string iid_text(const Guid* iid) { return iid ? xgameruntime::to_string(*iid) : std::string("null"); }
+
+std::string text(const char* name) { return xgameruntime::text(name).value_or(std::string()); }
+
+// HRESULT_FROM_WIN32 of a host error (E_INVALIDARG when there is none).
+Hresult from_win32(DWORD e) {
+  return e == 0 ? kInvalidArg : static_cast<Hresult>(0x80070000u | (e & 0xffffu));
+}
+
+// One of our objects with state: the runtime's object header (method table
+// first), a reference count, then T.
+template <class T>
+struct Instance {
+  Object base;
+  std::atomic<u32> refs{1};
+  T state;
+};
+
+template <class T>
+void* create(const void* const* vtable, std::string_view area, T state) {
+  return new Instance<T>{Object{vtable, area}, 1, std::move(state)};
+}
+
+template <class T>
+u32 add_ref_instance(Instance<T>* self) {
+  return self->refs.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+template <class T>
+u32 release(Instance<T>* self) {
+  const u32 left = self->refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
+  if (left == 0) delete self;
+  return left;
+}
+
+// Files.
+
+struct File {
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  // What the decoded-result store knows it by (none: its size and time
+  // could not be read; nothing of it is stored).
+  std::optional<store::FileId> id;
+  File() = default;
+  File(HANDLE h, std::optional<store::FileId> i) : handle(h), id(std::move(i)) {}
+  File(File&& o) noexcept : handle(std::exchange(o.handle, INVALID_HANDLE_VALUE)), id(std::move(o.id)) {}
+  ~File() {
+    if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+  }
+};
+
+// Status arrays.
+
+struct StatusArray {
+  std::unique_ptr<std::atomic<Hresult>[]> entries;
+  u32 capacity = 0;
+};
+using Array = Instance<StatusArray>;
+
+// The result of the requests before entry `index`: pending, the first
+// failure, or success.
+Hresult status_result(Array* self, u32 index) {
+  if (index >= self->state.capacity) return kInvalidArg;
+  return self->state.entries[index].load(std::memory_order_acquire);
+}
+
+// The title polls this (entry 0, a Sleep(1) loop) and never reads the result itself.
+bool is_complete(Array* self, u32 index) { return status_result(self, index) != kPending; }
+
+// A status entry to write, holding a reference on its array.
+struct Status {
+  Array* array = nullptr;
+  u32 index = 0;
+  Status(Array* a, u32 i) : array(a), index(i) {}
+  Status(Status&& o) noexcept : array(std::exchange(o.array, nullptr)), index(o.index) {}
+  Status& operator=(Status&& o) noexcept {
+    std::swap(array, o.array);
+    index = o.index;
+    return *this;
+  }
+  ~Status() {
+    if (array) release(array);
+  }
+  [[nodiscard]] std::atomic<Hresult>& entry() const { return array->state.entries[index]; }
+};
+
+// A read, with where its address destination lies (asked at enqueue; none
+// for page destinations): from then on the request names that memory, and
+// one in a mip handle's transient buffer holds the buffer's memory until the
+// request has run or is dropped unrun (a queue closed).
+struct Read {
+  Request request;
+  std::optional<MipDestination> into;
+  Read(const Request& r, std::optional<MipDestination> d) : request(r), into(d) {}
+  Read(Read&& o) noexcept : request(o.request), into(std::exchange(o.into, std::nullopt)) {}
+  Read& operator=(Read&& o) noexcept {
+    request = o.request;
+    std::swap(into, o.into);
+    return *this;
+  }
+  ~Read() {
+    if (into) mips_dropped(*into);
+  }
+};
+
+using Command = std::variant<Read, Status>;
+
+// Priority weights per class (low, normal, high and real-time), as the
+// console's: about 10x per level, counted against request sizes.
+constexpr u64 kCost[3] = {100, 10, 1};
+// The console's default staging buffer.
+constexpr u64 kStaging = u64{32} << 20;
+
+// A queue's requests in the scheduler.
+struct Lane {
+  usize klass = 1;
+  usize capacity = 0;
+  // Bytes started, for round robin among the lanes of a class.
+  u64 clock = 0;
+  // Enqueued, not yet submitted.
+  std::vector<Command> unsubmitted;
+  // Submitted, by sequence number: reads not started, status entries not
+  // written, reads running (with their destination range when by address),
+  // and failures not yet reported.
+  std::deque<std::pair<u64, Read>> reads;
+  std::deque<std::pair<u64, Status>> statuses;
+  std::map<u64, std::optional<std::pair<uptr, usize>>> running;
+  std::map<u64, Hresult> failures;
+  bool closed = false;
+
+  Lane(i8 priority, u16 cap) : klass(detail::class_of(priority)), capacity(cap) {}
+
+  // Requests and status entries held, submitted or not.
+  [[nodiscard]] usize entries() const {
+    return unsubmitted.size() + reads.size() + statuses.size() + running.size();
+  }
+
+  // Writes the status entries whose earlier reads have all finished.
+  void flush() {
+    while (!statuses.empty()) {
+      const u64 seq = statuses.front().first;
+      if (!reads.empty() && reads.front().first < seq) return;
+      if (!running.empty() && running.begin()->first < seq) return;
+      Status status = std::move(statuses.front().second);
+      statuses.pop_front();
+      // The first failure before this entry; later ones stay.
+      std::optional<Hresult> first;
+      if (!failures.empty() && failures.begin()->first < seq) first = failures.begin()->second;
+      failures.erase(failures.begin(), failures.lower_bound(seq));
+      status.entry().store(first.value_or(kOk), std::memory_order_release);
+    }
+  }
+};
+
+// A read a worker runs.
+struct Job {
+  u64 lane = 0;
+  u64 seq = 0;
+  Request request{};
+  // Its destination, taken when it has run.
+  std::optional<MipDestination> into;
+  u64 staging = 0;
+};
+
+struct Lanes {
+  std::unordered_map<u64, Lane> lanes;
+  u64 next_id = 0;
+  // Submission order over all queues.
+  u64 next_seq = 0;
+  // Bytes of staging held by running requests, and the limit.
+  u64 staged = 0;
+  u64 staging = kStaging;
+  // A start waited for staging space since the last finish.
+  bool starved = false;
+  // Weighted round robin: each class's virtual time (bytes x cost), and the
+  // time of the last start; within a class, the lane clock of the last start.
+  u64 clock[3] = {};
+  u64 now = 0;
+  u64 lane_now[3] = {};
+
+  // Starts the next read of the class with the least virtual time, from its
+  // lane that has started the fewest bytes, if the staging buffer has room
+  // for it (or nothing else holds any).
+  std::optional<Job> start() {
+    std::optional<std::pair<u64, usize>> best_class;
+    for (const auto& [id, l] : lanes)
+      if (!l.reads.empty()) {
+        const std::pair<u64, usize> c{clock[l.klass], l.klass};
+        if (!best_class || c < *best_class) best_class = c;
+      }
+    if (!best_class) return std::nullopt;
+    const usize klass = best_class->second;
+    std::optional<std::tuple<u64, u64, u64>> best;
+    for (const auto& [id, l] : lanes)
+      if (l.klass == klass && !l.reads.empty()) {
+        const std::tuple<u64, u64, u64> c{l.clock, l.reads.front().first, id};
+        if (!best || c < *best) best = c;
+      }
+    if (!best) return std::nullopt;
+    const u64 id = std::get<2>(*best);
+    Lane& lane = lanes.at(id);
+    const u64 staging_need = detail::staging_bytes(lane.reads.front().second.request);
+    if (staged > 0 && staged + staging_need > staging) {
+      starved = true;
+      return std::nullopt;
+    }
+    auto [seq, read] = std::move(lane.reads.front());
+    lane.reads.pop_front();
+    uptr at;
+    usize len;
+    lane.running.emplace(seq, detail::address_destination(read.request, at, len)
+                                  ? std::optional<std::pair<uptr, usize>>(std::pair{at, len})
+                                  : std::nullopt);
+    staged += staging_need;
+    const u64 size = std::max<u64>(std::max(read.request.destination_size, read.request.source_size), 1);
+    now = clock[klass];
+    clock[klass] += size * kCost[klass];
+    lane_now[klass] = lane.clock;
+    lane.clock += size;
+    Job job{id, seq, read.request, std::exchange(read.into, std::nullopt), staging_need};
+    return job;
+  }
+
+  void finish(const Job& job, std::optional<Hresult> failed) {
+    staged -= job.staging;
+    if (const auto it = lanes.find(job.lane); it != lanes.end()) {
+      it->second.running.erase(job.seq);
+      if (failed) it->second.failures.emplace(job.seq, *failed);
+      it->second.flush();
+    }
+  }
+
+  // Moves a queue's enqueued commands to the workers (on the title's Submit,
+  // or because the queue fills).
+  void submit(u64 id) {
+    const auto it = lanes.find(id);
+    if (it == lanes.end()) return;
+    const usize klass = it->second.klass;
+    // A class that had nothing waiting starts from now, not from the credit
+    // it left behind.
+    const bool waiting =
+        std::ranges::any_of(lanes, [&](const auto& kv) { return kv.second.klass == klass && !kv.second.reads.empty(); });
+    if (!waiting) clock[klass] = std::max(clock[klass], now);
+    Lane& lane = it->second;
+    if (lane.reads.empty()) lane.clock = std::max(lane.clock, lane_now[klass]);
+    std::vector<Command> commands = std::exchange(lane.unsubmitted, {});
+    for (Command& c : commands) {
+      const u64 seq = next_seq++;
+      if (auto* r = std::get_if<Read>(&c))
+        lane.reads.emplace_back(seq, std::move(*r));
+      else
+        lane.statuses.emplace_back(seq, std::move(std::get<Status>(c)));
+    }
+    lane.flush();
+  }
+};
+
+// Every queue's requests, run by a pool of workers.
+struct Scheduler {
+  std::mutex mu;
+  Lanes lanes;
+  // Requests to start, or staging space freed.
+  std::condition_variable work;
+  // A request finished (for full queues and close).
+  std::condition_variable finished;
+};
+
+void work(Scheduler* s);
+
+// The scheduler, with its workers started on first use; null if not even one
+// worker could start.
+// `work` never returns, which an optimized build sees: the thread routine's
+// `return 0` (its type needs one) is then unreachable (C4702 under /WX).
+#pragma warning(push)
+#pragma warning(disable : 4702)
+Scheduler* scheduler() {
+  static Scheduler* const s = [] {
+    auto* sch = new Scheduler;  // lives until exit: workers wait on it
+    const usize workers = std::max<usize>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1);
+    usize started = 0;
+    for (usize i = 0; i < workers; ++i) {
+      const HANDLE t = CreateThread(
+          nullptr, 0,
+          [](void* p) -> DWORD {
+            work(static_cast<Scheduler*>(p));
+            return 0;
+          },
+          sch, 0, nullptr);
+      if (t == nullptr) continue;
+      const std::wstring name = L"dstorage " + std::to_wstring(i);
+      SetThreadDescription(t, name.c_str());
+      CloseHandle(t);
+      ++started;
+    }
+    LARP_LOG(Debug, "dstorage", "dstorage: workers", log_arg("workers", started));
+    return started > 0 ? sch : nullptr;
+  }();
+  return s;
+}
+#pragma warning(pop)
+
+// Ends a queue: what was not started is dropped, and this waits for the reads
+// already running (they write title memory).
+void close_lane(u64 id) {
+  Scheduler* s = scheduler();
+  if (s == nullptr) return;
+  std::unique_lock lock(s->mu);
+  auto it = s->lanes.lanes.find(id);
+  if (it == s->lanes.lanes.end()) return;
+  Lane& lane = it->second;
+  lane.closed = true;
+  lane.unsubmitted.clear();
+  lane.reads.clear();
+  lane.statuses.clear();  // releases their arrays
+  s->finished.wait(lock, [&] {
+    const auto f = s->lanes.lanes.find(id);
+    return f == s->lanes.lanes.end() || f->second.running.empty();
+  });
+  s->lanes.lanes.erase(id);
+  s->finished.notify_all();
+}
+
+// Queues.
+
+// A queue object: its lane in the scheduler.
+struct Queue {
+  u64 id = 0;
+  bool owns = true;
+  explicit Queue(u64 i) : id(i) {}
+  Queue(Queue&& o) noexcept : id(o.id), owns(std::exchange(o.owns, false)) {}
+  ~Queue() {
+    if (owns) close_lane(id);
+  }
+};
+using QueueRef = Instance<Queue>;
+
+// Says why a request failed; its result.
+Hresult fail(const Request& r, Hresult hr, std::string_view why) {
+  LARP_LOG(Warn, "dstorage", "dstorage: request failed", log_arg("why", why), log_arg("options", r.options),
+           log_arg("offset", r.offset), log_arg("source_size", r.source_size),
+           log_arg("destination_size", r.destination_size), log_arg("intermediate_size", r.intermediate_size),
+           log_arg("tag", r.tag), log_arg("name", text(r.name)), log_arg("hr", static_cast<u32>(hr)));
+  return hr;
+}
+
+template <class T = void>
+using Res = std::expected<T, Hresult>;
+
+File& file_of(const Request& r) { return static_cast<Instance<File>*>(const_cast<void*>(r.source))->state; }
+
+// Fills `out` (the source size) from the request's file or memory.
+Res<> read_from(const Request& r, std::span<u8> out) {
+  if ((r.options & kMemorySource) != 0) {
+    std::memcpy(out.data(), r.source, out.size());
+    return {};
+  }
+  const HANDLE h = file_of(r).handle;
+  usize done = 0;
+  while (done < out.size()) {
+    const u64 at = r.offset + done;
+    OVERLAPPED o{};
+    o.Offset = static_cast<DWORD>(at);
+    o.OffsetHigh = static_cast<DWORD>(at >> 32);
+    DWORD n = 0;
+    const DWORD want = static_cast<DWORD>(std::min<usize>(out.size() - done, 1u << 30));
+    if (!ReadFile(h, out.data() + done, want, &n, &o)) {
+      const DWORD e = GetLastError();
+      return std::unexpected(e == ERROR_HANDLE_EOF ? kEndOfFile : from_win32(e));
+    }
+    if (n == 0) return std::unexpected(kEndOfFile);
+    done += n;
+  }
+  return {};
+}
+
+Res<> read_into(const Request& r, std::span<u8> out) {
+  LARP_ZONE("dstorage: read");
+  return read_from(r, out);
+}
+
+// A compressed request's source: borrowed from memory, or read from the file.
+Res<std::vector<u8>> read_source(const Request& r, std::span<const u8>& view) {
+  LARP_ZONE("dstorage: read the source");
+  const usize size = r.source_size;
+  if ((r.options & kMemorySource) != 0) {
+    view = std::span<const u8>(static_cast<const u8*>(r.source), size);
+    return std::vector<u8>{};
+  }
+  std::vector<u8> bytes(size);
+  if (auto ok = read_into(r, bytes); !ok) return std::unexpected(ok.error());
+  view = bytes;
+  return bytes;
+}
+
+// Inflates a zlib stream into `out`, returning the bytes written. A stream
+// that ends short of `out` passes: the title's chunks fill it exactly, and
+// nothing says that is required.
+Res<usize> inflate(std::span<const u8> source, std::span<u8> out) {
+  LARP_ZONE("dstorage: inflate");
+  if (const auto n = deflate::zlib_inflate(source, out)) return *n;
+  LARP_LOG(Debug, "dstorage", "dstorage: zlib stream");
+  return std::unexpected(kInvalidData);
+}
+
+// The BCPack format's constant tables, parsed once. If they do not parse every
+// BCPack request fails: one warning, then debug.
+Res<const bcpack::Tables*> bcpack_tables() {
+  static std::atomic<bool> warned{false};
+  const auto t = bcpack::builtin();
+  if (t) return *t;
+  if (!warned.exchange(true, std::memory_order_relaxed))
+    LARP_LOG(Warn, "dstorage", "dstorage: BCPack requests fail: the built-in BCPack tables",
+             log_arg("why", errc_text(t.error().code)));
+  else
+    LARP_LOG(Trace, "dstorage", "dstorage: BCPack request failed: no tables");
+  return std::unexpected(kNotImpl);
+}
+
+// A compressed request's source as the last stage takes it: read, and with
+// zlib before BCPack (the console's order) inflated. `storage` owns it when
+// it is not the title's memory.
+Res<std::span<const u8>> unpacked_source(const Request& r, u8 bc, std::vector<u8>& storage) {
+  std::span<const u8> view;
+  auto read = read_source(r, view);
+  if (!read) return std::unexpected(fail(r, read.error(), "reading the source"));
+  storage = std::move(*read);
+  if ((r.options & kMemorySource) == 0) view = storage;
+  if (bc != 0 && (r.options & kZlib) != 0) {
+    std::vector<u8> packed(r.intermediate_size);
+    const auto n = inflate(view, packed);
+    if (!n) return std::unexpected(fail(r, n.error(), "zlib"));
+    packed.resize(*n);
+    storage = std::move(packed);
+    return std::span<const u8>(storage);
+  }
+  return view;
+}
+
+// The last stage into `out` (the destination's size): BCPack with `tables`,
+// else zlib. Returns the bytes it produced.
+Res<usize> unpack(const Request& r, u8 bc, const bcpack::Tables* tables, std::span<const u8> source,
+                  std::span<u8> out) {
+  if (tables != nullptr) {
+    if (auto ok = bcpack::decode(bc, source, out, *tables); !ok)
+      return std::unexpected(fail(r, kInvalidData, errc_text(ok.error().code)));
+    return out.size();
+  }
+  const auto n = inflate(source, out);
+  if (!n) return std::unexpected(fail(r, n.error(), "zlib"));
+  return *n;
+}
+
+// Runs `fill` on the destination's first `len` bytes; `fill` returns how many
+// it produced. GPU-visible destinations are host memory like the rest, so the
+// address is written in place. One inside a mip handle's transient buffer is
+// the layer's own memory: written there, nothing announced. One that is a
+// handle, or runs past such a buffer, is no memory to write: the request fails.
+template <class F>
+Res<> into_destination(const Request& r, const std::optional<MipDestination>& into, usize len, F&& fill) {
+  LARP_ZONE("dstorage: into the destination");
+  if (!into || into->kind == MipDestination::Kind::Refused) return std::unexpected(kInvalidArg);
+  const std::span<u8> out(static_cast<u8*>(r.destination), len);
+  if (into->kind == MipDestination::Kind::Buffer) {
+    auto n = fill(out);
+    if (!n) return std::unexpected(n.error());
+    return {};
+  }
+  // Opens the guarded blocks: `fill` writes from user mode (a file read is
+  // read beside first), so a block guarded again meanwhile faults into the
+  // guard instead of failing the write.
+  kernel_write_begins(reinterpret_cast<uptr>(r.destination), len);
+  auto done = fill(out);
+  // Told once the bytes are in (after a failure too: part may be written).
+  kernel_wrote(reinterpret_cast<uptr>(r.destination), len);
+  if (!done) return std::unexpected(done.error());
+  return {};
+}
+
+const store::FileId* file_id(const Request& r) {
+  if ((r.options & kMemorySource) != 0) return nullptr;
+  const auto& id = file_of(r).id;
+  return id ? &*id : nullptr;
+}
+
+// Reads, inflates and/or unpacks, and writes one request.
+Res<> execute(const Request& r, const std::optional<MipDestination>& into) {
+  LARP_ZONE("dstorage: request");
+  const u64 options = r.options;
+  if ((options & kPageDestination) != 0) {
+    static std::once_flag said;
+    std::call_once(said, [&] {
+      LARP_LOG(Error, "dstorage",
+               "dstorage: requests that name their destination by physical pages are not supported: they fail with "
+               "their destinations unwritten",
+               log_arg("options", options), log_arg("destination_size", r.destination_size),
+               log_arg("name", text(r.name)));
+    });
+    return std::unexpected(kNotImpl);
+  }
+  if ((options & ~(kZlib | kBcpack | kMemorySource)) != 0)
+    return std::unexpected(fail(r, kNotImpl, "unsupported options"));
+  if (r.source == nullptr || r.destination == nullptr)
+    return std::unexpected(fail(r, kInvalidArg, "no source or destination"));
+  const u8 bc = static_cast<u8>((options & kBcpack) >> 1);
+  const usize size = r.destination_size;
+  if ((options & (kZlib | kBcpack)) == 0) {
+    if (r.source_size > r.destination_size)
+      return std::unexpected(fail(r, kInvalidArg, "source larger than destination"));
+    const usize n = r.source_size;
+    // A file read into a title address is the kernel's write, which does not
+    // fault into the GPU side's guard (a block guarded again meanwhile made
+    // the read fail with ERROR_INVALID_USER_BUFFER): read beside and copied
+    // in, so the copy faults into the guard like the title's own writes.
+    const bool bounce = (options & kMemorySource) == 0;
+    auto done = into_destination(r, into, n, [&](std::span<u8> out) -> Res<usize> {
+      if (!bounce) {
+        if (auto ok = read_into(r, out); !ok) return std::unexpected(ok.error());
+        return n;
+      }
+      std::vector<u8> data(n);
+      if (auto ok = read_into(r, data); !ok) return std::unexpected(ok.error());
+      std::memcpy(out.data(), data.data(), n);
+      return n;
+    });
+    if (!done) return std::unexpected(fail(r, done.error(), "copying"));
+    return {};
+  }
+  const bcpack::Tables* tables = nullptr;
+  if (bc != 0) {
+    auto t = bcpack_tables();
+    if (!t) return std::unexpected(t.error());
+    tables = *t;
+  }
+  // The store: a BCPack request from a file it holds is written from there,
+  // through the same destination path as a decode.
+  const auto wanted = store::Wanted::of(r, file_id(r));
+  const auto stored = wanted ? wanted->get() : std::nullopt;
+  if (wanted && stored) {
+    const auto bytes = stored->bytes();
+    if (store::check()) {
+      std::vector<u8> decoded(size), storage;
+      std::optional<usize> n;
+      if (auto src = unpacked_source(r, bc, storage))
+        if (auto k = unpack(r, bc, tables, *src, decoded)) n = *k;
+      wanted->checked(r, bytes,
+                      n ? std::optional<std::span<const u8>>(std::span<const u8>(decoded).first(*n)) : std::nullopt);
+    }
+    const usize n = std::min(bytes.size(), size);
+    return into_destination(r, into, size, [&](std::span<u8> out) -> Res<usize> {
+      std::memcpy(out.data(), bytes.data(), n);
+      return n;
+    });
+  }
+  std::vector<u8> storage;
+  const auto source = unpacked_source(r, bc, storage);
+  if (!source) return std::unexpected(source.error());
+  std::optional<store::Kept> kept;
+  auto done = into_destination(r, into, size, [&](std::span<u8> out) -> Res<usize> {
+    auto n = unpack(r, bc, tables, *source, out);
+    if (!n) return n;
+    if (wanted)
+      if (auto k = wanted->keep(out.first(*n))) kept.emplace(std::move(*k));
+    return n;
+  });
+  if (!done) return done;
+  if (wanted && kept) wanted->put(std::move(*kept));
+  LARP_LOG(Trace, "dstorage", "dstorage: request done", log_arg("options", options), log_arg("offset", r.offset),
+           log_arg("size", size));
+  return {};
+}
+
+// A worker: runs the next read of the most deserving queue.
+void work(Scheduler* s) {
+  std::unique_lock lock(s->mu);
+  for (;;) {
+    std::optional<Job> job = s->lanes.start();
+    if (!job) {
+      s->work.wait(lock);
+      continue;
+    }
+    lock.unlock();
+    const auto result = execute(job->request, job->into);
+    // A read into a mip handle's transient buffer: its bytes are in (or
+    // failed), and the buffer it completes is detiled and its copy queued
+    // here, before the status entry after it is written. Its hold goes with it.
+    if (job->into) mips_landed(*std::exchange(job->into, std::nullopt), result.has_value());
+    lock.lock();
+    s->lanes.finish(*job, result ? std::nullopt : std::optional<Hresult>(result.error()));
+    if (std::exchange(s->lanes.starved, false)) s->work.notify_all();
+    s->finished.notify_all();
+  }
+}
+
+// Adds a command to the queue; blocks while the queue is full. A queue's
+// requests start at the title's Submit and not before (the title fills a
+// batch, then at its own Submit makes their destinations: see the Rust's
+// notes). A queue submits on its own only when it is full and the title
+// could otherwise wait for room forever.
+void queue(QueueRef* self, Command command) {
+  const u64 id = self->state.id;
+  Scheduler* s = scheduler();
+  if (s == nullptr) return;
+  std::unique_lock lock(s->mu);
+  for (;;) {
+    const auto it = s->lanes.lanes.find(id);
+    if (it == s->lanes.lanes.end() || it->second.closed) return;  // closed: dropped (a status releases its array)
+    Lane& lane = it->second;
+    // One slot stays free, as the console's count of empty slots says.
+    if (lane.entries() + 1 < std::max<usize>(lane.capacity, 2)) break;
+    // Full with commands the title has not submitted: nothing would ever
+    // make room. They go now.
+    if (!lane.unsubmitted.empty()) {
+      s->lanes.submit(id);
+      s->work.notify_all();
+      continue;
+    }
+    s->finished.wait(lock);
+  }
+  s->lanes.lanes.at(id).unsubmitted.push_back(std::move(command));
+}
+
+void enqueue_request(QueueRef* self, const Request* request) {
+  if (request == nullptr) return;
+  uptr at;
+  usize len;
+  std::optional<MipDestination> into;
+  if (detail::address_destination(*request, at, len)) into = mips_destination(at, len);
+  queue(self, Command(std::in_place_type<Read>, *request, into));
+}
+
+void enqueue_status(QueueRef* self, Array* array, u32 index) {
+  if (array == nullptr) return;
+  if (index >= array->state.capacity) {
+    LARP_LOG(Warn, "dstorage", "dstorage: status entry out of range", log_arg("index", index));
+    return;
+  }
+  array->state.entries[index].store(kPending, std::memory_order_release);
+  add_ref_instance(array);
+  queue(self, Command(std::in_place_type<Status>, array, index));
+}
+
+void submit(QueueRef* self) {
+  LARP_ZONE("dstorage: the title submits");
+  Scheduler* s = scheduler();
+  if (s == nullptr) return;
+  std::lock_guard lock(s->mu);
+  const auto it = s->lanes.lanes.find(self->state.id);
+  LARP_LOG(Trace, "dstorage", "dstorage: submit",
+           log_arg("commands", it == s->lanes.lanes.end() ? usize{0} : it->second.unsubmitted.size()));
+  s->lanes.submit(self->state.id);
+  s->work.notify_all();
+}
+
+// Ends the queue whatever its reference count: what was not started never
+// completes, and this returns once the reads already running have finished.
+// The title calls this, not Release.
+void close(QueueRef* self) { close_lane(self->state.id); }
+
+// Method tables. Slots by the 2020 order, which the argument shapes at the
+// title's call sites match.
+#define SLOT(f) LARP_HLE_SLOT(f)
+#define MISSING(n) LARP_HLE_MISSING(n)
+
+extern const xgameruntime::Methods<8> kFileVtable;
+extern const xgameruntime::Methods<5> kStatusVtable;
+extern const xgameruntime::Methods<12> kQueueVtable;
+
+// The factory.
+
+using Factory = const Object*;
+
+// Opens `path` for reading; the file object owns the handle.
+Hresult open_file(Factory, const wchar_t* path, const Guid* iid, Out out) {
+  if (path == nullptr) return kInvalidArg;
+  // Goes through `files`, so paths on our virtual drives work too.
+  void* handle = files::CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  const std::wstring_view wide(path);
+  std::string name;
+  name.reserve(wide.size());
+  if (!wide.empty()) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr,
+                                      nullptr);
+    name.resize(static_cast<usize>(n));
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), name.data(), n, nullptr, nullptr);
+  }
+  if (handle == INVALID_HANDLE_VALUE) {
+    const DWORD e = GetLastError();
+    LARP_LOG(Warn, "dstorage", "dstorage: opening a file failed", log_arg("path", name), log_arg("os", static_cast<u32>(e)));
+    return from_win32(e);
+  }
+  LARP_LOG(Debug, "dstorage", "dstorage: file opened", log_arg("path", name), log_arg("iid", iid_text(iid)));
+  auto id = store::FileId::of(name, handle);
+  return xgameruntime::put(out, create(kFileVtable.slots, "dstorage file", File(handle, std::move(id))));
+}
+
+// (capacity, name, iid, out).
+Hresult create_status_array(Factory, u32 capacity, const char* name, const Guid* iid, Out out) {
+  LARP_LOG(Debug, "dstorage", "dstorage: status array", log_arg("capacity", capacity), log_arg("name", text(name)),
+           log_arg("iid", iid_text(iid)));
+  StatusArray a;
+  a.capacity = capacity;
+  a.entries = std::make_unique<std::atomic<Hresult>[]>(capacity);
+  for (u32 i = 0; i < capacity; ++i) a.entries[i].store(kOk, std::memory_order_relaxed);
+  return xgameruntime::put(out, create(kStatusVtable.slots, "dstorage status array", std::move(a)));
+}
+
+Hresult create_queue(Factory, const QueueDesc* desc, const Guid* iid, Out out) {
+  if (desc == nullptr) return kInvalidArg;
+  LARP_LOG(Debug, "dstorage", "dstorage: queue", log_arg("source", desc->source_type),
+           log_arg("capacity", desc->capacity), log_arg("priority", desc->priority), log_arg("name", text(desc->name)),
+           log_arg("unknown", desc->unknown), log_arg("iid", iid_text(iid)));
+  Scheduler* s = scheduler();
+  if (s == nullptr) return kOutOfMemory;
+  u64 id;
+  {
+    std::lock_guard lock(s->mu);
+    id = s->lanes.next_id++;
+    s->lanes.lanes.emplace(id, Lane(desc->priority, desc->capacity));
+  }
+  return xgameruntime::put(out, create(kQueueVtable.slots, "dstorage queue", Queue(id)));
+}
+
+// The title asks for 32 MiB and stops if this fails.
+Hresult set_staging_buffer_size(Factory, u32 size) {
+  LARP_LOG(Debug, "dstorage", "dstorage: staging buffer size", log_arg("size", size));
+  if (Scheduler* s = scheduler()) {
+    std::lock_guard lock(s->mu);
+    s->lanes.staging = size;
+  }
+  return kOk;
+}
+
+u32 factory_add_ref(const Object* self) { return xgameruntime::add_ref(self); }
+
+const xgameruntime::Methods<16> kFactoryVtable{{
+    MISSING(0),
+    SLOT(factory_add_ref),
+    SLOT(factory_add_ref),
+    MISSING(3),                      // 0x18 (2020: queue creation)
+    SLOT(open_file),                 // 0x20
+    SLOT(create_status_array),       // 0x28
+    MISSING(6),                      // 0x30 (2020: CPU affinity)
+    MISSING(7),                      // 0x38 (2020: debug flags)
+    SLOT(set_staging_buffer_size),   // 0x40
+    MISSING(9),
+    SLOT(create_queue),              // 0x50
+    MISSING(11), MISSING(12), MISSING(13), MISSING(14), MISSING(15),
+}};
+
+const xgameruntime::Methods<8> kFileVtable{{
+    MISSING(0), SLOT(add_ref_instance<File>), SLOT(release<File>), MISSING(3), MISSING(4), MISSING(5), MISSING(6),
+    MISSING(7),
+}};
+
+const xgameruntime::Methods<5> kStatusVtable{{
+    MISSING(0),
+    SLOT(add_ref_instance<StatusArray>),
+    SLOT(release<StatusArray>),
+    SLOT(is_complete),    // 0x18
+    SLOT(status_result),  // 0x20
+}};
+
+const xgameruntime::Methods<12> kQueueVtable{{
+    MISSING(0),
+    SLOT(add_ref_instance<Queue>),
+    SLOT(release<Queue>),
+    SLOT(enqueue_request),  // 0x18
+    SLOT(enqueue_status),   // 0x20
+    MISSING(5),             // 0x28 (2020: fence signal)
+    SLOT(submit),           // 0x30
+    MISSING(7),             // 0x38 (2020: cancel by tag)
+    SLOT(close),            // 0x40
+    MISSING(9),             // 0x48 (2020: error event)
+    MISSING(10),            // 0x50 (2020: error record)
+    MISSING(11),            // 0x58 (2020: queue info)
+}};
+
+const Object kFactoryObject{kFactoryVtable.slots, "dstorage factory"};
+
+}  // namespace
+
+Hresult DStorageGetFactory(const Guid* iid, void** out) {
+  if (iid != nullptr && *iid == kFactory) return xgameruntime::put(out, const_cast<void*>(static_cast<const void*>(&kFactoryObject)));
+  LARP_LOG(Warn, "dstorage", "DStorageGetFactory: unknown interface", log_arg("iid", iid_text(iid)));
+  return kNoInterface;
+}
+
+void use_cache(const Path& dir) { store::open(dir); }
+
+bool destination_in_flight(uptr at, usize len) {
+  Scheduler* s = scheduler();
+  if (s == nullptr) return false;
+  const uptr end = at + std::max<usize>(len, 1) < at ? ~uptr{0} : at + std::max<usize>(len, 1);
+  const auto meets = [&](uptr a, usize n) {
+    const uptr e = a + std::max<usize>(n, 1) < a ? ~uptr{0} : a + std::max<usize>(n, 1);
+    return a < end && at < e;
+  };
+  const auto read_meets = [&](const Request& r) {
+    uptr a;
+    usize n;
+    return detail::address_destination(r, a, n) && meets(a, n);
+  };
+  std::lock_guard lock(s->mu);
+  for (const auto& [id, l] : s->lanes.lanes) {
+    for (const Command& c : l.unsubmitted)
+      if (const auto* r = std::get_if<Read>(&c); r && read_meets(r->request)) return true;
+    for (const auto& [seq, r] : l.reads)
+      if (read_meets(r.request)) return true;
+    for (const auto& [seq, d] : l.running)
+      if (d && meets(d->first, d->second)) return true;
+  }
+  return false;
+}
+
+HleModule module() {
+  HleModule m;
+  m.name = "dstorage";
+  static constexpr std::string_view kDlls[] = {"xcrdapi.dll"};
+  m.dlls = kDlls;
+  m.exports = {LARP_HLE_EXPORT(DStorageGetFactory)};
+  return m;
+}
+
+}  // namespace larp::hle::dstorage

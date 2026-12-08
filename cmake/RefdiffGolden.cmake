@@ -1,0 +1,10 @@
+# Runs `refdiff <MODE> <ARGS...>` and compares its output with GOLDEN.
+separate_arguments(args UNIX_COMMAND "${ARGS}")
+execute_process(COMMAND "${REFDIFF}" ${MODE} ${args} OUTPUT_FILE "${OUT}" RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "refdiff ${MODE} exited ${rc}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files --ignore-eol "${OUT}" "${GOLDEN}" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+  message(FATAL_ERROR "refdiff ${MODE} output differs from ${GOLDEN}")
+endif()

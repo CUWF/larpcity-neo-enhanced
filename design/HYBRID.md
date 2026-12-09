@@ -81,7 +81,7 @@ the objects it hands out), which are Win64 function pointers either way.
 - A named build, `-DLARP_BUILD=<name>` (a release, as `neo-t2`), is also given to cargo as `LARP_BUILD`: the
   layer's window caption and its `larp build` line then say that name instead of `dev`, and over the released
   source the program writes no second `larp build` line of its own. `-DLARP_BUILD_TITLE=<text>` is the release's
-  name in the window title (`apps/larp/edition.h`: `LarpCity Neo`, the edition's name everywhere a user looks;
+  name in the window title (`apps/larp/edition.h`: `LarpCity Neo-Enhanced`, the edition's name everywhere a user looks;
   the adapter sets the text of the layer's own window at its first message, before the layer reads it for its
   caption).
 - `-DLARP_RUST_GPU=OFF` gives the pure C++ `larp.exe` (the C++ layer as far

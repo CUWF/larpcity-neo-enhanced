@@ -1,6 +1,6 @@
 # Third-party notices
 
-LarpCity Neo is licensed under GPL-3.0-or-later (see `LICENSE`). It contains, derives from or links the following third-party work. Each keeps its own licence; the notices below are the ones those licences ask to be kept.
+LarpCity Neo-Enhanced is licensed under GPL-3.0-or-later (see `LICENSE`), as LarpCity Neo and LarpCity are. It contains, derives from or links the following third-party work. Each keeps its own licence; the notices below are the ones those licences ask to be kept.
 
 ## In this source tree
 

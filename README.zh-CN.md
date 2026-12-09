@@ -49,6 +49,22 @@ LarpCity Neo 是常规 LarpCity（一个 Rust 程序）的 C++ 重写版。Neo �
 - **行为变更** —— 以前如何，现在如何，以及为什么。
 -->
 
+## 计划
+
+**目标：发布出去的二进制里不再有 Rust。** 目前真正在跑游戏的是 Rust 的 GPU 层和着色器翻译器，而它们恰好是本分支最想甩掉的部分。计划用 `src/gpu` 和 `src/shader` 里已经存在的 C++ 移植版替换掉它们，然后删除 Rust。
+
+关键在于顺序。**先删 Rust 会得到一个跑不起游戏的程序**——`-DLARP_RUST_GPU=OFF` 能构建，但 C++ GPU 层尚未完成。所以 Rust 放在最后删，而且要等 C++ 这条路自己独立跑通过一次。阶段 1 内部的先后依赖见 `design/GPU-PORT-ORDER.md`。
+
+| 阶段 | 内容 | 完成标准 |
+|---|---|---|
+| 1. C++ 的 GPU 层 | 按 `design/GPU-PORT-ORDER.md` 的顺序，逐个方法补完 `src/gpu` 的移植 | `refdiff_gpu*` 的 golden 测试对照 Rust 录制的输出全部通过 |
+| 2. C++ 的着色器翻译器 | 同样的方式补完 `src/shader` | `refdiff_emit*`、`refdiff_lower*`、`refdiff_rules*` 全部通过 |
+| 3. 替换只有 Rust 才有的部分 | Opus 解码目前经桥接来自 `opus-pure`，改由 C++ 解码器承担 | 完整跑一遍，音频输出与当前一致 |
+| 4. 切换 | 让 C++ 层成为默认，并由它来运行游戏 | 游戏在完全不经过 Rust 的路径上启动并可玩 |
+| 5. 删除 | 移除 `third_party/larp`、`ffi/larp-gpu-ffi`、`src/ffi/`、`include/larp/ffi/`、`cmake/RustGpu.cmake`、cargo manifest 生成，以及环境要求里的 rustup | 构建只需要 MSVC、CMake 和 Ninja；`git grep -i rust -- src/` 找不到任何东西 |
+
+阶段 5 才是目的，但它也是唯一在实操上不可逆的一步：`third_party/larp` 一旦删掉，当初录制 golden 所用的参考实现就随之消失。所以它排在最后，并且要等阶段 4 稳定运行一段时间之后才动手。
+
 ## 与 LarpCity Neo 及常规构建（1.2.x）的区别
 
 | | LarpCity Neo-Enhanced | LarpCity Neo（上游） | 常规 LarpCity（1.2.x） |

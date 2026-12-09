@@ -49,6 +49,22 @@ Until this section is written, treat the fork as "upstream Neo plus untested pat
 - **Behaviour change** — what used to happen, what happens now, and why.
 -->
 
+## Plan
+
+**Goal: no Rust in the shipped binary.** The Rust GPU layer and shader translator are what run the title today, and they are the part this fork least wants to keep. The plan replaces them with the C++ ports that already exist in `src/gpu` and `src/shader`, then deletes the Rust.
+
+The order is the point. **Deleting the Rust first would leave a binary that does not run the title** — `-DLARP_RUST_GPU=OFF` builds, but the C++ GPU layer is not finished. So the Rust goes last, and only after the C++ path has carried a run on its own. Within phase 1, `design/GPU-PORT-ORDER.md` is the dependency order to follow.
+
+| Phase | What | Done when |
+|---|---|---|
+| 1. GPU layer in C++ | Finish the `src/gpu` port method by method, in the order of `design/GPU-PORT-ORDER.md` | the `refdiff_gpu*` goldens pass against output recorded from the Rust |
+| 2. Shader translator in C++ | Finish `src/shader` the same way | `refdiff_emit*`, `refdiff_lower*` and `refdiff_rules*` pass |
+| 3. Replace the Rust-only pieces | Opus decoding comes from `opus-pure` across the bridge; a C++ decoder takes over | audio matches the current output over a full run |
+| 4. Cut over | Make the C++ layer the default and have it run the title | the title boots and plays with no Rust on the path |
+| 5. Delete | Remove `third_party/larp`, `ffi/larp-gpu-ffi`, `src/ffi/`, `include/larp/ffi/`, `cmake/RustGpu.cmake`, the cargo manifest generation, and rustup from the requirements | the build needs only MSVC, CMake and Ninja; `git grep -i rust -- src/` finds nothing |
+
+Phase 5 is the goal, but it is also the one step that cannot be undone: once `third_party/larp` is gone, the reference implementation the goldens were recorded from is gone with it. That is why it is last, and why it should not start until phase 4 has held for a while.
+
 ## How this differs from LarpCity Neo and from the regular builds (1.2.x)
 
 | | LarpCity Neo-Enhanced | LarpCity Neo (upstream) | Regular LarpCity (1.2.x) |

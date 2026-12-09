@@ -41,7 +41,11 @@ larp_library(larp_core
   src/core/base.cpp
   src/core/arena.cpp
   src/core/hash.cpp
+  src/core/hash_avx2.cpp
+  src/core/cpu.cpp
+  src/core/crc32.cpp
   src/core/log.cpp
+  src/core/perf_log.cpp
   src/core/config.cpp
   $<IF:$<PLATFORM_ID:Windows>,src/core/platform_win.cpp,src/core/platform_posix.cpp>)
 
@@ -120,6 +124,9 @@ larp_library(larp_gpu
   $<$<PLATFORM_ID:Windows>:src/gpu/signature_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/resource_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/heaps_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/residency_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/perf_flags_win.cpp>
+  src/gpu/pix.cpp
   $<$<PLATFORM_ID:Windows>:src/gpu/queue_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/list_win.cpp>
   src/gpu/query.cpp
@@ -136,8 +143,25 @@ target_sources(larp_gpu PRIVATE src/gpu/shader_cache.cpp
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_blobs_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_translate_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_host_win.cpp>
-  $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_make_win.cpp>)
+  $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_make_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_samplers_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/pipeline_manifest_win.cpp>)
 target_link_libraries(larp_gpu PUBLIC larp_shader larp_pipeline)
+# The leaves the release added and what is ported after them (design/PROGRESS.md rows 17t on).
+target_sources(larp_gpu PRIVATE src/gpu/output_mode.cpp src/gpu/dof.cpp src/gpu/submitzones.cpp
+  $<$<PLATFORM_ID:Windows>:src/gpu/hdr_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/hud_layout_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/tdr_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/nvapi_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/ownedslab_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/barriers_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/hudless_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/descriptor_stage_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/texevents_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/texevents_registry_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/gpu/texevents_objects_win.cpp>
+  src/gpu/shadow.cpp
+  $<$<PLATFORM_ID:Windows>:src/gpu/mips_win.cpp>)
 
 # larp-shader: the console shader translator (the GFX10 decoder so far).
 larp_library(larp_shader
@@ -175,6 +199,21 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/gen/shader_sources.cpp
   DEPENDS ${LARP_SHADER_SOURCE_PATHS} ${CMAKE_BINARY_DIR}/gen/shader_sources.txt
           ${PROJECT_SOURCE_DIR}/cmake/ShaderSources.cmake)
 target_sources(larp_shader PRIVATE ${CMAKE_BINARY_DIR}/gen/shader_sources.cpp)
+# The lowering and the translate driver: larp-shader io.rs, emit/shader.rs, bitcode/opt.rs, made.rs, alike.rs,
+# own_bits.rs, rect.rs, host.rs's stub shaders, emit/lower.rs with its submodules (the lower_*.cpp files, in the
+# Rust's order), and the driver of emit/mod.rs (translate.cpp).
+target_sources(larp_shader PRIVATE src/shader/io.cpp src/shader/emit/shader.cpp src/shader/emit/opt.cpp
+  src/shader/emit/made.cpp src/shader/emit/alike.cpp src/shader/emit/own_bits.cpp src/shader/emit/rect.cpp
+  src/shader/emit/host_stubs.cpp src/shader/emit/translate.cpp
+  src/shader/emit/lower_free_a.cpp src/shader/emit/lower_free_b.cpp src/shader/emit/lower_free_c.cpp
+  src/shader/emit/lower_run_a.cpp src/shader/emit/lower_run_b.cpp src/shader/emit/lower_run_c.cpp
+  src/shader/emit/lower_values_a.cpp src/shader/emit/lower_values_b.cpp
+  src/shader/emit/lower_inst_a.cpp src/shader/emit/lower_inst_b.cpp src/shader/emit/lower_inst_c.cpp
+  src/shader/emit/lower_valu_a.cpp src/shader/emit/lower_valu_b.cpp src/shader/emit/lower_valu_c.cpp
+  src/shader/emit/lower_valu_d.cpp
+  src/shader/emit/lower_io_a.cpp src/shader/emit/lower_io_b.cpp src/shader/emit/lower_io_c.cpp
+  src/shader/emit/lower_rayquery.cpp src/shader/emit/lower_intersect.cpp src/shader/emit/lower_halves.cpp
+  src/shader/emit/lower_perm.cpp)
 
 # larp-hle: the console system API.
 larp_library(larp_hle
@@ -195,14 +234,16 @@ larp_library(larp_hle
   $<$<PLATFORM_ID:Windows>:src/hle/modules/dstorage_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/dstorage/store_win.cpp>
   src/hle/modules/gameinput/stats.cpp
-  $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput/mnk_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput/mouse_win.cpp>
   src/hle/modules/gameinput/controls.cpp
   src/hle/modules/gameinput/bound_keys.cpp
-  $<$<PLATFORM_ID:Windows>:src/hle/modules/gameinput/menumouse_win.cpp>
-  $<$<PLATFORM_ID:Windows>:src/hle/mouselook_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/hle/mapmouse_win.cpp>
+  $<$<PLATFORM_ID:Windows>:src/hle/mousehook_win.cpp>
+  src/hle/inputnames.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/media_win.cpp>
   src/hle/rainrange.cpp
   src/hle/settings_file.cpp
+  src/hle/settings_menu.cpp
   $<$<PLATFORM_ID:Windows>:src/hle/modules/net_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/dsp_win.cpp>
   $<$<PLATFORM_ID:Windows>:src/hle/modules/audio_win.cpp>
@@ -237,25 +278,49 @@ if(WIN32)
   target_sources(larp PRIVATE apps/larp/hooks.cpp apps/larp/pieces.cpp apps/larp/copyback.cpp)
   # The Opus decoder, the layer's options, the upscaler's and the ray-tracing builder's import hooks.
   target_sources(larp PRIVATE apps/larp/imports.cpp)
+  # What the settings menu over the game takes from the program (F10).
+  target_sources(larp PRIVATE apps/larp/menu_host.cpp)
   # The title hooks of mips.rs, subrender.rs and heap_events.rs.
   target_sources(larp PRIVATE apps/larp/mips.cpp apps/larp/mips_layer_rust.cpp apps/larp/subrender.cpp
     apps/larp/subrender_thunks.asm apps/larp/heap_events.cpp)
   # Keyboard key caps for the title's button prompts (LARP_PROMPTS): the style's choice and the hook's placing.
   target_sources(larp PRIVATE apps/larp/prompts.cpp apps/larp/prompts_style.cpp)
+  # What `larp run` reads and decides before the title's image is touched (run.rs, main.rs).
+  target_sources(larp PRIVATE apps/larp/start.cpp)
   target_link_libraries(larp PRIVATE setupapi)
   # The build's name in the log's `larp build` line (the Rust's LARP_BUILD): -DLARP_BUILD=<name>, else
   # `cpp-<commit>` of the checkout when it was configured (build.ps1 configures at every build), else `dev`.
-  # A release also names itself for people: -DLARP_BUILD_TITLE="Test 1" puts "Test 1" after the edition's name
-  # in the window title, and -DLARP_BUILD=neo-t1 is handed to the Rust layer's build too (cmake/RustGpu.cmake),
-  # so its caption and its log line carry the same name. The commit is in the log's first line either way.
+  # A release also names itself for people: its title ("Test 2") comes after the edition's name in the window
+  # title, and its name (neo-t2) is handed to the Rust layer's build too (cmake/RustGpu.cmake), so its caption
+  # and its log line carry the same name. The commit is in the log's first line either way.
+  #
+  # The test release's number is NEO_TEST, the one place it is written: -DNEO_RELEASE=ON names the build
+  # `neo-t<NEO_TEST>` with the title `Test <NEO_TEST>`, and Test N is -DNEO_TEST=N (or the default below)
+  # with no other edit. LARP_BUILD and LARP_BUILD_TITLE, when given, are taken instead.
+  set(NEO_TEST "2" CACHE STRING "The number of LarpCity Neo's test release (Test N, neo-tN)")
+  option(NEO_RELEASE "Name this build as the test release NEO_TEST: neo-t<N>, \"Test <N>\"" OFF)
   set(LARP_BUILD "" CACHE STRING "The build's name in the log")
   set(LARP_BUILD_TITLE "" CACHE STRING "A release's name in the window title, after the edition's (ASCII)")
+  if(NOT NEO_TEST MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "NEO_TEST: `${NEO_TEST}` is not a test release's number")
+  endif()
+  # The names in effect (also read by cmake/RustGpu.cmake).
+  set(LARP_BUILD_IN_EFFECT "${LARP_BUILD}")
+  set(LARP_BUILD_TITLE_IN_EFFECT "${LARP_BUILD_TITLE}")
+  if(NEO_RELEASE)
+    if(LARP_BUILD_IN_EFFECT STREQUAL "")
+      set(LARP_BUILD_IN_EFFECT "neo-t${NEO_TEST}")
+    endif()
+    if(LARP_BUILD_TITLE_IN_EFFECT STREQUAL "")
+      set(LARP_BUILD_TITLE_IN_EFFECT "Test ${NEO_TEST}")
+    endif()
+  endif()
   execute_process(COMMAND git -C "${PROJECT_SOURCE_DIR}" rev-parse --short HEAD
     OUTPUT_VARIABLE larp_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE larp_commit_rc)
   if(NOT larp_commit_rc EQUAL 0 OR larp_commit STREQUAL "")
     set(larp_commit "unknown")
   endif()
-  set(larp_build_name "${LARP_BUILD}")
+  set(larp_build_name "${LARP_BUILD_IN_EFFECT}")
   if(larp_build_name STREQUAL "")
     if(larp_commit STREQUAL "unknown")
       set(larp_build_name "dev")
@@ -266,7 +331,7 @@ if(WIN32)
   file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/larp_build_name.h"
     CONTENT "#define LARP_BUILD_NAME \"@larp_build_name@\"
 #define LARP_BUILD_COMMIT \"@larp_commit@\"
-#define LARP_BUILD_TITLE \"@LARP_BUILD_TITLE@\"
+#define LARP_BUILD_TITLE \"@LARP_BUILD_TITLE_IN_EFFECT@\"
 " @ONLY)
   target_include_directories(larp PRIVATE "${PROJECT_BINARY_DIR}/generated")
 endif()
@@ -288,6 +353,7 @@ if(LARP_TESTS)
     tests/unit/core/counters_test.cpp
     tests/unit/core/zydis_smoke_test.cpp
     tests/unit/core/crc32_test.cpp
+    tests/unit/core/perf_log_test.cpp
     tests/unit/loader/console_insn_test.cpp
     tests/unit/loader/tls_relocate_test.cpp
     tests/unit/loader/detour_test.cpp
@@ -301,10 +367,14 @@ if(LARP_TESTS)
     tests/unit/hle/hle5_test.cpp
     tests/unit/hle/hle6a_test.cpp
     tests/unit/hle/hle6b_test.cpp
+    tests/unit/hle/input_release_test.cpp
     tests/unit/hle/hle7_test.cpp
     tests/unit/hle/hle8_test.cpp
+    tests/unit/hle/xmem_release_test.cpp
+    tests/unit/hle/dstorage_release_test.cpp
     tests/unit/hle/hle9_test.cpp
     tests/unit/hle/release_config_test.cpp
+    tests/unit/hle/settings_menu_test.cpp
     apps/larp/cli.cpp
     tests/unit/gpu/leaf_test.cpp
     tests/unit/gpu/frame_test.cpp
@@ -314,15 +384,16 @@ if(LARP_TESTS)
     tests/unit/gpu/device_test.cpp
     tests/unit/gpu/fence_test.cpp
     tests/unit/gpu/heaps_test.cpp
+    tests/unit/gpu/residency_test.cpp
     tests/unit/gpu/queue_test.cpp
     tests/unit/gpu/list_test.cpp
     tests/unit/gpu/pipeline_test.cpp
-    tests/unit/gpu/descriptor_test.cpp
-    tests/unit/gpu/descriptor_host_test.cpp
     tests/unit/gpu/query_test.cpp
     tests/unit/gpu/resource_test.cpp
     tests/unit/gpu/formats_test.cpp
     tests/unit/gpu/descriptor_record_test.cpp
+    tests/unit/gpu/descriptor_test.cpp
+    tests/unit/gpu/descriptor_host_test.cpp
     tests/unit/shader/gfx10_test.cpp
     tests/unit/shader/dxbc_test.cpp
     tests/unit/shader/native_test.cpp
@@ -341,6 +412,12 @@ if(LARP_TESTS)
   target_include_directories(larp_unit PRIVATE tests/unit)
   target_compile_definitions(larp_unit PRIVATE LARP_SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
   target_link_libraries(larp_unit PRIVATE larp_core larp_pe larp_formats larp_loader larp_game larp_pipeline larp_hle larp_gpu larp_shader Zydis)
+  # larp-gpu: the release's small leaves and the modules ported after them.
+  target_sources(larp_unit PRIVATE tests/unit/gpu/small_leaves_test.cpp tests/unit/gpu/ownedslab_test.cpp
+    tests/unit/gpu/barriers_test.cpp tests/unit/gpu/hudless_test.cpp
+    tests/unit/gpu/descriptor_stage_test.cpp tests/unit/gpu/texevents_test.cpp
+    tests/unit/gpu/texevents_registry_test.cpp tests/unit/gpu/shadow_test.cpp
+    tests/unit/gpu/mips_test.cpp)
   # apps/larp title hooks (no GPU layer behind them here: apps/larp/layer.h).
   target_sources(larp_unit PRIVATE tests/unit/app/hooks_test.cpp apps/larp/hooks.cpp apps/larp/pieces.cpp apps/larp/copyback.cpp)
   # apps/larp mips, subrender and heap_events (a stand-in layer in the tests).
@@ -348,23 +425,60 @@ if(LARP_TESTS)
     apps/larp/mips.cpp apps/larp/subrender.cpp apps/larp/subrender_thunks.asm apps/larp/heap_events.cpp)
   # The prompt style's choice and the keys the key caps show.
   target_sources(larp_unit PRIVATE tests/unit/apps/prompts_test.cpp apps/larp/prompts_style.cpp)
+  target_sources(larp_unit PRIVATE tests/unit/apps/start_test.cpp apps/larp/start.cpp)
   add_test(NAME larp_unit COMMAND larp_unit)
 
   add_executable(pe_inspect tools/pe_inspect.cpp)
   target_link_libraries(pe_inspect PRIVATE larp_pe)
 
+  # The refdiff tests below run cmake/RefdiffGolden.cmake, which splits ARGS at spaces as a command line: a
+  # path of the source tree in ARGS is written in quotes, so a checkout at a path with a space in it is one
+  # argument still.
   add_executable(refdiff tools/refdiff.cpp tools/refdiff_emit.cpp tools/refdiff_rules.cpp)
+  # `refdiff translate`, `emit lower|io|analyses`, `translate-cache` (tools/refdiff_lower.cpp).
+  target_sources(refdiff PRIVATE tools/refdiff_lower.cpp)
+  # The translator end to end against the Rust (tools/refdiff_lower.cpp; cases of the Rust's `refdiff translate-gen`):
+  # whole containers translated (the host shader's fields and its DXIL by hash, or the error), then `io::raise` and
+  # `lower::lower` on their own, on 500 of the 20,000 cases; the module passes on the first 130 bitcode cases.
+  add_test(NAME refdiff_translate COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=translate "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/translate_cases_500.txt\""
+    -DOUT=${PROJECT_BINARY_DIR}/translate_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/translate_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_emit_lower COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=lower \"${PROJECT_SOURCE_DIR}/tests/unit/translate_cases_500.txt\""
+    -DOUT=${PROJECT_BINARY_DIR}/emit_lower_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_lower_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_emit_opt COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=opt 130"
+    -DOUT=${PROJECT_BINARY_DIR}/emit_opt_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_opt_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  # io.rs `raise` and the analyses the lowering starts from (lower.rs's regions, made.rs, alike.rs, own_bits.rs)
+  # on the 1,500 emit-gen programs.
+  add_test(NAME refdiff_emit_io COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=io \"${PROJECT_SOURCE_DIR}/tests/unit/emit_programs_1500.txt\""
+    -DOUT=${PROJECT_BINARY_DIR}/emit_io_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_io_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_emit_analyses COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=analyses \"${PROJECT_SOURCE_DIR}/tests/unit/emit_programs_1500.txt\""
+    -DOUT=${PROJECT_BINARY_DIR}/emit_analyses_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_analyses_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   target_link_libraries(refdiff PRIVATE larp_formats larp_loader larp_game larp_hle larp_gpu larp_shader Zydis)
   # SGD5 + DEFLATE against zlib-rs: the first 300 cases the Rust harness printed.
   add_test(NAME refdiff_sgd5 COMMAND ${CMAKE_COMMAND}
     -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=sgd5
-    "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/formats/sgd5_corpus.bin 300"
+    "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/formats/sgd5_corpus.bin\" 300"
     -DOUT=${PROJECT_BINARY_DIR}/sgd5_out.txt
     -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/formats/sgd5_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  # larp-formats xma.rs as released (06c7b857) on made packet streams (packets without frames, the 0x7fff
+  # sentinel, short lengths, skipped packets, cut buffers; carry/resume): 1,500 cases of `refdiff xma-stream`.
+  add_test(NAME refdiff_xma_stream COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=xma-stream -DARGS=1500
+    -DOUT=${PROJECT_BINARY_DIR}/xma_stream_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/xma_stream_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # console_insn::classify vs larp-loader (iced-x86): 5,000 windows; and the SSE4a/loop math.
   add_test(NAME refdiff_insn COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=insn "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/loader_insn_corpus.bin"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=insn "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/loader_insn_corpus.bin\""
     -DOUT=${PROJECT_BINARY_DIR}/insn_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/loader_insn_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   add_test(NAME refdiff_insn_math COMMAND ${CMAKE_COMMAND}
@@ -398,32 +512,32 @@ if(LARP_TESTS)
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader ir.rs (SSA form and its transforms) vs the Rust on synthetic programs: 2,000 of 20,000.
   add_test(NAME refdiff_ir COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=ir "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt 2000"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=ir "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt\" 2000"
     -DOUT=${PROJECT_BINARY_DIR}/ir_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/ir_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader spill.rs (spilled user-data table) vs the Rust: 1,500 programs of the Rust's `refdiff spill-gen`.
   add_test(NAME refdiff_spill COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=spill "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/spill_programs_1500.txt"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=spill "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/spill_programs_1500.txt\""
     -DOUT=${PROJECT_BINARY_DIR}/spill_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/spill_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader structure.rs (per-lane form, lane booleans) vs the Rust: 1,000 of the 20,000 ir programs,
   # and 1,500 of 3,000 lane-mask programs (the Rust's `refdiff structure-gen`).
   add_test(NAME refdiff_structure COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=structure "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt 1000"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=structure "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt\" 1000"
     -DOUT=${PROJECT_BINARY_DIR}/structure_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/structure_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   add_test(NAME refdiff_structure_masks COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=structure "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/structure_programs_1500.txt"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=structure "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/structure_programs_1500.txt\""
     -DOUT=${PROJECT_BINARY_DIR}/structure_masks_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/structure_masks_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader resource.rs (descriptor and address tracking) vs the Rust: 800 of 20,000 descriptor programs
   # (the Rust's `refdiff resource-gen`), and 600 of the 20,000 ir programs.
   add_test(NAME refdiff_resource COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=resource "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/resource_programs_800.txt"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=resource "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/resource_programs_800.txt\""
     -DOUT=${PROJECT_BINARY_DIR}/resource_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/resource_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   add_test(NAME refdiff_resource_ir COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=resource "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt 600"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=resource "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt\" 600"
     -DOUT=${PROJECT_BINARY_DIR}/resource_ir_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/resource_ir_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader emit/bitcode.rs, container.rs and sampler.rs vs the Rust on synthetic cases: 2,000 of 50,000
@@ -450,7 +564,7 @@ if(LARP_TESTS)
   target_sources(larp_unit PRIVATE tests/unit/shader/emit_wave_test.cpp)
   foreach(module wave counted threading)
     add_test(NAME refdiff_emit_${module} COMMAND ${CMAKE_COMMAND}
-      -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=${module} ${PROJECT_SOURCE_DIR}/tests/unit/emit_programs_1500.txt"
+      -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=${module} \"${PROJECT_SOURCE_DIR}/tests/unit/emit_programs_1500.txt\""
       -DOUT=${PROJECT_BINARY_DIR}/emit_${module}_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_${module}_golden.txt
       -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   endforeach()
@@ -459,18 +573,18 @@ if(LARP_TESTS)
   # `refdiff by-hash-gen`.
   target_sources(larp_unit PRIVATE tests/unit/shader/emit_rules_test.cpp tests/unit/shader/emit_sites_test.cpp)
   add_test(NAME refdiff_emit_by_hash COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=by-hash ${PROJECT_SOURCE_DIR}/tests/unit/by_hash_cases_400.txt"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=by-hash \"${PROJECT_SOURCE_DIR}/tests/unit/by_hash_cases_400.txt\""
     -DOUT=${PROJECT_BINARY_DIR}/emit_by_hash_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_by_hash_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-shader emit/sites.rs's checks and substitution vs the Rust: 1,500 of 80,000 cases of the Rust's
   # `refdiff sites-gen`; and what the checks read of each instruction (ir::operand_reads among it) on 1,500 of
   # the 20,000 ir-gen programs.
   add_test(NAME refdiff_emit_sites COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=sites ${PROJECT_SOURCE_DIR}/tests/unit/sites_cases_1500.txt"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=sites \"${PROJECT_SOURCE_DIR}/tests/unit/sites_cases_1500.txt\""
     -DOUT=${PROJECT_BINARY_DIR}/emit_sites_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_sites_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   add_test(NAME refdiff_emit_reads COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=reads ${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt 1500"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=emit "-DARGS=reads \"${PROJECT_SOURCE_DIR}/tests/unit/ir_programs_20000.txt\" 1500"
     -DOUT=${PROJECT_BINARY_DIR}/emit_reads_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/emit_reads_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # larp-gpu descriptor.rs's record codecs and shape hash vs the Rust: 2,000 of 30,000 cases.
@@ -488,19 +602,50 @@ if(LARP_TESTS)
     -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-leaf -DARGS=2000
     -DOUT=${PROJECT_BINARY_DIR}/gpu_leaf_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_leaf_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  # larp-gpu output_mode.rs, hdr.rs, hud_layout.rs, tdr.rs, nvapi.rs, dof.rs and ownedslab.rs vs the Rust:
+  # 1,000 of 25,000 cases (tools/refdiff_gpu.cpp).
+  target_sources(refdiff PRIVATE tools/refdiff_gpu.cpp)
+  add_test(NAME refdiff_gpu_leaves COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-leaves -DARGS=1000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_leaves_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_leaves_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  # larp-gpu barriers.rs with no host (sides, layouts, brackets, global barriers, title calls read) vs the Rust:
+  # 2,000 of 20,000 cases.
+  add_test(NAME refdiff_gpu_barriers COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-barriers -DARGS=2000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_barriers_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_barriers_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  # larp-gpu descriptor/stage.rs with no host (the index of ranges, the words a record carries, the order of
+  # lists, the log of changes) vs the Rust: 2,000 of 20,000 cases.
+  add_test(NAME refdiff_gpu_stage COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-stage -DARGS=2000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_stage_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_stage_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_gpu_texevents COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-texevents -DARGS=2000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_texevents_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_texevents_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_gpu_shadow COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-shadow -DARGS=2000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_shadow_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_shadow_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
+  add_test(NAME refdiff_gpu_mips COMMAND ${CMAKE_COMMAND}
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=gpu-mips -DARGS=2000
+    -DOUT=${PROJECT_BINARY_DIR}/gpu_mips_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/gpu_mips_golden.txt
+    -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # zlib inflate into a fixed buffer (dstorage's inflate_into) vs zlib-rs: 1,500 of 6,000 cases.
   add_test(NAME refdiff_zlib COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=zlib "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/formats_zlib_corpus.bin"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=zlib "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/formats_zlib_corpus.bin\""
     -DOUT=${PROJECT_BINARY_DIR}/zlib_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/formats_zlib_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # The settings file (larp-hle settings/file.rs) vs the Rust: defaults, every setting, 500 of 3,000 files.
   add_test(NAME refdiff_settings_file COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=settings-file "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/hle_settings_corpus.bin"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=settings-file "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/hle_settings_corpus.bin\""
     -DOUT=${PROJECT_BINARY_DIR}/settings_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/hle_settings_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # crash.rs's clwb_len / clwb_loop / cmp_flags vs the Rust: 3,000 of 80,000 cases.
   add_test(NAME refdiff_crash_pure COMMAND ${CMAKE_COMMAND}
-    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=crash-pure "-DARGS=${PROJECT_SOURCE_DIR}/tests/unit/loader_clwb_corpus.bin"
+    -DREFDIFF=$<TARGET_FILE:refdiff> -DMODE=crash-pure "-DARGS=\"${PROJECT_SOURCE_DIR}/tests/unit/loader_clwb_corpus.bin\""
     -DOUT=${PROJECT_BINARY_DIR}/clwb_out.txt -DGOLDEN=${PROJECT_SOURCE_DIR}/tests/unit/loader_clwb_golden.txt
     -P ${PROJECT_SOURCE_DIR}/cmake/RefdiffGolden.cmake)
   # Every larp-game table and lookup, printed as Rust's {:?} (refdiff-rs game-dump).
@@ -513,3 +658,6 @@ endif()
 
 # The Rust GPU layer behind a C ABI for larp.exe (LARP_RUST_GPU, design/HYBRID.md).
 include(cmake/RustGpu.cmake)
+
+# larp_bench, the micro-benchmarks (built on request only).
+include(cmake/Bench.cmake)

@@ -1,5 +1,7 @@
 #include "imports.h"
 
+#include "menu_host.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -12,6 +14,9 @@
 
 #if defined(LARP_RUST_GPU)
 #include "larp/ffi/gpu_rust.h"
+#if defined(LARP_FLAVOR_AMD)
+#include "larp/ffi/gpu_rust_amd.h"
+#endif
 #include "larp/ffi/gpu_rust_runtime.h"
 #endif
 
@@ -61,11 +66,21 @@ void dlss_not_used(std::string_view reason) {
   larp_rs_dlss_not_used(reinterpret_cast<const uint8_t*>(reason.data()), reason.size());
 }
 
+// dlss::DLSS, FSR, DITTO, and which `larp_rs_upscaler_prepare` readies each.
+struct Upscaler {
+  u32 id;
+  u32 prepare;
+  std::string_view name;
+};
+constexpr Upscaler kUpscalers[] = {{1, 0, "DLSS"}, {2, 1, "FSR"}, {3, 3, "DittoSR"}};
+
 #endif  // LARP_RUST_GPU
 
 }  // namespace
 
 void install_runtime() {
+  // The settings menu over the game: its panel, status lines and the first-person view.
+  install_menu_host();
 #if defined(LARP_RUST_GPU)
   hle::apu::set_decoder(hle::apu::Decoder{
       .create = &opus_create,
@@ -75,6 +90,10 @@ void install_runtime() {
   });
   hle::settings::set_layer(hle::settings::Layer{
       .reflex_set = &larp_rs_reflex_set,
+#if defined(LARP_FLAVOR_AMD)
+      .antilag_set = &larp_rs_antilag_set,
+      .frame_setting_rate = &larp_rs_frame_setting_rate,
+#endif
       .dlssfg_ask = &larp_rs_dlssfg_ask,
       .dlss_ask_upscaler = &larp_rs_dlss_ask_upscaler,
       .dlss_ask_scale = &larp_rs_dlss_ask_scale,
@@ -132,12 +151,25 @@ std::optional<std::string> bvh_builder([[maybe_unused]] const loader::LoadedImag
 std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
                                 [[maybe_unused]] const loader::LoadedImage& image,
                                 [[maybe_unused]] UpscalerMode upscaler_mode,
-                                [[maybe_unused]] CameraSource camera_source) {
+                                [[maybe_unused]] CameraSource camera_source,
+                                [[maybe_unused]] UpscalerMode pick_only) {
 #if defined(LARP_RUST_GPU)
-  if (!larp_rs_dlss_wanted()) return std::nullopt;
   const game::hooks::Hooks* const build = game::hooks::hooks(blake3_hex);
-  if (build == nullptr || !build->upscaler_mode) {
-    dlss_not_used("no hooks for this build (the upscaler's pick)");
+  const bool has_mode = build != nullptr && build->upscaler_mode.has_value();
+  // With no PC upscaler the pick alone is detoured.
+  const auto fall_back = [&] {
+    if (has_mode && pick_only != nullptr) (void)pick_only(image.base(), *build->upscaler_mode);
+  };
+  if (!larp_rs_dlss_wanted()) {
+    fall_back();
+    return std::nullopt;
+  }
+  const auto not_used = [&](std::string_view reason) {
+    imports::dlss_not_used(reason);
+    fall_back();
+  };
+  if (!has_mode) {
+    imports::dlss_not_used("no hooks for this build (the upscaler's pick)");
     return std::nullopt;
   }
   // dlss::create_context, destroy_context, query, dispatch.
@@ -151,21 +183,19 @@ std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
   }};
   for (const auto& import : imports) {
     if (!image.bound_import(kFfxDll, import.first)) {
-      dlss_not_used(std::format("no import {}", import.first));
+      not_used(std::format("no import {}", import.first));
       return std::nullopt;
     }
   }
   // Not in the Rust, whose detour is always there to try: without the
   // pick's detour the FidelityFX path is never taken, so nothing is readied.
   if (upscaler_mode == nullptr) {
-    dlss_not_used("the upscaler pick's detour is not in this build");
+    not_used("the upscaler pick's detour is not in this build");
     return std::nullopt;
   }
-  // Each upscaler readied by itself: one missing leaves the other.
+  // Each upscaler readied by itself: one missing leaves the others.
   bool ready = false;
-  constexpr std::pair<u32, std::string_view> kUpscalers[] = {{1, "DLSS"}, {2, "FSR"}};
-  for (u32 which = 0; which < 2; ++which) {
-    const auto& [upscaler, name] = kUpscalers[which];
+  for (const auto& [upscaler, which, name] : kUpscalers) {
     bool ok = false;
     const std::string line =
         text_from([&](uint8_t* buf, usize cap) { return larp_rs_upscaler_prepare(which, &ok, buf, cap); });
@@ -178,7 +208,7 @@ std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
     }
   }
   if (!ready) {
-    dlss_not_used("neither DLSS nor FSR is there");
+    not_used("neither DLSS, FSR nor DittoSR is there");
     return std::nullopt;
   }
   // The imports first: only the FidelityFX path calls them, and it is not
@@ -192,8 +222,8 @@ std::optional<std::string> dlss([[maybe_unused]] std::string_view blake3_hex,
   if (upscaler_mode(image.base(), *build->upscaler_mode)) {
     // Frame generation goes by the upscaler dispatch's inputs.
     if (camera_source != nullptr) (void)camera_source(blake3_hex, image.base());
-    // Each generator's answer: DLSS's where Streamline is set up, AMD's
-    // where its runtime loads.
+    // Each generator's answer: NGX's where DLSS's prepare made it ready,
+    // AMD's where its runtime loads.
     const std::string lines = text_from([](uint8_t* buf, usize cap) { return larp_rs_dlssfg_prepare(buf, cap); });
     for (usize at = 0; at <= lines.size();) {
       const usize end = std::min(lines.find('\n', at), lines.size());

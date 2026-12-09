@@ -24,7 +24,7 @@ TEST(tls_patch_rewrites_gs_loads_but_not_rsp) {
   const u8 other[] = {0x65, 0x49, 0x8B, 0x04, 0x25, 0x58, 0, 0, 0, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x60, 0, 0, 0};
   code.insert(code.end(), other, other + sizeof other);
   const uptr at = 0x1'4000'1000, thunks = 0x1'4100'0000;
-  CHECK(tls::patch(code, at, thunks) == 15);  // RSP (4) is left alone
+  CHECK(tls::patch(code, at, thunks) == usize{15});  // RSP (4) is left alone
   for (u8 reg = 0; reg < 16; ++reg) {
     const u8* c = code.data() + reg * 10;
     if (reg == 4) {
@@ -127,4 +127,59 @@ TEST(relocate_move_data_reaims_every_reference) {
   }
   FreeLibrary(h);
   fs::remove(copy, ec);
+}
+
+// larp-loader tls.rs tests at 06c7b857: a thunk out of rel32 reach is an
+// error, and nothing of that site is written.
+TEST(tls_patch_bails_without_writing_when_thunk_out_of_reach) {
+  std::vector<u8> code(16, 0xCC);
+  const u8 load[9] = {0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0, 0, 0};
+  std::memcpy(code.data(), load, 9);
+  const std::vector<u8> before = code;
+  const uptr at = 0x0000'7FF6'8000'0000;
+  const auto out_of_reach = tls::patch(code, at, 0x0000'01A0'0000'0000);  // |rel| > 2^31
+  REQUIRE(!out_of_reach.has_value());
+  CHECK(out_of_reach.error().code == Errc::OutOfRange);
+  CHECK(code == before);
+
+  const uptr thunks = 0x0000'7FF6'9000'0000;
+  const auto in_reach = tls::patch(code, at, thunks);
+  REQUIRE(in_reach.has_value());
+  CHECK(*in_reach == 1);
+  CHECK(code[0] == 0xE8);
+  const i32 rel = static_cast<i32>(static_cast<i64>(thunks) - static_cast<i64>(at + 5));
+  CHECK(std::memcmp(code.data() + 1, &rel, 4) == 0);
+  const u8 nop4[4] = {0x0F, 0x1F, 0x40, 0x00};
+  CHECK(std::memcmp(code.data() + 5, nop4, 4) == 0);
+}
+
+// larp-loader relocate.rs test at 06c7b857: a relocation block whose size
+// runs past the directory is not walked. The block names page 0x2000, so the
+// entry an unbounded walk reads at the directory's end is a pointer slot in
+// the moved range, whose value points into the range: a false Pointer error.
+TEST(relocate_search_stops_at_the_relocation_directory_end) {
+  std::vector<u8> bytes(0x3000, 0);
+  auto put16 = [&](usize at, u16 v) { std::memcpy(bytes.data() + at, &v, 2); };
+  auto put32 = [&](usize at, u32 v) { std::memcpy(bytes.data() + at, &v, 4); };
+  bytes[0] = 'M';
+  bytes[1] = 'Z';
+  const usize pe = 0x80;
+  put32(0x3C, static_cast<u32>(pe));
+  std::memcpy(bytes.data() + pe, "PE\0\0", 4);
+  put16(pe + 6, 1);     // sections
+  put16(pe + 20, 112);  // optional header size
+  const usize optional = pe + 24;
+  put16(optional, 0x20B);
+  const usize d = optional + 112 + 8 * 5;
+  put32(d, 0x1000);       // relocation directory
+  put32(d + 4, 8);        // its size
+  put32(0x1000, 0x2000);  // block page
+  put32(0x1004, 4096);    // block size: past the directory
+  put16(0x1008, 0xA000);  // a DIR64 entry behind the directory
+  const uptr base = reinterpret_cast<uptr>(bytes.data());
+  const u64 pointer = base + 0x2000;
+  std::memcpy(bytes.data() + 0x2000, &pointer, 8);
+  const relocate::Moved moved{0x2000, 0x100, 0x100, 0};
+  const auto found = relocate::search(base, std::span(&moved, 1));
+  CHECK(found.has_value());
 }

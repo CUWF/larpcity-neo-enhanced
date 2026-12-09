@@ -46,9 +46,18 @@ std::optional<usize> file_header_offset(std::span<const u8> d) {
 std::optional<usize> data_directory_offset(std::span<const u8> d, usize index) {
   auto opt = optional_header_offset(d);
   if (!opt) return std::nullopt;
+  // SizeOfOptionalHeader (u16 at 16 of the file header): the entry has to lie
+  // inside the optional header and inside the file.
+  const usize file = *opt - kFileHeaderSize;
+  if (file + 18 < file || file + 18 > d.size()) return std::nullopt;
+  const usize size_of_opt = usize{d[file + 16]} | usize{d[file + 17]} << 8;
   auto count = read_u32(d, *opt + kOptNumberOfRvaAndSizes);
   if (!count || index >= *count) return std::nullopt;
-  return *opt + kOptDataDirectory + index * kDataDirectorySize;
+  const usize rel = kOptDataDirectory + index * kDataDirectorySize;
+  if (rel + kDataDirectorySize > size_of_opt) return std::nullopt;
+  const usize at = *opt + rel;
+  if (at + kDataDirectorySize > d.size()) return std::nullopt;
+  return at;
 }
 
 Result<void> write(std::vector<u8>& b, usize at, const void* v, usize n) {

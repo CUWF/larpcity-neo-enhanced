@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <mutex>
 #include <system_error>
 
@@ -218,7 +219,8 @@ int hex_digit(char c) noexcept {
 // A committed version of a container.
 struct Version {
   Path dir;
-  u64 number = 0;
+  // Includes occupied newer numbers whose version could not be read.
+  u64 highest = 0;
   std::string name;
   std::string display;
   // Blob names; blob `i` is the file `i`.
@@ -246,38 +248,85 @@ struct Version {
 
 using Current = std::expected<std::optional<Version>, std::error_code>;
 
-// The container's newest committed version, if any. Removes what a crash
-// left: unfinished versions and older ones.
+// `v<number>` as a version's number: decimal, no leading zero.
+std::optional<u64> version_number(std::string_view name) {
+  if (!name.starts_with('v')) return std::nullopt;
+  const std::string_view digits = name.substr(1);
+  if (digits.empty() || digits.front() == '0') return std::nullopt;
+  u64 value = 0;
+  for (const char c : digits) {
+    if (c < '0' || c > '9') return std::nullopt;
+    const u64 digit = static_cast<u64>(c - '0');
+    if (value > (~u64{0} - digit) / 10) return std::nullopt;
+    value = value * 10 + digit;
+  }
+  return value;
+}
+
+bool same_ascii_case(std::wstring_view a, std::wstring_view b) noexcept {
+  const auto lower = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c + 32) : c; };
+  return a.size() == b.size() &&
+         std::equal(a.begin(), a.end(), b.begin(), [&](wchar_t x, wchar_t y) { return lower(x) == lower(y); });
+}
+
+// The container's newest complete committed version, if any. The recovery
+// rule: a readable version is established before any older one is pruned. A
+// broken newer directory keeps its number, not its priority. Removes what a
+// crash left: unfinished versions, and versions older than the one found.
 Current current(const Path& dir) {
   std::vector<Path> entries;
   if (const std::error_code ec = list(dir, entries)) return std::unexpected(ec);
   std::vector<u64> committed;
+  u64 highest = 0;
   for (const Path& entry : entries) {
     const std::string file = lossy(entry.filename().native());
-    if (file.ends_with(".new")) {
-      if (const std::error_code ec = remove_dir_all(entry)) return std::unexpected(ec);
-    } else if (file.starts_with('v')) {
-      if (const auto n = parse_u64(std::string_view(file).substr(1))) committed.push_back(*n);
+    if (const std::optional<u64> n = version_number(file)) {
+      highest = std::max(highest, *n);
+      std::error_code ec;
+      const fs::file_status status = fs::symlink_status(entry, ec);
+      if (ec) return std::unexpected(ec);
+      if (status.type() == fs::file_type::directory) committed.push_back(*n);
+    } else if (file.ends_with(".new") && version_number(std::string_view(file).substr(0, file.size() - 4))) {
+      (void)remove_dir_all(entry);
     }
   }
-  std::sort(committed.begin(), committed.end());
-  if (committed.empty()) return std::optional<Version>();
-  const u64 number = committed.back();
-  for (usize i = 0; i + 1 < committed.size(); ++i) {
-    if (const std::error_code ec = remove_dir_all(dir / std::format("v{}", committed[i]))) return std::unexpected(ec);
+  std::sort(committed.begin(), committed.end(), std::greater<u64>());
+  for (usize i = 0; i < committed.size(); ++i) {
+    Version version;
+    version.dir = dir / std::format("v{}", committed[i]);
+    version.highest = highest;
+    const auto bytes = read_file(version.dir / kManifest);
+    if (!bytes) {
+      if (is_not_found(bytes.error())) continue;
+      return std::unexpected(bytes.error());
+    }
+    auto names = detail::parse_manifest(*bytes);
+    if (!names) continue;
+    version.name = std::move((*names)[0]);
+    version.display = std::move((*names)[1]);
+    version.blobs.assign(std::make_move_iterator(names->begin() + 2), std::make_move_iterator(names->end()));
+    // Another container's version in this folder is not this one's.
+    const Path expected = detail::container_dir(Path(), version.name);
+    if (!dir.has_filename() || !same_ascii_case(dir.filename().native(), expected.filename().native())) continue;
+    bool complete = true;
+    for (usize b = 0; b < version.blobs.size(); ++b) {
+      std::error_code ec;
+      const fs::file_status status = fs::status(version.blob(b), ec);
+      if (status.type() == fs::file_type::not_found) {
+        complete = false;
+      } else if (ec) {
+        return std::unexpected(ec);
+      } else {
+        complete = complete && status.type() == fs::file_type::regular;
+      }
+    }
+    if (!complete) continue;
+    for (usize old = i + 1; old < committed.size(); ++old) (void)remove_dir_all(dir / std::format("v{}", committed[old]));
+    return std::optional<Version>(std::move(version));
   }
-  Version version;
-  version.dir = dir / std::format("v{}", number);
-  version.number = number;
-  const auto bytes = read_file(version.dir / kManifest);
-  if (!bytes) return std::unexpected(bytes.error());
-  auto names = detail::parse_manifest(*bytes);
-  // "bad save manifest"
-  if (!names) return std::unexpected(std::make_error_code(std::errc::illegal_byte_sequence));
-  version.name = std::move((*names)[0]);
-  version.display = std::move((*names)[1]);
-  version.blobs.assign(std::make_move_iterator(names->begin() + 2), std::make_move_iterator(names->end()));
-  return std::optional<Version>(std::move(version));
+  if (highest == 0) return std::optional<Version>();
+  // "no complete committed save version"
+  return std::unexpected(std::make_error_code(std::errc::illegal_byte_sequence));
 }
 
 // The version of container `name` in `dir`; none for a missing container or
@@ -343,10 +392,22 @@ std::optional<Path> migrate(const Path& root, const std::string& name, const Pat
   if (!existing) return std::nullopt;
   const bool done = existing->has_value();  // a crash after the commit
   if (!done) {
+    // Every blob is read or nothing is moved: a blob left out here would be
+    // deleted with the old folder below, now or at a later open. What cannot
+    // be read now (another program holds it) stays where it is.
+    const auto refused = [&name](const Path& what, const std::error_code& ec) -> std::optional<Path> {
+      LARP_LOG(Warn, "hle", "game save: not moved to the versioned layout yet", log_arg("container", name),
+               log_arg("file", lossy(what.native())), log_arg("e", ec.message()));
+      return std::nullopt;
+    };
     std::string display;
     if (const auto bytes = read_file(old / L".display")) {
       const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-      if (valid_utf8(text)) display = text;
+      // "stream did not contain valid UTF-8"
+      if (!valid_utf8(text)) return refused(old / L".display", std::make_error_code(std::errc::illegal_byte_sequence));
+      display = text;
+    } else if (!is_not_found(bytes.error())) {
+      return refused(old / L".display", bytes.error());
     }
     std::vector<Path> entries;
     if (list(old, entries)) return std::nullopt;
@@ -356,8 +417,10 @@ std::optional<Path> migrate(const Path& root, const std::string& name, const Pat
       if (!file) continue;
       auto blob = detail::decode(*file);
       if (!blob) continue;
+      std::error_code ec;
+      if (fs::symlink_status(entry, ec).type() == fs::file_type::directory) continue;
       auto data = read_file(entry);
-      if (!data) continue;
+      if (!data) return refused(entry, data.error());
       blobs.emplace_back(std::move(*blob), std::move(*data));
     }
     std::sort(blobs.begin(), blobs.end());
@@ -395,6 +458,9 @@ std::vector<std::pair<std::string, Path>> containers(const Path& root) {
     if (a.first != b.first) return a.first < b.first;
     return a.second.compare(b.second) < 0;
   });
+  // A crash after the move's commit and before the old folder went leaves
+  // both: the container is still one.
+  out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
 }
 
@@ -892,7 +958,8 @@ Hresult Update::submit() const {
   } else if (cur) {
     shown = cur->display;
   }
-  const u64 number = cur ? cur->number + 1 : 1;
+  if (cur && cur->highest == ~u64{0}) return kNoAccess;
+  const u64 number = cur ? cur->highest + 1 : 1;
   if (const std::error_code ec = commit(dir, number, name, shown, blobs)) return io_error(dir, ec);
   // The old version is garbage now; a crash here leaves it for later.
   if (cur) {

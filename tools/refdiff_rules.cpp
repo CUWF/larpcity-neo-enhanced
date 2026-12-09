@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "larp/core/hash.h"
 #include "larp/shader/dxbc.h"
 #include "larp/shader/emit/by_hash.h"
 #include "larp/shader/emit/emit.h"
@@ -98,7 +99,9 @@ const char* rule_text(std::optional<bh::Rule> r) {
 std::string lowering_text(const bh::Lowering& l) {
   return fmt("%d%d%d%d%d%d%d/", l.alike, l.halves, l.batch, l.counted, l.chosen_samplers, l.ordered_views,
              l.exchanged_adds) +
-         (l.own_barriers ? std::to_string(*l.own_barriers) : std::string("-"));
+         (l.own_barriers ? std::to_string(*l.own_barriers) : std::string("-")) +
+         (l.uint_buffer ? fmt("/%u.%u", static_cast<unsigned>(l.uint_buffer->first), l.uint_buffer->second)
+                        : std::string("/-"));
 }
 
 std::string by_hash_text(u64 hash, const bh::Rules& rules, std::optional<bh::Rule> rule, const bh::Lowering& l, bool idle,
@@ -533,9 +536,97 @@ int reads_run(const char* path, u64 limit) {
     std::printf("%llu %s\n", static_cast<unsigned long long>(c), text.c_str());
   });
 }
+
+std::vector<u8> file_bytes(const std::string& path, bool* ok) {
+  std::vector<u8> out;
+  std::FILE* f = std::fopen(path.c_str(), "rb");
+  if (f == nullptr) {
+    *ok = false;
+    return out;
+  }
+  u8 buf[1 << 16];
+  for (usize n; (n = std::fread(buf, 1, sizeof buf, f)) != 0;) out.insert(out.end(), buf, buf + n);
+  std::fclose(f);
+  return out;
+}
+
+std::string hex_of(std::span<const u8> b) {
+  std::string out;
+  for (const u8 x : b) out += fmt("%02x", x);
+  return out;
+}
+
+// `refdiff emit key <spec>`: the names of a container's two entries in the
+// Rust's shader cache (larp-gpu shader_cache.rs: `build`, `cached`), from the
+// Rust's own sources, to hold against the files a released build wrote. The
+// spec's lines: the container's file, the view heap's null slot, the end of
+// the title's slots, the host's widest wave, the package version, then the
+// files of `larp_shader::sources()` in its order and shader_cache.rs last.
+// The switches, the loop limit and LARP_SHADER_OPT are this process's.
+int key_run(const char* spec) {
+  bool ok = true;
+  const std::vector<u8> text = file_bytes(spec, &ok);
+  if (!ok) return 2;
+  std::vector<std::string> lines;
+  std::string line;
+  for (const u8 c : text) {
+    if (c == '\n') {
+      if (!line.empty()) lines.push_back(line);
+      line.clear();
+    } else if (c != '\r') {
+      line += static_cast<char>(c);
+    }
+  }
+  if (!line.empty()) lines.push_back(line);
+  if (lines.size() < 6) return 2;
+  const std::vector<u8> container = file_bytes(lines[0], &ok);
+  const u32 heap = static_cast<u32>(std::strtoul(lines[1].c_str(), nullptr, 10));
+  const u32 title = static_cast<u32>(std::strtoul(lines[2].c_str(), nullptr, 10));
+  em::set_host_max_wave(static_cast<u32>(std::strtoul(lines[3].c_str(), nullptr, 10)));
+  Blake3 build;
+  for (usize i = 5; i < lines.size(); ++i) {
+    const std::vector<u8> source = file_bytes(lines[i], &ok);
+    build.pod(static_cast<u64>(source.size()));
+    build.update(source);
+  }
+  if (!ok) return 2;
+  build.update(lines[4].data(), lines[4].size());
+  build.pod(em::loop_limit());
+  build.pod(heap);
+  build.pod(title);
+  build.pod(static_cast<u8>(em::host_uses_wave32()));
+  for (const std::string_view name : larp::shader::kSwitches) {
+    build.update(name.data(), name.size());
+    build.update("=", 1);
+    if (const char* value = std::getenv(std::string(name).c_str())) build.update(value, std::strlen(value));
+    build.pod(u8{0});
+  }
+  build.pod(em::shader_opt());
+  const std::array<u8, 32> id = build.finish256();
+  const std::array<u8, 32> rules = bh::rules_for(container);
+  const bool diagnostics = em::differs_by_diagnostics(container);
+  std::printf("build %s\nrules %s\nwave32 %d diagnostics %d\n", hex_of(id).c_str(), hex_of(rules).c_str(),
+              em::host_uses_wave32(), diagnostics);
+  for (const std::string_view name : {std::string_view("shader.dxil"), std::string_view("shader-quad-mask.dxil")}) {
+    // larp-pipeline CacheKey: id, 0, version (2), input.
+    Blake3 key;
+    key.update(name.data(), name.size());
+    key.pod(u8{0});
+    key.pod(u32{2});
+    key.update(id);
+    key.pod(static_cast<u8>(em::host_uses_wave32()));
+    key.pod(static_cast<u8>(diagnostics));
+    key.update(rules);
+    key.update(container);
+    const std::string h = hex_of(key.finish256());
+    std::printf("%s %s/%s\n", std::string(name).c_str(), h.substr(0, 2).c_str(), h.substr(2).c_str());
+  }
+  return 0;
+}
 }  // namespace
 
 int rules_run(const char* what, const char* path, u64 limit) {
+  if (std::strcmp(what, "key") == 0) return key_run(path);
   if (std::strcmp(what, "sites") == 0) return sites_run(path, limit);
   if (std::strcmp(what, "reads") == 0) return reads_run(path, limit);
   return run(path, limit);

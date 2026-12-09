@@ -48,8 +48,8 @@
 // ramp's sampler stands, and the two calls in it that name texture memory
 // call this module (ramp_address, ramp_layout). One reader takes no plain
 // image: `tex_rows_u32_read_from_memory_q` reads the texture's memory
-// itself, linearly, and is given the memory's start as it was placed,
-// rebuilt by the layer (rows_from_memory). A view of any texture whose
+// itself, linearly, and is given the memory's start as it was placed
+// (rows_from_memory). A view of any texture whose
 // address is a handle is the layer's view of the handle, with a resource
 // object or without one (placed_view).
 //
@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -73,6 +74,8 @@
 #include <optional>
 #include <shared_mutex>
 #include <span>
+#include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -388,6 +391,11 @@ void warn(Warn kind, std::format_string<A...> fmt, A&&... a) {
   say(Level::Error, "mips: the title's branch at {:#x} was reached ({}), which is not transcribed; stopping", address,
       what);
   log_flush();
+#if defined(LARP_FLAVOR_AMD)
+  // The AMD line's mips.rs: reached after a lost device too (a level that could not be read back), so the
+  // submitting thread gets the time to log the removal (device-removed data) and end the run itself.
+  std::this_thread::sleep_for(std::chrono::seconds(5));
+#endif
   std::abort();
 }
 
@@ -1510,6 +1518,8 @@ u64 init_loaded(u64 texture, u64 map) {
     loaded.desc = desc.words14();
     loaded.memory = static_cast<uptr>(memory);
     loaded.size = size;
+    const auto [rows, words] = detail::row_dimensions(get<u16>(tex + 0x38));
+    loaded.row_prefix_len = static_cast<usize>(rows) * words * 4;
     handle = layer().hand_out_loaded(loaded);
   }
   // placement {0, 0, memory, count * stride}, dword +32 and byte +36 0.
@@ -1936,11 +1946,16 @@ u64 ramp_layout(u64 block) {
 // The value that ends a row before its length (0x14404D959).
 constexpr u32 kRowEnd = 0xFFFF'BBFF;
 
-// The first `len` bytes of loaded handle `handle`'s memory as placed, kept.
-// A texture the layer cannot give them for (one with a resource object,
-// whose content the title's lists may have changed) is said by the layer and
-// the title is stopped here.
+// The original row bytes while the texture has never shown a resource
+// object (the layer kept them at the hand-out); otherwise the layer's
+// rebuilding of the memory's start, kept by handle. A texture the layer can
+// give neither for is said by the layer and the title is stopped here.
 std::shared_ptr<const std::vector<u8>> rows_memory(u64 handle, usize len) {
+  if (layer().placed_row_prefix != nullptr) {
+    Bytes prefix;
+    if (layer().placed_row_prefix(handle, len, &prefix))
+      return std::make_shared<const std::vector<u8>>(prefix.at, prefix.at + prefix.len);
+  }
   LoadedKept& k = loaded_kept();
   {
     std::shared_lock lock(k.rows_mu);
@@ -1963,9 +1978,8 @@ std::shared_ptr<const std::vector<u8>> rows_memory(u64 handle, usize len) {
 // of its own. The title reads them at the address in the texture's memory
 // field (+0x18), linearly, with no layout object: `width >> (8 - (width &
 // 7))` rows of `0x100 >> (width & 7)` dwords, each up to the first kRowEnd.
-// A loaded texture's field holds a handle, and the bytes are the layer's
-// rebuilding of the memory's start as it was placed (kept by handle); any
-// other texture is read where its memory is, as the title does. (A tracked
+// A loaded texture's field holds a handle, whose placed bytes rows_memory
+// supplies; any other texture is read where its memory is, as the title does. (A tracked
 // texture's field is 0 on the console too, and the title passes over it.)
 void rows_from_memory(u64 object) {
   LARP_FIRST_CALL("rows_from_memory");
@@ -1998,19 +2012,18 @@ void rows_from_memory(u64 object) {
   // texture's, memory, and a width that gives a row.
   const u64 default_view = get<u64>(t.g(t.m.globals.default_view));
   uptr tex = 0;
-  u32 width = 0;
+  u32 rows = 0;
+  u32 row_len = 0;
   for (;;) {
     tex = get<uptr>(list);
     if (tex == 0) return;
     list += 8;
     if (get<u64>(tex + 0x28) != default_view && get<u64>(tex + 0x18) != 0) {
-      width = get<u16>(tex + 0x38);
-      if ((width >> (8 - (width & 7))) != 0) break;
+      std::tie(rows, row_len) = detail::row_dimensions(get<u16>(tex + 0x38));
+      if (rows != 0) break;
     }
   }
   // 0x14404D87B
-  const u32 rows = width >> (8 - (width & 7));
-  const u32 row_len = 0x100u >> (width & 7);
   if (get<u32>(o + 0x20) < rows) {
     // 0x14404D89A: room for the rows.
     const u64 room = t.call2(c.alloc_aligned, 8, static_cast<u64>(rows << 4));
@@ -2247,6 +2260,8 @@ void set_for_test(const Mips* table, uptr base, const Layer* l) noexcept {
   g_base = base;
   g_layer = l;
 }
+
+std::vector<u8> rows_memory_for_test(u64 handle, usize len) { return *rows_memory(handle, len); }
 
 Replacements replacements() noexcept {
   return {.residency_update = &residency_update,

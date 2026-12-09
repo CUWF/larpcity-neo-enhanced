@@ -58,6 +58,9 @@ struct Loaded {
   // The texture's bytes in title memory, whole there, and their size.
   uptr memory = 0;
   u64 size = 0;
+  // The start of those bytes the layer keeps as placed, for the title's row
+  // reader (`placed_row_prefix`).
+  usize row_prefix_len = 0;
 };
 
 // Bytes of the layer's, kept until this goes: a plain image of a texture's
@@ -118,6 +121,10 @@ struct Layer {
   bool (*level_image)(u64 handle, u32 level, Bytes* out);
   // The first `len` bytes of a loaded handle's memory as placed; false for none.
   bool (*memory_start)(u64 handle, usize len, Bytes* out);
+  // The first `len` bytes (fewer where the texture is smaller) kept at the
+  // hand-out, while the texture has never shown a resource object; false
+  // for none. May be null (a layer that keeps none).
+  bool (*placed_row_prefix)(u64 handle, usize len, Bytes* out) = nullptr;
   // Diagnostics only (the mip events' record); may be null.
   void (*swapped)(uptr texinfo, u8 wanted);
 };

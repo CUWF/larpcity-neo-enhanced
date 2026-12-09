@@ -37,33 +37,6 @@ const void* const kQueryCall = &kCalls[1];
 const void* const kLicenseCall = &kCalls[2];
 const void* const kGameLicense = &kCalls[3];
 
-constexpr char upper(char c) noexcept { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; }
-
-bool same_id(std::string_view a, std::string_view b) noexcept {
-  return a.size() == b.size() &&
-         std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return upper(x) == upper(y); });
-}
-
-// The variable as UTF-8; empty if unset (or not Unicode).
-std::string environment(const wchar_t* name) {
-  std::wstring wide(256, L'\0');
-  for (;;) {
-    const DWORD n = ::GetEnvironmentVariableW(name, wide.data(), static_cast<DWORD>(wide.size()));
-    if (n == 0) return {};
-    if (n < wide.size()) {
-      wide.resize(n);
-      break;
-    }
-    wide.resize(n);
-  }
-  const int size = static_cast<int>(wide.size());
-  const int n = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size, nullptr, 0, nullptr, nullptr);
-  if (n <= 0) return {};
-  std::string out(static_cast<usize>(n), '\0');
-  ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), size, out.data(), n, nullptr, nullptr);
-  return out;
-}
-
 Hresult offline(AsyncBlock* block, std::string_view what) {
   LARP_LOG(Debug, "hle", "store call: offline", log_arg("what", what));
   return xasync::finished(block, kFailed, kNetworkError);
@@ -104,24 +77,11 @@ Hresult license_for_package_async(const Object*, Handle, const char* package, As
   return license_for(ours, block);
 }
 
-// A durable's licence is valid if the user owns it (owned_ids). Every id
-// asked is said once, with the answer, so the ids a title asks for can be
-// read from the log.
+// The user owns no durables: their licences are not valid.
 Hresult license_for_durables_async(const Object*, Handle, const char* store_id, AsyncBlock* block) {
-  const std::string id = xgameruntime::text(store_id).value_or(std::string());
-  const std::vector<std::string>& ids = detail::owned_ids();
-  const bool owned = std::any_of(ids.begin(), ids.end(), [&id](const std::string& o) { return same_id(o, id); });
-  static std::mutex said_lock;
-  static std::vector<std::string> said;
-  {
-    const std::lock_guard guard(said_lock);
-    if (std::none_of(said.begin(), said.end(), [&id](const std::string& s) { return same_id(s, id); })) {
-      said.push_back(id);
-      LARP_LOG_RATE(Info, 20, 5, "hle", "store: durable licence asked", log_arg("store_id", id),
-                    log_arg("owned", owned));
-    }
-  }
-  return license_for(owned, block);
+  LARP_LOG(Debug, "hle", "store: durable not owned",
+           log_arg("store_id", xgameruntime::text(store_id).value_or(std::string())));
+  return license_for(false, block);
 }
 Hresult license_result(const Object*, AsyncBlock* block, Handle* out) {
   return xasync::result(block, kLicenseCall, out);
@@ -295,41 +255,6 @@ GameLicense game_license() {
 
 const void* valid_license() noexcept { return kValid; }
 const void* invalid_license() noexcept { return kInvalid; }
-
-std::vector<std::string> parse_owned(std::string_view text) {
-  constexpr std::string_view kSpace = " \t\n\v\f\r";
-  std::vector<std::string> out;
-  for (usize at = 0; at <= text.size();) {
-    usize end = text.find(',', at);
-    if (end == std::string_view::npos) end = text.size();
-    std::string_view part = text.substr(at, end - at);
-    const usize first = part.find_first_not_of(kSpace);
-    if (first != std::string_view::npos) {
-      part = part.substr(first, part.find_last_not_of(kSpace) - first + 1);
-      std::string id(part);
-      std::transform(id.begin(), id.end(), id.begin(), upper);
-      out.push_back(std::move(id));
-    }
-    at = end + 1;
-  }
-  return out;
-}
-
-// Only durables named here get a valid licence; nothing is granted by
-// pattern or to every id asked.
-const std::vector<std::string>& owned_ids() {
-  static const std::vector<std::string> owned = []() {
-    std::vector<std::string> ids = parse_owned(environment(L"LARP_OWNED"));
-    std::string shown;
-    for (const std::string& id : ids) {
-      if (!shown.empty()) shown += ',';
-      shown += id;
-    }
-    LARP_LOG(Info, "hle", "store: add-ons the user owns (LARP_OWNED)", log_arg("owned", shown));
-    return ids;
-  }();
-  return owned;
-}
 
 }  // namespace detail
 

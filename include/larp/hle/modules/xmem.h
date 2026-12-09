@@ -10,7 +10,10 @@
 // `mapping_call`s) are not ported: release no-ops in the Rust.
 #pragma once
 
+#include <functional>
 #include <map>
+#include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -89,7 +92,69 @@ bool mapped_pages_c(uptr from, uptr to, void* ctx, void (*push)(void* ctx, uptr 
 
 [[nodiscard]] HleModule module();
 
+// `LARP_TITLE_MEMORY=title`: tell the title its own memory as what it uses
+// (its reservations' committed pages, its default-allocator blocks and its
+// physical pages). Otherwise (`process`, the default) all the process has
+// committed. Read once.
+[[nodiscard]] bool report_title_memory();
+// The title's releases of memory (`VirtualFree` of kernel32, kernelbase and
+// the memory API set), to forget its reservations as they go. Listed only
+// when the title is told its own memory (modules::all).
+[[nodiscard]] HleModule release_module();
+// Reserves a 512 MiB (else 384, else 256) virtual-only cushion below 4 GiB
+// before the host device is created, so the host driver cannot use up the
+// low 4 GiB before the title's 32-bit XMemVirtualAlloc runs. Released when
+// such an allocation needs the space.
+void reserve_low4g_cushion();
+
 namespace detail {
+
+// A reservation of the title's: its size, and a number of its own, so the
+// one at a base can be told from one made there later.
+struct Reservation {
+  usize size = 0;
+  u64 id = 0;
+  bool operator==(const Reservation&) const = default;
+};
+// What the host says of the region at an address (of MEMORY_BASIC_INFORMATION).
+struct Region {
+  usize base = 0;
+  usize allocation_base = 0;
+  usize size = 0;
+  u32 state = 0;
+  u32 type = 0;
+};
+// Reservations are recorded and their releases watched only when the title
+// is told its own memory; tests turn it on.
+void set_tracking_for_tests(bool on) noexcept;
+void record_reservation(usize base, usize size);
+[[nodiscard]] std::optional<Reservation> reservation_at(usize base);
+void forget_reservation_for_tests(usize base);
+// Whether an XMemVirtualAlloc of `kind` (as made on the host) makes a
+// reservation to record: a new one, not a placeholder.
+[[nodiscard]] bool records(u32 kind) noexcept;
+// Releases the reservation at `base` with `free`, and if it succeeded
+// forgets the entry read before the release (one recorded since stays).
+bool release_reservation(usize base, const std::function<bool()>& free);
+// The committed private bytes of `reservations` (base to size); one found
+// released is dropped and counts nothing. No value when a query failed
+// partway (nothing answered, or a region of no size).
+[[nodiscard]] std::optional<usize> committed_private_with(std::map<usize, usize>& reservations,
+                                                          const std::function<std::optional<Region>(usize)>& query);
+[[nodiscard]] std::optional<usize> committed_private(std::map<usize, usize>& reservations);
+// Forgets the reservations of `recorded` (a copy) that the walk dropped
+// from `walked`, each only if it is still the one copied.
+void forget_walked_out(const std::vector<std::pair<usize, Reservation>>& recorded, const std::map<usize, usize>& walked);
+// What a value of LARP_TITLE_MEMORY asks: true for `title`, false for
+// `process` or none, nothing for anything else.
+[[nodiscard]] std::optional<bool> title_mode(std::optional<std::string_view> value);
+// What the title is told it uses: its own memory when it is told that and
+// there is a figure, otherwise what the process has committed.
+[[nodiscard]] usize told(std::optional<usize> own, usize process, bool title) noexcept;
+[[nodiscard]] usize heap_bytes() noexcept;
+[[nodiscard]] usize physical_bytes() noexcept;
+// The title's `VirtualFree` (release_module).
+i32 title_virtual_free(void* address, usize size, u32 kind);
 
 // The addresses XMem `flags` allow, first and last.
 [[nodiscard]] std::pair<usize, usize> address_range(u64 flags) noexcept;
@@ -101,6 +166,9 @@ namespace detail {
 struct Placeholders {
   std::map<usize, usize> known;
   [[nodiscard]] bool exact(usize base, usize len) const;
+  // Whether a placeholder is known to start, or to end, at `at`.
+  [[nodiscard]] bool starts(usize at) const;
+  [[nodiscard]] bool ends(usize at) const;
   void forget(usize base, usize len);
   void one(usize base, usize len);
   void split(usize base, usize len);
@@ -110,6 +178,11 @@ struct Placeholders {
 // physical page it shows as (section, place). False, with nothing listed,
 // while a mapping call holds the table.
 [[nodiscard]] bool mapped_pages(usize from, usize to, std::vector<std::pair<usize, std::pair<usize, usize>>>& out);
+
+// The join of the placeholders under `[base, base + len)` with the beliefs
+// `known`: as the mapping does it (`spare`: ends known to be placeholder
+// ends are not split out first), or with both ends split out every time.
+bool join_for_tests(Placeholders& known, usize base, usize len, bool spare);
 
 }  // namespace detail
 

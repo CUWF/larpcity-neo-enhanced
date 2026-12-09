@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "larp/loader/console_insn.h"
+#include "larp/loader/stacks.h"
 #include "larp/loader/tls.h"
 
 namespace larp::crash {
@@ -231,40 +232,54 @@ constexpr uptr kCppMagic = 0x19930520;
 
 // What a C++ throw threw: the decorated name of its type, then its value
 // where that names the cause (an integer, e.g. an HRESULT; a standard
-// exception's message). `p` are the parameters of a live MSVC throw.
-std::string thrown(const ULONG_PTR* p) {
+// exception's message). `p` are the parameters of a live MSVC throw; nullopt
+// where its metadata is missing or its type count is not believable.
+std::optional<std::string> thrown(std::span<const uptr> p) {
+  if (p.size() < 4 || p[0] != kCppMagic || p[2] == 0 || p[3] == 0) return std::nullopt;
+  // A corrupted count must not make the crash handler walk an unbounded
+  // array while the process is already failing.
+  constexpr uptr kMaxCatchableTypes = 64;
   // The throw's ThrowInfo, its RVAs relative to p[3]: catchable type array
   // at +12 (count, then type RVAs), each type's descriptor at +4, whose
-  // decorated name starts at +16; the object is at p[1].
+  // decorated name starts at +16; the object is at p[1]. An RVA of 0 is none.
   const auto rva = [](uptr at) -> uptr {
     u32 v = 0;
     std::memcpy(&v, reinterpret_cast<const void*>(at), sizeof v);
     return v;
   };
-  const uptr types = p[3] + rva(p[2] + 12);
-  const auto name = [&](uptr i) -> std::string_view {
-    const uptr descriptor = p[3] + rva(p[3] + rva(types + 4 + 4 * i) + 4);
-    return reinterpret_cast<const char*>(descriptor + 16);
+  const uptr types_rva = rva(p[2] + 12);
+  if (types_rva == 0) return std::nullopt;
+  const uptr types = p[3] + types_rva;
+  const uptr count = rva(types);
+  if (count == 0 || count > kMaxCatchableTypes) return std::nullopt;
+  const auto name = [&](uptr i) -> std::optional<std::string_view> {
+    const uptr catchable = rva(types + 4 + 4 * i);
+    if (catchable == 0) return std::nullopt;
+    const uptr descriptor = rva(p[3] + catchable + 4);
+    if (descriptor == 0) return std::nullopt;
+    return std::string_view(reinterpret_cast<const char*>(p[3] + descriptor + 16));
   };
-  const std::string_view first = name(0);
+  // The first entry is read only now that the count was checked.
+  const std::optional<std::string_view> first = name(0);
+  if (!first) return std::nullopt;
   std::string value;
   // int, unsigned, long (HRESULT), unsigned long
-  const bool integer = first == ".H" || first == ".I" || first == ".J" || first == ".K";
+  const bool integer = *first == ".H" || *first == ".I" || *first == ".J" || *first == ".K";
   if (integer && p[1] != 0) {
     u32 v = 0;
     std::memcpy(&v, reinterpret_cast<const void*>(p[1]), sizeof v);
     value = std::format(" = {:#010x}", v);
   } else {
     bool standard = false;
-    const uptr count = rva(types);
-    for (uptr i = 0; i < count && !standard; ++i) standard = name(i) == ".?AVexception@std@@";
-    if (standard) {
+    for (uptr i = 0; i < count && !standard; ++i) standard = name(i) == std::string_view(".?AVexception@std@@");
+    if (standard && p[1] != 0) {
       // std::exception keeps its message after the table pointer.
-      const char* message = reinterpret_cast<const char* const*>(p[1])[1];
+      const char* message = nullptr;
+      std::memcpy(&message, reinterpret_cast<const void*>(p[1] + sizeof(uptr)), sizeof message);
       if (message != nullptr) value = std::format(": {}", message);
     }
   }
-  return std::format("{}{}", first, value);
+  return std::format("{}{}", *first, value);
 }
 
 std::optional<std::string> module_of(uptr address) {
@@ -317,9 +332,28 @@ std::string memory_at(uptr address) {
   return protect;
 }
 
+std::string access_violation_detail(const EXCEPTION_RECORD& record) {
+  if (record.NumberParameters < 2) {
+    return std::format(" (access violation details unavailable: {} exception parameter(s))",
+                       static_cast<u32>(record.NumberParameters));
+  }
+  const ULONG_PTR* p = record.ExceptionInformation;
+  const char* kind = p[0] == 0 ? "read" : p[0] == 1 ? "write" : "execute";
+  return std::format(" ({} {:#x}: {})", kind, static_cast<u64>(p[1]), memory_at(p[1]));
+}
+
 // See report_unhandled.
 void report(std::string_view what, const EXCEPTION_POINTERS* info, bool to_file) {
-  // The system passes valid exception pointers.
+  const char* missing = info == nullptr ? "null exception pointers"
+                        : info->ExceptionRecord == nullptr || info->ContextRecord == nullptr
+                            ? "exception record or context is null"
+                            : nullptr;
+  if (missing != nullptr) {
+    const std::string text = std::format("larp: {}: {}\n", what, missing);
+    eprint(text);
+    if (to_file) append_to_log(text);
+    return;
+  }
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   const CONTEXT& context = *info->ContextRecord;
   const DWORD code = record.ExceptionCode;
@@ -327,11 +361,12 @@ void report(std::string_view what, const EXCEPTION_POINTERS* info, bool to_file)
   const ULONG_PTR* p = record.ExceptionInformation;
   std::string detail_text;
   if (code == EXCEPTION_ACCESS_VIOLATION) {
-    const char* kind = p[0] == 0 ? "read" : p[0] == 1 ? "write" : "execute";
-    detail_text = std::format(" ({} {:#x}: {})", kind, static_cast<u64>(p[1]), memory_at(p[1]));
+    detail_text = access_violation_detail(record);
   } else if (code == kCppException && record.NumberParameters >= 4 && p[0] == kCppMagic) {
-    // A live MSVC throw.
-    detail_text = std::format(" (C++ {} thrown)", thrown(p));
+    // The record has the four parameters of an MSVC throw.
+    const auto what_thrown = thrown(std::span<const uptr>(p, EXCEPTION_MAXIMUM_PARAMETERS));
+    detail_text = what_thrown ? std::format(" (C++ {} thrown)", *what_thrown)
+                              : std::string(" (C++ exception metadata unavailable)");
   } else if (code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION) {
     // The CPU refused the instruction at `at`, so it fetched it.
     detail_text = std::format(" (code {})", instruction_bytes(at));
@@ -390,7 +425,28 @@ void report(std::string_view what, const EXCEPTION_POINTERS* info, bool to_file)
   }
 }
 
+// A write to address 0: how the title kills itself on purpose. Its watchdog
+// (hooks.h) writes there 30 s after the frame loop stops.
+bool writes_zero(const EXCEPTION_RECORD& record) noexcept {
+  return record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2 &&
+         record.ExceptionInformation[0] == 1 && record.ExceptionInformation[1] == 0;
+}
+
+// `LARP_STACKS_AT_KILL=1`: on the first such write, every other thread's
+// stack, to name what the frame loop was stuck in.
+bool stacks_at_kill() noexcept {
+  static const bool on = [] {
+    char value[4] = {};
+    const DWORD n = GetEnvironmentVariableA("LARP_STACKS_AT_KILL", value, sizeof value);
+    return n == 1 && value[0] == '1';
+  }();
+  static std::atomic<bool> done{false};
+  return on && !done.exchange(true, std::memory_order_relaxed);
+}
+
 LONG CALLBACK handler(EXCEPTION_POINTERS* info) {
+  if (info == nullptr || info->ExceptionRecord == nullptr || info->ContextRecord == nullptr)
+    return EXCEPTION_CONTINUE_SEARCH;
   // An instruction of the console's CPU this one lacks: emulated, the title
   // goes on.
   if (info->ExceptionRecord->ExceptionCode == EXCEPTION_ILLEGAL_INSTRUCTION) {
@@ -403,6 +459,7 @@ LONG CALLBACK handler(EXCEPTION_POINTERS* info) {
   for (const DWORD fatal : kFatal) {
     if (fatal == code) {
       report("first-chance exception", info, false);
+      if (writes_zero(*info->ExceptionRecord) && stacks_at_kill()) stacks::dump_stacks();
       break;
     }
   }
@@ -494,6 +551,14 @@ u32 cmp_flags(u64 a, u64 b) noexcept {
   return flags;
 }
 
+std::optional<std::string> thrown(std::span<const uptr> parameters) { return crash::thrown(parameters); }
+
+std::string access_violation_detail(const _EXCEPTION_RECORD& record) { return crash::access_violation_detail(record); }
+
+bool emulate_amd_only(_EXCEPTION_POINTERS* info) noexcept { return crash::emulate_amd_only(info); }
+
+long handler(_EXCEPTION_POINTERS* info) { return crash::handler(info); }
+
 std::string utf8(std::wstring_view wide) {
   if (wide.empty()) return {};
   const int n =
@@ -557,6 +622,20 @@ std::vector<u64> unwind(const _CONTEXT& context) {
   return frames;
 }
 
+namespace {
+
+// The frame register of the function `entry` (of `image`) describes: the low
+// four bits of the fourth byte of its unwind information; 0 for none.
+u8 frame_register_of(DWORD64 image, PRUNTIME_FUNCTION entry) noexcept {
+  const u8* info = reinterpret_cast<const u8*>(static_cast<uptr>(image) + entry->UnwindData);
+  return info[3] & 0x0F;
+}
+
+// The general register an unwind code numbers `n` (0 rax .. 15 r15).
+DWORD64* unwind_register(CONTEXT& context, u8 n) noexcept { return &gpr(context, n); }
+
+}  // namespace
+
 void unwind_into(const _CONTEXT& from, uptr low, uptr high, std::vector<u64>& frames) {
   // RtlVirtualUnwind writes the context with 16-byte aligned stores: our
   // copy is aligned whatever the caller's was.
@@ -574,10 +653,64 @@ void unwind_into(const _CONTEXT& from, uptr low, uptr high, std::vector<u64>& fr
       context.Rip = *reinterpret_cast<const u64*>(rsp);
       context.Rsp += 8;
     } else {
+      // A function that keeps a frame register is unwound through it:
+      // RtlVirtualUnwind reads the stack at that register. Walking a thread
+      // that was stopped anywhere, the register can hold anything, and the
+      // read faulted inside ntdll. Stop where it does not point into this
+      // thread's stack. `entry` is the table entry the lookup gave for
+      // `image`; its unwind information lies in that image, the frame
+      // register in the low four bits of its fourth byte.
+      const u8 frame_register = frame_register_of(image, entry);
+      if (frame_register != 0) {
+        const uptr value = static_cast<uptr>(*unwind_register(context, frame_register));
+        if (value < low || value >= high) break;
+      }
       PVOID data = nullptr;
       DWORD64 frame = 0;
       // `entry` belongs to `image`; the context is our copy.
       RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, entry, &context, &data, &frame, nullptr);
+    }
+    if (context.Rip == 0) break;
+    frames.push_back(context.Rip);
+  }
+}
+
+void unwind_copy(const _CONTEXT& from, std::span<const u8> copy, usize len, std::vector<u64>& frames) {
+  alignas(16) CONTEXT context = from;
+  frames.push_back(context.Rip);
+  const uptr real_lo = static_cast<uptr>(context.Rsp), buf_lo = reinterpret_cast<uptr>(copy.data());
+  const uptr real_hi = real_lo + len, buf_hi = buf_lo + len;
+  const auto moved = [&](u64 x) -> u64 { return x >= real_lo && x < real_hi ? x - real_lo + buf_lo : x; };
+  const auto move_all = [&](CONTEXT& c) {
+    for (DWORD64* r : {&c.Rbx, &c.Rbp, &c.Rsi, &c.Rdi, &c.R12, &c.R13, &c.R14, &c.R15}) *r = moved(*r);
+  };
+  context.Rsp = buf_lo;
+  move_all(context);
+  while (frames.size() < kMaxFrames) {
+    const uptr rsp = static_cast<uptr>(context.Rsp);
+    if (rsp < buf_lo || rsp + 8 > buf_hi) break;
+    DWORD64 image = 0;
+    const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &image, nullptr);
+    if (entry == nullptr) {
+      // `rsp` is inside the copy.
+      std::memcpy(&context.Rip, reinterpret_cast<const void*>(rsp), 8);
+      context.Rsp += 8;
+    } else {
+      const u8 frame_register = frame_register_of(image, entry);
+      if (frame_register != 0) {
+        if (frame_register == 4) break;  // rsp is no frame register
+        DWORD64* const reg = unwind_register(context, frame_register);
+        *reg = moved(*reg);
+        const uptr at = static_cast<uptr>(*reg);
+        if (at < buf_lo || at >= buf_hi) break;
+      }
+      PVOID data = nullptr;
+      DWORD64 frame = 0;
+      // `entry` belongs to `image`; the context is our copy and its stack
+      // registers point into `copy`, whose zeros after `len` take reads past
+      // the frames copied.
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, entry, &context, &data, &frame, nullptr);
+      move_all(context);
     }
     if (context.Rip == 0) break;
     frames.push_back(context.Rip);

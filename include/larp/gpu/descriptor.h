@@ -163,8 +163,9 @@ struct HostSide {
   bool (*keeps)(const host::HostHeap* heap, u32 index) = nullptr;
   void (*release)(const host::HostHeap* heap, u32 first, u32 n) = nullptr;
   void (*buffer_slot_freed)(const host::HostHeap* heap, u32 index) = nullptr;
-  // HostHeap::apart: runs f(context) under the lock every making holds.
-  void (*apart)(const host::HostHeap* heap, void (*f)(void* context), void* context) = nullptr;
+  // HostHeap::apart: runs f(context) under the lock every making of slot
+  // `index` holds.
+  void (*apart)(const host::HostHeap* heap, u32 index, void (*f)(void* context), void* context) = nullptr;
 };
 // Set at start-up or by tests, with no heap alive that has a host heap.
 void set_host_side(const HostSide& side) noexcept;
@@ -187,6 +188,10 @@ struct DescriptorHooks {
   // descriptor/stage.rs: carry (null: five zero words) and forgot.
   std::array<u32, 5> (*stage_carry)(const View& view, u32 i, u32 generation) = nullptr;
   void (*stage_forgot)(u32 i, u32 generation) = nullptr;
+  // draw.rs and memory.rs: forget_heap(host), their caches keyed by a host
+  // heap's address, told as the title heap that has it is dropped.
+  void (*draw_forget_heap)(const host::HostHeap* heap) = nullptr;
+  void (*memory_forget_heap)(const host::HostHeap* heap) = nullptr;
   // larp_shader::emit's view limits (null: kept here).
   void (*emit_set_view_heap_limit)(u32 null_slot) = nullptr;
   u32 (*emit_view_heap_limit)() = nullptr;
@@ -390,6 +395,9 @@ struct Slot {
 [[nodiscard]] std::optional<Slot> shader_slot(u64 handle) noexcept;
 // Tests: forgets every view, waiting slot and ended entry (no heap alive).
 void reset() noexcept;
+// Tests: the record words of `view` as a table entry, keeping at most `cap`
+// entries of views without a resource (0: all).
+[[nodiscard]] Words entry_kept(const View& view, usize cap);
 }  // namespace detail
 
 }  // namespace larp::gpu::descriptor

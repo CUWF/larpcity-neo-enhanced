@@ -97,6 +97,13 @@ struct Displaced {
 // function branches into them.
 [[nodiscard]] std::optional<Displaced> displaced(std::span<const u8> code, uptr target);
 
+// The count of added slots, kept for this thread's passes (the outermost
+// begin of a replayed call takes it).
+usize snapshot_added_count() noexcept;
+// The slot of the pass with `left` runs still to make, counted from the kept
+// count; nullopt when `left` is more than it.
+[[nodiscard]] std::optional<usize> replay_slot(u32 left) noexcept;
+
 }  // namespace detail
 
 }  // namespace larp::replay

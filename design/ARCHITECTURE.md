@@ -220,7 +220,7 @@ CMake enforces the graph: each target lists its allowed dependencies, and a `cma
 | `gpu/` planes, overlay/*, capture | `gpu/present/` | |
 | `gpu/` aftermath, pix, stall, cardzones, submitzones, framewaits | `gpu/diag/` | Always built; cheap |
 | `gpu/` askwhy, copystat, constcheck, writers, passes, passrec, pickwatch, nullviews, shows, skinstat, tableslots, texlevels, vmcalls, loopreport, bufobj/{seen,rings} | `gpu/diagx/` | Ported on demand, not up front |
-| `larp-hle` host, registry, runtime, modules/* (28), settings/*, mouselook, rainrange | `hle/` 1:1 | `dstorage` on `jobs` and IOCP; `xmem` → `titlemem` |
+| `larp-hle` host, registry, runtime, modules/* (28), settings/*, mapmouse, mousehook, inputnames, rainrange (the release retired mouselook: the mouse is `modules/gameinput/mouse`, the map's `mapmouse`, the direct camera `mousehook`) | `hle/` 1:1 | `dstorage` on `jobs` and IOCP; `xmem` → `titlemem` |
 | `apps/larp` hooks, heap_events, mips, pieces, copyback, subrender | `titleglue/` | 1:1 transcriptions |
 | `apps/larp` main, run, census, inspect, shader, translate, agility | `tools/larp/` | |
 | `apps/larp/build.rs`, `larp-gpu/build.rs` | `cmake/CompileShaders.cmake`, vcpkg D3D12MA | |

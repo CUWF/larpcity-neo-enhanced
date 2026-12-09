@@ -9,10 +9,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <expected>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -50,6 +53,30 @@ u64 elapsed_ms(Clock::time_point since) {
 // `Some(n)` or `None`, as the Rust shows it.
 std::string shown(const std::optional<u64>& v) { return v ? std::format("Some({})", *v) : std::string("None"); }
 
+// As str::trim for the ASCII a switch holds.
+std::string_view trimmed(std::string_view v) noexcept {
+  const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+  while (!v.empty() && space(v.front())) v.remove_prefix(1);
+  while (!v.empty() && space(v.back())) v.remove_suffix(1);
+  return v;
+}
+
+bool equals_ignore_ascii_case(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (usize i = 0; i < a.size(); ++i) {
+    const char x = a[i] >= 'A' && a[i] <= 'Z' ? static_cast<char>(a[i] - 'A' + 'a') : a[i];
+    if (x != b[i]) return false;
+  }
+  return true;
+}
+
+// An opt-in `LARP_*` switch: set (`1`, `on`, `true`) means on; unset, `0`,
+// `off` or `false` means off.
+bool env_switch_on(const char* name) {
+  const char* const value = std::getenv(name);
+  return detail::env_switch_on_value(value != nullptr ? std::optional<std::string_view>(value) : std::nullopt);
+}
+
 // The APU heap.
 
 struct Block {
@@ -58,6 +85,10 @@ struct Block {
   // What was allocated on the host (the Rust's layout).
   usize alloc_size;
   usize alloc_align;
+  // From the non-cached heap (`APU_ALLOC_NONCACHED`).
+  bool non_cached;
+  // Held in the process's working set (`LARP_AUDIO_LOCK`).
+  bool locked;
 };
 
 struct Heap {
@@ -67,6 +98,9 @@ struct Heap {
   // Host address by device address.
   std::map<u32, usize> by_apu;
   detail::ApuRanges ranges;
+  // The cached and non-cached sizes `ApuCreateHeap` was given (0 for a heap
+  // made by the first allocation).
+  u32 sizes[2] = {0, 0};
 };
 
 Heap& heap() {
@@ -79,33 +113,117 @@ struct Allocation {
   u32 apu;
 };
 
+// Why the APU heap could not give a block.
+struct HeapRefusal {
+  // No free device-address range fits the request (else: the host allocator
+  // returned null for the block).
+  bool no_device_range;
+  usize size;
+  usize align;
+  usize len_bytes;
+
+  // Reports the refusal. Called with no lock held.
+  void report() const {
+    if (no_device_range) {
+      LARP_LOG(Warn, "audio", "no free APU device-address range fits the request", log_arg("size", size),
+               log_arg("align", align));
+    } else {
+      LARP_LOG(Warn, "audio", "host allocator refused APU heap allocation", log_arg("len_bytes", len_bytes));
+    }
+  }
+};
+
+// Whether APU heap blocks stay in the process's working set
+// (`LARP_AUDIO_LOCK=1`: yes). The title's XMA input and rings live on this
+// heap; when a long session has paged most of our committed memory out, a
+// burst of new voices waits on those pages and the mixer misses its
+// deadline, which is heard as crackle. Locking the heap keeps those pages
+// resident. Off until asked; at most 1 GiB is locked.
+bool audio_lock() {
+  static const bool on = env_switch_on("LARP_AUDIO_LOCK");
+  return on;
+}
+
+// Locked APU heap bytes so far (`LARP_AUDIO_LOCK`).
+std::atomic<usize> g_audio_locked{0};
+constexpr usize kAudioLockCap = usize{1} << 30;
+
+usize saturating_add(usize a, usize b) noexcept { return a > ~usize{0} - b ? ~usize{0} : a + b; }
+usize saturating_mul2(usize a) noexcept { return a > ~usize{0} / 2 ? ~usize{0} : a * 2; }
+
+// Holds a newly allocated APU heap block in the working set; false if the
+// switch is off, the cap is full, or Windows refused.
+bool lock_audio_pages(u8* ptr, usize size) {
+  if (!audio_lock() || size == 0) return false;
+  const usize held = g_audio_locked.load(std::memory_order_relaxed);
+  if (saturating_add(held, size) > kAudioLockCap) {
+    LARP_LOG(Warn, "audio", "audio heap block not locked: 1 GiB cap", log_arg("size", size), log_arg("held", held));
+    return false;
+  }
+  // Grow the working-set quota so VirtualLock can keep these pages.
+  const HANDLE process = ::GetCurrentProcess();
+  SIZE_T min = 0;
+  SIZE_T max = 0;
+  if (::GetProcessWorkingSetSize(process, &min, &max) != 0) {
+    const usize need = std::max<usize>(saturating_mul2(size), usize{64} << 20);
+    const usize new_min = saturating_add(min, need);
+    const usize new_max = saturating_add(std::max<usize>(max, new_min), need);
+    // This process; the sizes are the current quota plus the block.
+    ::SetProcessWorkingSetSize(process, new_min, new_max);
+  }
+  // A heap block we just allocated, of `size` bytes.
+  const bool ok = ::VirtualLock(ptr, size) != 0;
+  if (ok) {
+    g_audio_locked.fetch_add(size, std::memory_order_relaxed);
+    if (size >= (usize{1} << 20)) {
+      LARP_LOG(Info, "audio", "audio heap kept in the working set (LARP_AUDIO_LOCK)", log_arg("mb", size >> 20));
+    }
+  } else {
+    LARP_LOG(Warn, "audio", "VirtualLock of an audio heap block was refused", log_arg("size", size));
+  }
+  return ok;
+}
+
+void unlock_audio_pages(u8* ptr, usize size) {
+  // A block `lock_audio_pages` held with VirtualLock.
+  ::VirtualUnlock(ptr, size);
+  g_audio_locked.fetch_sub(size, std::memory_order_relaxed);
+}
+
 // Zeroed host memory and its device address.
-std::optional<Allocation> heap_alloc(usize size, usize align) {
+std::expected<Allocation, HeapRefusal> heap_alloc(usize size, usize align, bool non_cached) {
   const usize alloc_size = std::max<usize>(size, 1);
   const usize alloc_align = std::max<usize>(align, 16);
-  if (!is_pow2(alloc_align) || alloc_size > static_cast<usize>(PTRDIFF_MAX) - (alloc_align - 1)) return std::nullopt;
+  const HeapRefusal no_range{true, size, align, 0};
   u8* ptr = nullptr;
   u32 apu = 0;
   {
     Heap& h = heap();
     const std::lock_guard guard(h.lock);
-    if (alloc_size > UINT32_MAX) return std::nullopt;
+    // The Rust's layout: a power-of-two alignment, a size that rounds up
+    // without overflow.
+    if (!is_pow2(alloc_align) || alloc_size > static_cast<usize>(PTRDIFF_MAX) - (alloc_align - 1)) {
+      return std::unexpected(no_range);
+    }
+    if (alloc_size > UINT32_MAX) return std::unexpected(no_range);
     const auto taken = h.ranges.take(static_cast<u32>(alloc_size), static_cast<u32>(align));
-    if (!taken) return std::nullopt;
+    if (!taken) return std::unexpected(no_range);
     apu = *taken;
     ptr = static_cast<u8*>(::operator new(alloc_size, std::align_val_t{alloc_align}, std::nothrow));
     if (ptr == nullptr) {
       h.ranges.give_back(apu, apu + static_cast<u32>(alloc_size));
-      return std::nullopt;
+      return std::unexpected(HeapRefusal{false, size, align, alloc_size});
     }
     std::memset(ptr, 0, alloc_size);
-    h.blocks.insert_or_assign(reinterpret_cast<usize>(ptr), Block{size, apu, alloc_size, alloc_align});
+    const bool locked = lock_audio_pages(ptr, alloc_size);
+    h.blocks.insert_or_assign(reinterpret_cast<usize>(ptr),
+                              Block{size, apu, alloc_size, alloc_align, non_cached, locked});
     h.by_apu.insert_or_assign(apu, reinterpret_cast<usize>(ptr));
   }
   // The big ones are named in the log: they are the title's audio memory
   // given out of our allocator, which the memory line counts as ours.
   if (size >= (usize{32} << 20)) {
-    LARP_LOG(Debug, "audio", "audio memory: given to the title from our allocator", log_arg("mb", size >> 20),
+    LARP_LOG(Info, "audio", "audio memory for the title from our allocator", log_arg("mb", size >> 20),
              log_arg("at", static_cast<const void*>(ptr)));
   }
   return Allocation{ptr, apu};
@@ -123,6 +241,7 @@ void heap_free(u8* ptr) {
     h.by_apu.erase(block.apu);
     h.ranges.give_back(block.apu, block.apu + static_cast<u32>(block.alloc_size));
   }
+  if (block.locked) unlock_audio_pages(ptr, block.alloc_size);
   // Allocated by heap_alloc with this alignment.
   ::operator delete(ptr, std::align_val_t{block.alloc_align});
 }
@@ -166,7 +285,9 @@ std::optional<std::span<u8>> heap_bytes(u32 apu, usize len) {
   --it;
   const usize offset = apu - it->first;
   const usize host = it->second;
-  if (offset + len <= h.blocks.at(host).size) return std::span<u8>(reinterpret_cast<u8*>(host + offset), len);
+  if (detail::heap_range_fits(h.blocks.at(host).size, offset, len)) {
+    return std::span<u8>(reinterpret_cast<u8*>(host + offset), len);
+  }
   return std::nullopt;
 }
 
@@ -204,30 +325,104 @@ Contexts& contexts_state() {
 //    9: read block (0-4).
 // Titles read back only the write block, "writable" and the read block, and
 // take whatever lies between read and write.
-// shortcut: each enabled context decodes from a cold state and the overlap
-// buffer is ignored (titles copy it between consecutive contexts of one
-// voice); keep decoder state there if a title's seams turn out audible.
 //
-// Locks. The title sends its commands from its time-critical mixer thread,
-// and on the console none of them waits for the decoder, which is hardware.
-// Here the decoder is a thread of ordinary priority, and a lock it holds
-// while it is preempted holds the mixer for as long. So a context has two
-// locks, each held over no more than it guards:
-// - `ring`, over the ring's words that both sides write: the read block and
-//   "writable" (set) by the read command, the write block and "writable"
-//   (cleared) by the decoder. The decoder takes it once a block, when the
-//   block's samples are in place, for those words alone. A read command
-//   takes no other lock, so it never waits for decoding.
-// - `voice`, over the decoding state. The decoder holds it for one output
-//   block and then goes on to the next context (`Xma::pump`), so enabling or
-//   disabling a context waits for one block's decoding at most, and when
-//   many rings are empty at once every voice has its first block before any
-//   has its second.
-// Where both are held, `voice` is taken first.
+// The overlap buffer (word 8) is how one voice's consecutive contexts go on
+// from each other: the title copies it from one to the next. A context with
+// one keeps what its decoder carries when its input runs out, instead of
+// flushing it into the output; a context enabled with one written so goes
+// on from it, so the seam is not decoded from a cold state.
+//
+// The title sizes the buffer for the hardware's own state, which need not
+// hold our decoder's carry (half a frame per channel, about 1 KiB stereo):
+// writing it all could run past the buffer into the title's memory, or not
+// fit the buffer's heap block and be lost. So the carry itself stays with
+// us, and the buffer holds only a small marker naming it
+// (`kCarryMarkBytes`): whether the title passes the buffer's address on or
+// copies its bytes, the marker reaches the next context.
+//
+// shortcut: a voice that ends on a context with an overlap buffer loses its
+// last half frame (5 ms at 48 kHz), which the next context would have added
+// to.
+//
+// Locks (the Rust's `Slot`). The mixer's read command must not wait for
+// decoding: it only takes `ring`, held only for live context snapshots and
+// masked word updates. Every access of ours to the shared context words
+// uses it; volatile alone does not synchronize a read with the mixer's
+// writes. Decoding uses a local snapshot. A decoder pass takes `voice` for
+// one block before moving to the next context, so an empty voice gets a
+// turn before another is filled. When both locks are needed, `voice` is
+// taken before `ring`.
 
 using detail::Context;
+using detail::ContextWords;
 using detail::kBlockBytes;
+using detail::kCarryMarkBytes;
 using detail::kSamplesPerBlock;
+
+// The carries named by overlap-buffer markers, by key; keys only grow, so
+// the first is the oldest.
+struct Carries {
+  std::mutex lock;
+  u64 next = 1;
+  std::map<u64, xma::Carry> kept;
+};
+
+Carries& carries() {
+  static Carries* const c = new Carries;
+  return *c;
+}
+
+// The key a marker names, if `bytes` hold one for `channels`.
+std::optional<u64> carry_mark(std::span<const u8> bytes, usize channels) {
+  if (std::memcmp(bytes.data(), detail::kCarryTag, 4) != 0 || usize{bytes[4]} != channels) return std::nullopt;
+  u64 key = 0;
+  for (usize i = 0; i < 8; ++i) key |= u64{bytes[8 + i]} << (8 * i);
+  return key;
+}
+
+// Keeps what `decoder` carries for the context's overlap buffer: whether it
+// was kept (there is a buffer, in the heap, with room for the marker).
+bool save_carry(const ContextWords& context, const xma::Decoder& decoder) {
+  const u32 address = context.get(8);
+  const usize channels = decoder.channels();
+  if (address == 0) return false;
+  const auto out = heap_bytes(address, kCarryMarkBytes);
+  if (!out) return false;
+  Carries& c = carries();
+  const std::lock_guard guard(c.lock);
+  // A marker already there names a carry nobody went on from: replaced.
+  if (const auto old = carry_mark(*out, channels)) c.kept.erase(*old);
+  const u64 key = c.next;
+  c.next += 1;
+  c.kept.insert_or_assign(key, decoder.carry());
+  while (c.kept.size() > detail::kCarriesKept) c.kept.erase(c.kept.begin());
+  u8* const bytes = out->data();
+  std::memcpy(bytes, detail::kCarryTag, 4);
+  bytes[4] = static_cast<u8>(channels);
+  bytes[5] = bytes[6] = bytes[7] = 0;
+  for (usize i = 0; i < 8; ++i) bytes[8 + i] = static_cast<u8>((key >> (8 * i)) & 0xff);
+  return true;
+}
+
+// The carry the context's overlap buffer names, if a context of the same
+// channels kept one there; the marker is cleared and the carry dropped
+// from the kept ones, so a buffer is gone on from once.
+std::optional<xma::Carry> take_carry(const ContextWords& context, usize channels) {
+  const u32 address = context.get(8);
+  if (address == 0) return std::nullopt;
+  const auto bytes = heap_bytes(address, kCarryMarkBytes);
+  if (!bytes) return std::nullopt;
+  const auto key = carry_mark(*bytes, channels);
+  if (!key) return std::nullopt;
+  std::memset(bytes->data(), 0, 4);
+  Carries& c = carries();
+  const std::lock_guard guard(c.lock);
+  const auto it = c.kept.find(*key);
+  if (it == c.kept.end()) return std::nullopt;
+  xma::Carry carry = std::move(it->second);
+  c.kept.erase(it);
+  return carry;
+}
 
 // What a voice did, for the debug log when it is disabled.
 struct Trace {
@@ -240,22 +435,25 @@ struct Trace {
   i16 peak = 0;
   // Milliseconds after enabling when the input ran out.
   std::optional<u64> ended_ms;
-  // TEMPORARY (phone audio): the stall line was written for this voice.
-  bool stall_said = false;
 };
 
 struct Voice {
   std::optional<xma::Decoder> decoder;
   std::deque<i16> pcm;
+  // Buffers kept across decoded frames and flushes.
+  std::vector<i16> scratch;
+  std::vector<u8> frame_buf;
   // Samples per channel still to drop (start or loop subframe skips).
   usize skip = 0;
   bool ended = false;
   Trace trace;
 };
 
-// What the title took from a context's ring since it was enabled, for the
-// debug log: blocks (command 18), how often, and how often less than the
-// whole ring.
+constexpr u8 kSlotInactive = 0;
+constexpr u8 kSlotActive = 1;
+constexpr u8 kSlotDrained = 2;
+
+// Counts read commands independently of the decoder's state.
 struct Taken {
   usize blocks = 0;
   u32 takes = 0;
@@ -267,80 +465,48 @@ struct Slot {
   std::mutex voice_lock;
   // Set while the context is enabled.
   std::optional<Voice> voice;
-  // Held over every write of the ring's shared words.
   std::mutex ring_lock;
   Taken taken;
+  // kSlotInactive / kSlotActive / kSlotDrained, so that a pass skips idle
+  // slots without locking `voice`.
+  std::atomic<u8> state{kSlotInactive};
 };
 
-#if defined(LARP_DIAGNOSTICS)
-// Counts for the diagnostics report's line.
-namespace count {
+// Decoding from a private snapshot without holding `ring`. Changes to the
+// cursor, error and input state are applied at once, but only their bit
+// fields are merged into the live words, under the short ring lock: a whole
+// stale snapshot is never written back over the mixer's updates.
+struct DecoderContext {
+  Context live;
+  ContextWords words;
+  std::mutex& ring;
 
-std::atomic<u64> enables{0};
-std::atomic<u64> disables{0};
-std::atomic<u64> reads{0};
-// Read commands that left a ring empty while its context had input.
-std::atomic<u64> drained{0};
-// The longest wait of a command for a context's lock.
-std::atomic<u64> wait_us{0};
-// The decoder's longest pass, and its longest rest between two passes after
-// one that found contexts enabled.
-std::atomic<u64> pass_us{0};
-std::atomic<u64> rest_us{0};
-// Contexts enabled at the decoder's last pass.
-std::atomic<u64> active{0};
-
-void fetch_max(std::atomic<u64>& a, u64 v) {
-  u64 seen = a.load(std::memory_order_relaxed);
-  while (seen < v && !a.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {
+  DecoderContext(Context context, std::mutex& ring_lock) : live(context), ring(ring_lock) {
+    const std::lock_guard guard(ring);
+    words = live.snapshot();
   }
-}
 
-// The report's line (`on_report`); none while no context is enabled and no
-// command came.
-void report() {
-  const u64 n_enables = enables.exchange(0, std::memory_order_relaxed);
-  const u64 n_disables = disables.exchange(0, std::memory_order_relaxed);
-  const u64 n_reads = reads.exchange(0, std::memory_order_relaxed);
-  const u64 n_drained = drained.exchange(0, std::memory_order_relaxed);
-  const u64 wait = wait_us.exchange(0, std::memory_order_relaxed);
-  const u64 pass = pass_us.exchange(0, std::memory_order_relaxed);
-  const u64 rest = rest_us.exchange(0, std::memory_order_relaxed);
-  const u64 n_active = active.load(std::memory_order_relaxed);
-  if (n_active + n_enables + n_disables + n_reads == 0) return;
-  const std::string commands = std::format("enables={} disables={} reads={}", n_enables, n_disables, n_reads);
-  LARP_LOG(Debug, "audio",
-           "XMA since the last line (contexts enabled at the decoder's last pass; the title's commands; the longest "
-           "wait of one for a context's lock; reads that left a ring empty whose context had input: the title took "
-           "all that was decoded; the decoder's longest pass and its longest rest between passes with contexts "
-           "enabled, 2000 us asked)",
-           log_arg("active", n_active), log_arg("commands", commands), log_arg("wait_us", wait),
-           log_arg("drained", n_drained), log_arg("pass_us", pass), log_arg("rest_us", rest));
-}
+  [[nodiscard]] u32 get(usize word) const noexcept { return words.get(word); }
+  [[nodiscard]] u32 field(usize word, u32 shift, u32 bits) const noexcept { return words.field(word, shift, bits); }
+  [[nodiscard]] usize channels() const noexcept { return words.channels(); }
+  [[nodiscard]] u32 rate() const noexcept { return words.rate(); }
 
-}  // namespace count
-#endif
-
-// `m`'s guard for a command of the title's; a diagnostics build keeps the
-// longest wait for one (the report's line).
-std::unique_lock<std::mutex> lock_for_command(std::mutex& m) {
-#if defined(LARP_DIAGNOSTICS)
-  const auto at = Clock::now();
-#endif
-  std::unique_lock<std::mutex> guard(m);
-#if defined(LARP_DIAGNOSTICS)
-  count::fetch_max(count::wait_us, elapsed_us(at));
-#endif
-  return guard;
-}
+  void set_field(usize word, u32 shift, u32 bits, u32 value) {
+    words.set_field(word, shift, bits, value);
+    const std::lock_guard guard(ring);
+    // Word 0 is shared too: the mixer reads its ring-size field while
+    // decoding changes its input-valid bits or loop count.
+    live.set_field(word, shift, bits, value);
+  }
+};
 
 void wake_decoder();
-bool step(u32 index, Context context, Voice& voice, Slot& slot);
+bool step(Context context, Voice& voice, std::mutex& ring);
 
 struct Xma {
   // Host address of the context array.
   usize array = 0;
-  // One entry per context.
+  // One entry per context, with separate decoding and ring locks.
   std::unique_ptr<Slot[]> slots;
   usize count = 0;
 
@@ -352,7 +518,7 @@ struct Xma {
   void enable(u32 index) const;
   void disable(u32 index) const;
   void advance_read(u32 index, u32 blocks) const;
-  u32 pump(std::vector<u32>& busy) const;
+  void pump(std::vector<u32>& busy) const;
 };
 
 // Written only when the context arrays are allocated or released.
@@ -370,29 +536,41 @@ void Xma::enable(u32 index) const {
   const auto context = this->context(index);
   if (!context) return;
   Slot& slot = slots[index];
-  auto guard = lock_for_command(slot.voice_lock);
-  context->set_field(2, 26, 6, 0);
-  {
-    // The ten words, space separated, so they fit one text argument.
-    char words[96];
-    usize at = 0;
-    for (usize w = 0; w < 10; ++w) {
-      at += static_cast<usize>(std::snprintf(words + at, sizeof words - at, w == 0 ? "%08x" : " %08x", context->get(w)));
-    }
-    LARP_LOG(Trace, "audio", "XMA voice: enabled", log_arg("index", index),
-             log_arg("words", std::string_view(words, at)));
-  }
-  Voice& voice = slot.voice.emplace();
-  voice.skip = static_cast<usize>(context->field(1, 24, 3)) * xma::kSubframeSamples;
-  voice.trace.since = Clock::now();
+  std::unique_lock guard(slot.voice_lock);
+  ContextWords words;
   {
     const std::lock_guard ring(slot.ring_lock);
+    context->set_field(2, 26, 6, 0);
     slot.taken = Taken{};
+    words = context->snapshot();
   }
+  {
+    // The ten words, space separated, so they fit one text argument.
+    char text[96];
+    usize at = 0;
+    for (usize w = 0; w < 10; ++w) {
+      at += static_cast<usize>(std::snprintf(text + at, sizeof text - at, w == 0 ? "%08x" : " %08x", words.get(w)));
+    }
+    LARP_LOG(Debug, "audio", "XMA voice enabled", log_arg("index", index),
+             log_arg("words", std::string_view(text, at)));
+  }
+  const usize channels = words.channels();
+  Voice& voice = slot.voice.emplace();
+  // Going on from the context before it, if that one kept its carry.
+  if (const auto carry = take_carry(words, channels)) {
+    voice.decoder.emplace(channels, words.rate());
+    if (voice.decoder->resume(*carry)) {
+      LARP_LOG(Debug, "audio", "XMA voice goes on from its overlap buffer", log_arg("index", index));
+    } else {
+      voice.decoder.reset();
+    }
+  }
+  voice.scratch.reserve(xma::kFrameSamples * channels);
+  voice.frame_buf.reserve(xma::kPacketBytes);
+  voice.skip = static_cast<usize>(words.field(1, 24, 3)) * xma::kSubframeSamples;
+  voice.trace.since = Clock::now();
+  slot.state.store(kSlotActive, std::memory_order_release);
   guard.unlock();
-#if defined(LARP_DIAGNOSTICS)
-  count::enables.fetch_add(1, std::memory_order_relaxed);
-#endif
   wake_decoder();
 }
 
@@ -403,39 +581,28 @@ void Xma::disable(u32 index) const {
   bool had_voice = false;
   Trace t;
   Taken taken;
+  ContextWords words;
   {
-    auto guard = lock_for_command(slot.voice_lock);
+    const std::lock_guard guard(slot.voice_lock);
+    const std::lock_guard ring(slot.ring_lock);
+    slot.state.store(kSlotInactive, std::memory_order_release);
     if (slot.voice) {
       had_voice = true;
       t = slot.voice->trace;
       slot.voice.reset();
     }
-    const std::lock_guard ring(slot.ring_lock);
     taken = slot.taken;
+    words = context->snapshot();
   }
-#if defined(LARP_DIAGNOSTICS)
-  count::disables.fetch_add(1, std::memory_order_relaxed);
-#endif
   if (!had_voice) return;
-  const u64 ms = elapsed_ms(t.since);
-  // TEMPORARY (phone audio): a voice that decoded bad frames or wrote nothing but zeros.
-  {
-    static std::atomic<u32> said{0};
-    if ((t.bad_frames > 0 || t.peak == 0) && said.fetch_add(1, std::memory_order_relaxed) < 200) {
-      const std::string sound = std::format("peak={} input_ended_ms={}", t.peak, shown(t.ended_ms));
-      LARP_LOG(Debug, "audio", "XMA voice: disabled with bad frames or no sound", log_arg("index", index),
-               log_arg("ms", ms), log_arg("produced", t.produced), log_arg("frames", t.frames),
-               log_arg("bad_frames", t.bad_frames), log_arg("sound", sound));
-    }
-  }
   const std::string taking = std::format("taken={} takes={} partial_takes={}",
-                                         taken.blocks * kSamplesPerBlock / context->channels(), taken.takes,
+                                         taken.blocks * kSamplesPerBlock / words.channels(), taken.takes,
                                          taken.partial_takes);
   const std::string decoding = std::format("frames={} bad_frames={} peak={} input_ended_ms={}", t.frames,
                                            t.bad_frames, t.peak, shown(t.ended_ms));
-  const std::string input = std::format("read_bit={} input_bits={}", context->field(2, 0, 26),
-                                        context->field(0, 0, 12) * static_cast<u32>(xma::kPacketBytes) * 8);
-  LARP_LOG(Trace, "audio", "XMA voice: disabled", log_arg("index", index), log_arg("ms", ms),
+  const std::string input = std::format("read_bit={} input_bits={}", words.field(2, 0, 26),
+                                        words.field(0, 0, 12) * static_cast<u32>(xma::kPacketBytes) * 8);
+  LARP_LOG(Debug, "audio", "XMA voice disabled", log_arg("index", index), log_arg("ms", elapsed_ms(t.since)),
            log_arg("produced", t.produced), log_arg("taking", taking), log_arg("decoding", decoding),
            log_arg("input", input));
 }
@@ -445,36 +612,32 @@ void Xma::advance_read(u32 index, u32 blocks) const {
   const auto context = this->context(index);
   if (!context) return;
   Slot& slot = slots[index];
-  // The decoder writes "writable" too, and its write block against this
-  // read block.
-  auto guard = lock_for_command(slot.ring_lock);
-  const u32 size = std::max<u32>(context->field(0, 22, 5), 1);
-  // The count is the title's: reduced first, so the sum stays small.
-  const u32 read = (context->field(9, 0, 5) + blocks % size) % size;
-  context->set_field(9, 0, 5, read);
-  if (blocks > 0) context->set_field(1, 31, 1, 1);
-  slot.taken.blocks += blocks;
-  slot.taken.takes += 1;
-  slot.taken.partial_takes += blocks < size ? 1u : 0u;
-#if defined(LARP_DIAGNOSTICS)
-  count::reads.fetch_add(1, std::memory_order_relaxed);
-  // Empty (writable, and the write block at the read block) before the input ran out.
-  if (context->field(1, 31, 1) == 1 && context->field(0, 27, 5) == read && context->field(2, 31, 1) == 0) {
-    count::drained.fetch_add(1, std::memory_order_relaxed);
+  {
+    // Only short context snapshots and updates share this lock. The decoder
+    // never holds it over decoding or copying output samples.
+    const std::lock_guard guard(slot.ring_lock);
+    const u32 size = std::max<u32>(context->field(0, 22, 5), 1);
+    // The count is the title's: reduced first, so the sum stays small.
+    const u32 read = (context->field(9, 0, 5) + blocks % size) % size;
+    context->set_field(9, 0, 5, read);
+    if (blocks > 0) context->set_field(1, 31, 1, 1);
+    slot.taken.blocks += blocks;
+    slot.taken.takes += 1;
+    slot.taken.partial_takes += blocks < size ? 1u : 0u;
   }
-#endif
-  guard.unlock();
   wake_decoder();
 }
 
-// Fills every enabled context's output as far as it has room, going round
-// the contexts a block at a time (the locks' text above). `busy` is the
-// caller's list, kept between calls for its memory. Returns how many
-// contexts are enabled.
-u32 Xma::pump(std::vector<u32>& busy) const {
+// Fills enabled contexts one block per round, releasing the voice's lock
+// between blocks. `busy` is the caller's list, kept between passes for its
+// memory.
+void Xma::pump(std::vector<u32>& busy) const {
+  if (array == 0) return;
   const auto start = Clock::now();
   busy.clear();
-  for (u32 i = 0; i < count; ++i) busy.push_back(i);
+  for (u32 i = 0; i < count; ++i) {
+    if (slots[i].state.load(std::memory_order_acquire) != kSlotInactive) busy.push_back(i);
+  }
   u32 active = 0;
   bool first = true;
   // Each round keeps the contexts it wrote a block for.
@@ -482,47 +645,59 @@ u32 Xma::pump(std::vector<u32>& busy) const {
     usize kept = 0;
     for (usize i = 0; i < busy.size(); ++i) {
       const u32 index = busy[i];
-      bool keep = false;
-      if (const auto context = this->context(index)) {
-        Slot& slot = slots[index];
-        const std::lock_guard guard(slot.voice_lock);
-        if (slot.voice) {
-          active += first ? 1u : 0u;
-          keep = step(index, *context, *slot.voice, slot);
-        }
+      const auto context = this->context(index);
+      if (!context) continue;
+      Slot& slot = slots[index];
+      const u8 state = slot.state.load(std::memory_order_acquire);
+      if (state == kSlotInactive) continue;
+      if (state == kSlotDrained) {
+        // Nothing to do until the title gives it a valid input again.
+        const std::lock_guard ring(slot.ring_lock);
+        if (context->field(0, 20, 2) == 0) continue;
       }
-      if (keep) busy[kept++] = index;
+      const std::lock_guard guard(slot.voice_lock);
+      if (!slot.voice) continue;
+      Voice& voice = *slot.voice;
+      active += first ? 1u : 0u;
+      const bool more = step(*context, voice, slot.ring_lock);
+      slot.state.store(voice.ended && voice.pcm.empty() ? kSlotDrained : kSlotActive, std::memory_order_release);
+      if (more) busy[kept++] = index;
     }
     busy.resize(kept);
     first = false;
   }
-  const u64 took_us = elapsed_us(start);
-  if (took_us / 1000 >= 4) {
-    LARP_LOG(Debug, "audio", "XMA decoding: a slow pass", log_arg("active", active), log_arg("ms", took_us / 1000));
+  const u64 took_ms = elapsed_us(start) / 1000;
+  if (took_ms >= 4) {
+    LARP_LOG(Debug, "audio", "slow XMA decoding pass", log_arg("active", active), log_arg("ms", took_ms));
   }
-#if defined(LARP_DIAGNOSTICS)
-  count::fetch_max(count::pass_us, took_us);
-  count::active.store(active, std::memory_order_relaxed);
-#endif
-  return active;
 }
 
 i16 saturating_abs(i16 v) { return v == INT16_MIN ? INT16_MAX : static_cast<i16>(v < 0 ? -v : v); }
 
 // Decodes the next frame of the current input into `voice.pcm`; false when
 // there is nothing left to decode.
-bool decode(Context context, Voice& voice) {
-  if (voice.ended) return false;
+bool decode(DecoderContext& context, Voice& voice) {
+  const u32 valid = context.field(0, 20, 2);
+  if (voice.ended) {
+    // The title can refill either input while the context stays enabled.
+    // The previous tail was flushed once; the ring stays idle until a valid
+    // buffer is published. The decoder resets its overlap when flushed.
+    if (valid == 0) return false;
+    voice.ended = false;
+    if (context.field(2, 26, 5) == detail::kInputInvalid) context.set_field(2, 26, 6, 0);
+  }
   const usize channels = context.channels();
   u32 current = context.field(4, 31, 1);
-  const u32 valid = context.field(0, 20, 2);
   if ((valid & (1u << current)) == 0) {
     if ((valid & (1u << (1 - current))) == 0) {
-      // Out of input: the overlap tail, then nothing.
-      if (voice.decoder) {
-        std::vector<i16> tail;
-        voice.decoder->flush(tail);
-        voice.pcm.insert(voice.pcm.end(), tail.begin(), tail.end());
+      // Out of input: what the decoder carries goes to the overlap buffer
+      // for the context after this one (the decoder keeps it too, should
+      // the title refill this one); without a buffer, the overlap tail,
+      // then nothing.
+      if (voice.decoder && !save_carry(context.words, *voice.decoder)) {
+        voice.scratch.clear();
+        voice.decoder->flush(voice.scratch);
+        voice.pcm.insert(voice.pcm.end(), voice.scratch.begin(), voice.scratch.end());
       }
       voice.ended = true;
       voice.trace.ended_ms = elapsed_ms(voice.trace.since);
@@ -546,29 +721,25 @@ bool decode(Context context, Voice& voice) {
     const auto head = xma::packet(*data, 0);
     at = 32 + (head ? static_cast<usize>(head->first_frame_bit) : 0);
   }
-  const auto frame = xma::read_frame(*data, at);
+  const auto frame = xma::read_frame_into(*data, at, voice.frame_buf);
   if (!frame) {
     // This input is used up.
     context.set_field(0, 20 + current, 1, 0);
     return true;
   }
-  if (!voice.decoder) {
-    static constexpr u32 kRates[4] = {24'000, 32'000, 44'100, 48'000};
-    voice.decoder.emplace(channels, kRates[context.field(1, 27, 2)]);
-  }
-  std::vector<i16> pcm;
-  pcm.reserve(xma::kFrameSamples * channels);
+  if (!voice.decoder) voice.decoder.emplace(channels, context.rate());
+  voice.scratch.clear();
   voice.trace.frames += 1;
-  if (const auto r = voice.decoder->decode(frame->data, frame->bits, pcm); !r) {
+  if (const auto r = voice.decoder->decode(voice.frame_buf, frame->bits, voice.scratch); !r) {
     voice.trace.bad_frames += 1;
     if (voice.trace.bad_frames <= 2) {
       std::string head = "[";
-      for (usize i = 0; i < std::min<usize>(frame->data.size(), 8); ++i) {
+      for (usize i = 0; i < std::min<usize>(voice.frame_buf.size(), 8); ++i) {
         if (i != 0) head += ", ";
-        head += std::to_string(static_cast<u32>(frame->data[i]));
+        head += std::to_string(static_cast<u32>(voice.frame_buf[i]));
       }
       head += "]";
-      LARP_LOG(Debug, "audio", "XMA frame: did not decode", log_arg("at", at), log_arg("bits", frame->bits),
+      LARP_LOG(Debug, "audio", "XMA frame did not decode", log_arg("at", at), log_arg("bits", frame->bits),
                log_arg("head", head), log_arg("e", errc_text(r.error().code)));
     }
   }
@@ -578,141 +749,143 @@ bool decode(Context context, Voice& voice) {
   const bool ends_loop =
       loop_end != 0 &&
       (frame->start == loop_end || (frame->start < loop_end && (!frame->next || loop_end < *frame->next)));
-  // The loop start's skip belongs to the next frame: this frame's own skip is used first.
-  std::optional<usize> next_skip;
-  if (loops > 0 && ends_loop) {
+  const bool looping = loops > 0 && ends_loop;
+  if (looping) {
     const usize keep = (static_cast<usize>(context.field(1, 12, 2)) + 1) * xma::kSubframeSamples * channels;
-    if (pcm.size() > keep) pcm.resize(keep);
+    if (voice.scratch.size() > keep) voice.scratch.resize(keep);
     next = context.field(3, 0, 26);
-    next_skip = static_cast<usize>(context.field(1, 17, 3)) * xma::kSubframeSamples;
     if (loops != 255) context.set_field(0, 12, 8, loops - 1);
   }
-  const usize skip = std::min(voice.skip * channels, pcm.size());
+  // What is still to skip is this frame's (the stream's first, or a loop's
+  // first when it is its last too).
+  const usize skip = std::min(voice.skip * channels, voice.scratch.size());
   voice.skip -= skip / channels;
-  voice.pcm.insert(voice.pcm.end(), pcm.begin() + static_cast<std::ptrdiff_t>(skip), pcm.end());
-  if (next_skip) voice.skip = *next_skip;
+  voice.pcm.insert(voice.pcm.end(), voice.scratch.begin() + static_cast<std::ptrdiff_t>(skip), voice.scratch.end());
+  if (looping) {
+    // The loop's own skip is of its first frame, decoded next: not of this
+    // one, its last.
+    voice.skip = static_cast<usize>(context.field(1, 17, 3)) * xma::kSubframeSamples;
+  }
   if (next == 0) context.set_field(0, 20 + current, 1, 0);
   context.set_field(2, 0, 26, static_cast<u32>(next));
   return true;
 }
 
-// Decodes and writes one output block of an enabled context whose ring has
-// room; false when it wrote none (the ring full, the input used up, or
-// nothing decoded this time).
-bool step(u32 index, Context context, Voice& voice, Slot& slot) {
-  const u32 size = context.field(0, 22, 5);
-  if (size == 0) return false;
-  // TEMPORARY (phone audio): the title disables a context once it has taken the samples it
-  // expects (`aud_xma_voice_update`); one whose input is used up and that stays enabled was
-  // given fewer than that, and its voice never finishes.
-  Trace& t = voice.trace;
-  if (voice.ended && voice.pcm.empty() && !t.stall_said && t.ended_ms &&
-      elapsed_ms(t.since) > *t.ended_ms + 1000) {
-    t.stall_said = true;
-    usize taken_blocks = 0;
-    {
-      const std::lock_guard ring(slot.ring_lock);
-      taken_blocks = slot.taken.blocks;
-    }
-    const std::string decoding =
-        std::format("frames={} bad_frames={} input_ended_ms={}", t.frames, t.bad_frames, shown(t.ended_ms));
-    LARP_LOG(Debug, "audio", "XMA voice: input used up and still enabled 1 s later (expected 0)",
-             log_arg("index", index), log_arg("produced", t.produced),
-             log_arg("taken", taken_blocks * kSamplesPerBlock / context.channels()), log_arg("decoding", decoding),
-             log_arg("read_bit", context.field(2, 0, 26)),
-             log_arg("input_bits", context.field(0, 0, 12) * static_cast<u32>(xma::kPacketBytes) * 8));
+// Rechecks the live read position. A mixer read during decoding may have
+// freed room, so using the snapshot here could lose that update.
+void publish(Context context, u32 size, u32 write, std::mutex& ring) {
+  const std::lock_guard guard(ring);
+  context.set_field(0, 27, 5, write);
+  // A read block past the ring's end wraps: it must not leave a looping
+  // stream filling forever.
+  if (write == context.field(9, 0, 5) % size) context.set_field(1, 31, 1, 0);
+}
+
+// Decodes and publishes at most one output block. The mixer can advance its
+// read position throughout decoding; the shared words are read from a
+// snapshot.
+bool step(Context context, Voice& voice, std::mutex& ring) {
+  DecoderContext decoding(context, ring);
+  const u32 size = decoding.field(0, 22, 5);
+  if (size == 0 || decoding.field(1, 31, 1) == 0) return false;
+  // Whole blocks are published; the bounded count of steps guards against
+  // skipped frames, input boundaries and malformed looping streams.
+  for (int i = 0; i < 8; ++i) {
+    if (voice.pcm.size() >= kSamplesPerBlock || !decode(decoding, voice)) break;
   }
-  // Full. Only the decoder clears "writable", so room seen here without the ring's lock is
-  // still there when the block is written.
-  if (context.field(1, 31, 1) == 0) return false;
-  // One decode step can leave less than a block (a switch of input buffer, a start skip of
-  // whole subframes), so it is repeated until a block is there or the stream ends; a tail
-  // shorter than a block still goes out. Sixteen steps without a sample give up.
-  u32 empty_steps = 0;
-  while (voice.pcm.size() < kSamplesPerBlock) {
-    const usize before = voice.pcm.size();
-    if (!decode(context, voice)) {
-      if (voice.pcm.empty()) return false;
-      break;
-    }
-    if (voice.pcm.size() == before) {
-      empty_steps += 1;
-      if (empty_steps > 16) return false;
-    } else {
-      empty_steps = 0;
-    }
-  }
-  // The write block is the decoder's alone to move, and the title takes nothing past it:
-  // the samples go in before the ring's lock.
-  u32 write = context.field(0, 27, 5);
-  const usize address = static_cast<usize>(context.get(7)) + static_cast<usize>(write) * kBlockBytes;
+  if (voice.pcm.empty() || (voice.pcm.size() < kSamplesPerBlock && !voice.ended)) return false;
+  // A write block past the ring's end wraps. Only the decoder moves this
+  // write position; the samples are in place before the ring lock is taken.
+  const u32 write = decoding.field(0, 27, 5) % size;
+  const usize address = static_cast<usize>(decoding.get(7)) + static_cast<usize>(write) * kBlockBytes;
   const auto out = heap_bytes(static_cast<u32>(address), kBlockBytes);
   if (!out) return false;
-  for (usize i = 0; i < kSamplesPerBlock; ++i) {
-    i16 sample = 0;
-    if (!voice.pcm.empty()) {
-      sample = voice.pcm.front();
-      voice.pcm.pop_front();
-    }
-    voice.trace.peak = std::max(voice.trace.peak, saturating_abs(sample));
+  const usize take = std::min(voice.pcm.size(), kSamplesPerBlock);
+  i16 peak = voice.trace.peak;
+  for (usize i = 0; i < take; ++i) {
+    const i16 sample = voice.pcm[i];
+    peak = std::max(peak, saturating_abs(sample));
     const u16 bits = static_cast<u16>(sample);
     (*out)[2 * i] = static_cast<u8>(bits & 0xff);
     (*out)[2 * i + 1] = static_cast<u8>(bits >> 8);
   }
-  voice.trace.produced += kSamplesPerBlock / context.channels();
-  write = (write + 1) % size;
-  const std::lock_guard ring(slot.ring_lock);
-  context.set_field(0, 27, 5, write);
-  if (write == context.field(9, 0, 5)) {
-    // Full: nothing more until the title advances its read block.
-    context.set_field(1, 31, 1, 0);
-  }
+  if (take < kSamplesPerBlock) std::memset(out->data() + 2 * take, 0, 2 * (kSamplesPerBlock - take));
+  voice.trace.peak = peak;
+  voice.pcm.erase(voice.pcm.begin(), voice.pcm.begin() + static_cast<std::ptrdiff_t>(take));
+  voice.trace.produced += kSamplesPerBlock / decoding.channels();
+  publish(context, size, (write + 1) % size, ring);
   return true;
 }
 
-// The decoder thread's wake token (Rust's park/unpark).
+// The decoder thread's wake token (Rust's park/unpark), and what the two
+// sides tell each other: commands came since the pass began (`dirty`), the
+// thread is about to wait or waiting (`parked`).
 std::atomic<u32> g_wake{0};
+std::atomic<bool> g_parked{false};
+std::atomic<bool> g_dirty{false};
+// `LARP_XMA_PRIORITY`, read when the thread is started.
+int g_decoder_priority = 1;
 
 DWORD WINAPI decoder_main(void*) {
   thread::set_name("larp XMA decoder");
-#if defined(LARP_DIAGNOSTICS)
-  on_report(&count::report);
-#endif
+  // This thread's own priority.
+  if (g_decoder_priority != 0) ::SetThreadPriority(::GetCurrentThread(), g_decoder_priority);
   std::vector<u32> busy;
   for (;;) {
-    u32 active = 0;
+    g_dirty.store(false, std::memory_order_seq_cst);
     {
       XmaState& state = xma_state();
       const std::shared_lock guard(state.lock);
-      active = state.xma.pump(busy);
+      state.xma.pump(busy);
     }
-#if defined(LARP_DIAGNOSTICS)
-    const auto rested = Clock::now();
-#endif
-    // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
-    if (g_wake.exchange(0) == 0) {
-      thread::wait_on(g_wake, 0, 2);
-      g_wake.store(0);
+    if (g_dirty.load(std::memory_order_acquire)) continue;
+    g_parked.store(true, std::memory_order_seq_cst);
+    if (!g_dirty.load(std::memory_order_seq_cst)) {
+      // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
+      if (g_wake.exchange(0) == 0) {
+        thread::wait_on(g_wake, 0, 2);
+        g_wake.store(0);
+      }
     }
-#if defined(LARP_DIAGNOSTICS)
-    if (active > 0) count::fetch_max(count::rest_us, elapsed_us(rested));
-#else
-    (void)active;
-#endif
+    g_parked.store(false, std::memory_order_release);
   }
 }
 
 // Starts the decoding thread on the first enabled voice, and has it fill
-// rings now: a voice just enabled or read from.
+// rings now: a voice just enabled or read from. The thread runs at
+// `LARP_XMA_PRIORITY=<-2..2>` (not given: above normal). The GPU layer's
+// helper and submission threads run above normal too, and on a CPU of 8
+// cores their ten-odd threads starved the decoder: a voice's output ring
+// ran dry under a submission's load and the audio lagged and stuttered. At
+// the helpers' level it takes its turn again; a user of many cores who
+// rather keeps the decoder out of the way of everything sets 0. If the
+// thread does not start, the log says so and there is nothing to wake.
 void wake_decoder() {
   static const bool started = [] {
+    int priority = 1;
+    if (const char* const value = std::getenv("LARP_XMA_PRIORITY")) {
+      // As `str::parse::<i32>` of the trimmed value: an optional sign, then
+      // digits only.
+      std::string_view text = trimmed(value);
+      if (text.starts_with('+')) text.remove_prefix(1);
+      int parsed = 0;
+      const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+      if (ec == std::errc() && end == text.data() + text.size() && !text.empty() && text != "-") {
+        priority = std::clamp(parsed, -2, 2);
+      }
+    }
+    LARP_LOG(Info, "audio", "XMA decoder: thread (LARP_XMA_PRIORITY)", log_arg("priority", priority));
+    g_decoder_priority = priority;
     const HANDLE h = ::CreateThread(nullptr, 0, &decoder_main, nullptr, 0, nullptr);
     if (h != nullptr) ::CloseHandle(h);
-    return h != nullptr;
+    return detail::decoder_thread(h != nullptr);
   }();
-  (void)started;
-  g_wake.store(1);
-  thread::wake_one(g_wake);
+  if (!started) return;
+  g_dirty.store(true, std::memory_order_seq_cst);
+  if (g_parked.load(std::memory_order_seq_cst) && g_parked.exchange(false, std::memory_order_acq_rel)) {
+    g_wake.store(1);
+    thread::wake_one(g_wake);
+  }
 }
 
 // A command's data: u32 fields, wherever the title put them.
@@ -762,6 +935,19 @@ bool xma_command(u32 command, const Words& word) {
 
 // The audio coprocessor.
 
+// Flowgraphs the title asked us to load. The requests are acknowledged but
+// the SHAPE graph is not run; each id is reported once, so that silent
+// voices can be tied to the missing processing without flooding the log.
+struct SeenFlowgraphs {
+  std::mutex lock;
+  std::set<u32> seen;
+};
+
+SeenFlowgraphs& seen_flowgraphs() {
+  static SeenFlowgraphs* const s = new SeenFlowgraphs;
+  return *s;
+}
+
 // Audio frames of 128 samples at 48 kHz.
 constexpr u64 kFramesPerSecond = 375;
 
@@ -785,8 +971,7 @@ struct State {
     if ((mask & kind) == 0) return;
     if (messages.size() >= capacity) {
       if (dropped != UINT32_MAX) dropped += 1;
-      LARP_LOG(Trace, "audio", "audio coprocessor: message dropped", log_arg("kind", kind),
-               log_arg("dropped", dropped));
+      LARP_LOG(Debug, "audio", "coprocessor message dropped", log_arg("kind", kind), log_arg("dropped", dropped));
       return;
     }
     Message message{};
@@ -838,32 +1023,38 @@ Hresult acp_submit(Acp* self, u32 command, u64 id, u32 /*frame*/, const void* da
   static std::atomic<u64> seen{0};
   if (command < 64) {
     const u64 bit = u64{1} << command;
-    if ((seen.fetch_or(bit) & bit) == 0) {
-      LARP_LOG(Debug, "audio", "audio coprocessor: first command of this kind", log_arg("command", command));
+    if ((seen.load(std::memory_order_relaxed) & bit) == 0 &&
+        (seen.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
+      LARP_LOG(Info, "audio", "first coprocessor command of this kind", log_arg("command", command));
     }
   }
+  const std::lock_guard guard(self->lock);
+  State& state = self->state;
   // The command's data starts with these u32 fields.
   const Words word{data};
-  // The state's lock guards the registrations and the message queue, which
-  // an XMA command does not touch, so it is not held across one: the title's
-  // other calls on the object (its message reads) do not wait behind a
-  // context's lock.
   switch (command) {
-    case detail::kRegisterMessages: {
-      const std::lock_guard guard(self->lock);
-      self->state.mask |= word(0).value_or(0);
+    case detail::kRegisterMessages:
+      state.mask |= word(0).value_or(0);
       break;
-    }
-    case detail::kUnregisterMessages: {
-      const std::lock_guard guard(self->lock);
-      self->state.mask &= ~word(0).value_or(0);
+    case detail::kUnregisterMessages:
+      state.mask &= ~word(0).value_or(0);
       break;
-    }
     case detail::kLoadFlowgraph: {
-      u8 flowgraph[4];
-      put_le(flowgraph, word(1).value_or(0), 4);
-      const std::lock_guard guard(self->lock);
-      self->state.post(detail::kFlowgraphCompleted, flowgraph);
+      const u32 flowgraph = word(1).value_or(0);
+      bool report = false;
+      {
+        SeenFlowgraphs& s = seen_flowgraphs();
+        const std::lock_guard seen_guard(s.lock);
+        report = detail::should_report_flowgraph(s.seen, flowgraph);
+      }
+      if (report) {
+        LARP_LOG(Warn, "audio",
+                 "audio flowgraph acknowledged without processing (SHAPE graph execution is not emulated)",
+                 log_arg("flowgraph", flowgraph));
+      }
+      u8 bytes[4];
+      put_le(bytes, flowgraph, 4);
+      state.post(detail::kFlowgraphCompleted, bytes);
       break;
     }
     default:
@@ -874,12 +1065,11 @@ Hresult acp_submit(Acp* self, u32 command, u64 id, u32 /*frame*/, const void* da
       break;
   }
   if (id != 0) {
-    const std::lock_guard guard(self->lock);
     u8 done[16] = {};
     put_le(done, command, 4);
     put_le(done + 4, id, 8);
-    put_le(done + 12, self->state.frame(), 4);
-    self->state.post(detail::kCommandCompleted, done);
+    put_le(done + 12, state.frame(), 4);
+    state.post(detail::kCommandCompleted, done);
   }
   if (notification != 0) {
     if (u8* at = heap_unmap(notification)) {
@@ -913,8 +1103,23 @@ void acp_release(Acp* self) {
   delete self;
 }
 
+// Past the methods we know: a newer title's.
+template <u32 Slot>
+Hresult acp_beyond(Acp* /*self*/) {
+  const std::string slot = std::format("{:#x}", Slot);
+  LARP_LOG(Warn, "audio", "audio coprocessor method not implemented", log_arg("slot", slot));
+  return kNotImpl;
+}
+
 constexpr detail::AcpMethods kAcpMethods{
-    &acp_connect, &acp_disconnect, &acp_submit, &acp_pop_message, &acp_message_count, &acp_release,
+    &acp_connect,
+    &acp_disconnect,
+    &acp_submit,
+    &acp_pop_message,
+    &acp_message_count,
+    &acp_release,
+    {&acp_beyond<0x30>, &acp_beyond<0x38>, &acp_beyond<0x40>, &acp_beyond<0x48>, &acp_beyond<0x50>,
+     &acp_beyond<0x58>, &acp_beyond<0x60>, &acp_beyond<0x68>},
 };
 
 #if defined(LARP_DIAGNOSTICS)
@@ -943,6 +1148,14 @@ constexpr std::string_view kDlls[] = {"acphal.dll"};
 }  // namespace
 
 namespace detail {
+
+bool env_switch_on_value(std::optional<std::string_view> value) noexcept {
+  if (!value) return false;
+  const std::string_view v = trimmed(*value);
+  return !v.empty() && v != "0" && !equals_ignore_ascii_case(v, "off") && !equals_ignore_ascii_case(v, "false");
+}
+
+bool should_report_flowgraph(std::set<u32>& seen, u32 flowgraph) { return seen.insert(flowgraph).second; }
 
 std::optional<u32> ApuRanges::take(u32 size, u32 align) {
   if (free.empty() && !created) free.emplace(kApuBase, UINT32_MAX);
@@ -977,6 +1190,34 @@ void ApuRanges::give_back(u32 start, u32 end) {
   free.insert_or_assign(start, end);
 }
 
+void pump_once() {
+  std::vector<u32> busy;
+  XmaState& state = xma_state();
+  const std::shared_lock guard(state.lock);
+  state.xma.pump(busy);
+}
+
+std::optional<usize> produced(u32 index) {
+  XmaState& state = xma_state();
+  const std::shared_lock guard(state.lock);
+  if (index >= state.xma.count) return std::nullopt;
+  Slot& slot = state.xma.slots[index];
+  const std::lock_guard voice(slot.voice_lock);
+  if (!slot.voice) return std::nullopt;
+  return slot.voice->trace.produced;
+}
+
+usize carries_kept() {
+  Carries& c = carries();
+  const std::lock_guard guard(c.lock);
+  return c.kept.size();
+}
+
+bool decoder_thread(bool spawned) {
+  if (!spawned) LARP_LOG(Error, "audio", "XMA decoder thread did not start: XMA voices stay silent");
+  return spawned;
+}
+
 }  // namespace detail
 
 #if defined(LARP_DIAGNOSTICS)
@@ -990,24 +1231,63 @@ void timing_probe() {
 
 // shortcut: the cached and non-cached sizes are not enforced as limits;
 // enforce them if a title relies on running out.
-Hresult ApuCreateHeap(u32 cached, u32 /*non_cached*/) {
+Hresult ApuCreateHeap(u32 cached, u32 non_cached) {
   if (cached == 0) return kInvalidArg;
   Heap& h = heap();
   const std::lock_guard guard(h.lock);
   if (h.ranges.created) return kAlreadyAllocated;
   h.ranges.created = true;
+  h.sizes[0] = cached;
+  h.sizes[1] = non_cached;
   h.ranges.free.insert_or_assign(kApuBase, UINT32_MAX);
   return kOk;
 }
 
 void* ApuMapApuAddress(u32 apu) { return heap_unmap(apu); }
 
-Hresult ApuAlloc(void** out, u32* apu, u32 size, u32 align, u32 /*flags*/) {
+Hresult ApuAlloc(void** out, u32* apu, u32 size, u32 align, u32 flags) {
   if (out == nullptr || size == 0 || align < 4 || !is_pow2(align)) return kInvalidArg;
-  const auto made = heap_alloc(size, align);
-  if (!made) return kOutOfMemory;
+  const auto made = heap_alloc(size, align, (flags & kAllocNonCached) != 0);
+  if (!made) {
+    made.error().report();
+    return kOutOfMemory;
+  }
   *out = made->ptr;
   if (apu != nullptr) *apu = made->apu;
+  return kOk;
+}
+
+Hresult ApuHeapGetState(ApuHeapState* state, u32 flags) {
+  bool non_cached = false;
+  switch (flags) {
+    case kAllocCached:
+      break;
+    case kAllocNonCached:
+      non_cached = true;
+      break;
+    default:
+      return kInvalidArg;
+  }
+  if (state == nullptr) return kInvalidArg;
+  Heap& h = heap();
+  const std::lock_guard guard(h.lock);
+  if (!h.ranges.created) return kNotAllocated;
+  const auto saturating = [](u32 a, usize b) {
+    return static_cast<u32>(std::min<u64>(u64{a} + static_cast<u32>(b), UINT32_MAX));
+  };
+  ApuHeapState s;
+  u64 used = 0;
+  for (const auto& [host, block] : h.blocks) {
+    if (block.non_cached != non_cached) continue;
+    s.allocations += 1;
+    s.bytes_allocated = saturating(s.bytes_allocated, block.size);
+    s.bytes_lost = saturating(s.bytes_lost, block.alloc_size - block.size);
+    used += block.alloc_size;
+  }
+  const u64 total = h.sizes[non_cached ? 1 : 0];
+  s.bytes_free = static_cast<u32>(total > used ? total - used : 0);
+  s.largest_free_block = s.bytes_free;
+  *state = s;
   return kOk;
 }
 
@@ -1023,7 +1303,7 @@ bool ApuIsVirtualAddressValid(const void* ptr, u32 align) {
 Hresult AcpHalAllocateShapeContexts(ShapeContexts* contexts) {
   if (contexts == nullptr) return kInvalidArg;
   Contexts& state = contexts_state();
-  const std::lock_guard guard(state.lock);
+  std::unique_lock guard(state.lock);
   if (state.allocated) return kFail;
   // The title passes its request; packed fields are copied out.
   u32 counts[6];
@@ -1032,9 +1312,11 @@ Hresult AcpHalAllocateShapeContexts(ShapeContexts* contexts) {
   u32 addresses[6] = {};
   for (usize i = 0; i < 6; ++i) {
     if (counts[i] == 0) continue;
-    const auto made = heap_alloc(static_cast<usize>(counts[i]) * kContextBytes[i], 256);
+    const auto made = heap_alloc(static_cast<usize>(counts[i]) * kContextBytes[i], 256, false);
     if (!made) {
       for (void* p : arrays) heap_free(static_cast<u8*>(p));
+      guard.unlock();
+      made.error().report();
       return kOutOfMemory;
     }
     arrays[i] = made->ptr;
@@ -1066,6 +1348,16 @@ Hresult AcpHalReleaseShapeContexts() {
     xs.xma.slots.reset();
     xs.xma.count = 0;
   }
+  {
+    Carries& c = carries();
+    const std::lock_guard carries_guard(c.lock);
+    c.kept.clear();
+  }
+  {
+    SeenFlowgraphs& s = seen_flowgraphs();
+    const std::lock_guard seen_guard(s.lock);
+    s.seen.clear();
+  }
   for (const usize p : arrays) heap_free(reinterpret_cast<u8*>(p));
   return kOk;
 }
@@ -1090,6 +1382,7 @@ HleModule module() {
       LARP_HLE_EXPORT(ApuAlloc),
       LARP_HLE_EXPORT(ApuCreateHeap),
       LARP_HLE_EXPORT(ApuFree),
+      LARP_HLE_EXPORT(ApuHeapGetState),
       LARP_HLE_EXPORT(ApuIsVirtualAddressValid),
       LARP_HLE_EXPORT(ApuMapApuAddress),
       LARP_HLE_EXPORT(ApuMapVirtualAddress),

@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include "check.h"
 #include "larp/loader/crash.h"
 #include "larp/loader/hooks.h"
+#include "larp/loader/stacks.h"
 #include "larp/loader/thunks.h"
 
 using namespace larp;
@@ -207,4 +209,110 @@ TEST(crash_unwind_into_respects_stack_bounds) {
   crash::unwind_into(context, 0, 8, frames);
   REQUIRE(frames.size() == 1);
   CHECK(frames[0] == context.Rip);
+}
+
+// larp-loader crash.rs tests at 06c7b857.
+TEST(crash_access_violation_without_two_parameters_has_no_memory_detail) {
+  EXCEPTION_RECORD record{};
+  record.NumberParameters = 0;
+  CHECK(cd::access_violation_detail(record) == " (access violation details unavailable: 0 exception parameter(s))");
+  record.NumberParameters = 1;
+  CHECK(cd::access_violation_detail(record) == " (access violation details unavailable: 1 exception parameter(s))");
+  record.NumberParameters = 2;
+  record.ExceptionInformation[0] = 1;
+  record.ExceptionInformation[1] = 0;
+  CHECK(cd::access_violation_detail(record).starts_with(" (write 0x0: "));
+}
+
+TEST(crash_thrown_checks_the_throw_metadata) {
+  constexpr uptr kMagic = 0x19930520;
+  const uptr none[4] = {kMagic, 0, 0, 0};
+  CHECK(!cd::thrown(none).has_value());
+
+  alignas(8) u8 storage[128] = {};
+  const auto put = [&](usize at, u32 v) { std::memcpy(storage + at, &v, 4); };
+  const uptr base = reinterpret_cast<uptr>(storage);
+  const uptr parameters[4] = {kMagic, 0, base, base};
+  put(12, 32);  // ThrowInfo: the catchable type array's RVA
+  put(32, 0);   // an empty array
+  CHECK(!cd::thrown(parameters).has_value());
+  put(32, 65);  // more types than are believable
+  CHECK(!cd::thrown(parameters).has_value());
+
+  put(32, 1);   // one catchable type
+  put(36, 48);  // its RVA
+  put(52, 64);  // its type descriptor's RVA
+  std::memcpy(storage + 80, ".?AVexception@std@@", 20);
+  // A std::exception whose object is null: the name alone.
+  CHECK(cd::thrown(parameters) == std::optional<std::string>(".?AVexception@std@@"));
+  // With an object: the message after the table pointer.
+  const char* object[2] = {nullptr, "broken"};
+  const uptr with_object[4] = {kMagic, reinterpret_cast<uptr>(object), base, base};
+  CHECK(cd::thrown(with_object) == std::optional<std::string>(".?AVexception@std@@: broken"));
+  // An integer.
+  std::memcpy(storage + 80, ".J", 3);
+  const u32 hr = 0x887a0005;
+  const uptr with_int[4] = {kMagic, reinterpret_cast<uptr>(&hr), base, base};
+  CHECK(cd::thrown(with_int) == std::optional<std::string>(".J = 0x887a0005"));
+  // Fewer than four parameters, or another magic.
+  CHECK(!cd::thrown(std::span<const uptr>(with_int, 3)).has_value());
+  const uptr other[4] = {kMagic + 1, 0, base, base};
+  CHECK(!cd::thrown(other).has_value());
+}
+
+TEST(crash_handler_ignores_missing_pointers) {
+  CHECK(cd::handler(nullptr) == EXCEPTION_CONTINUE_SEARCH);
+  EXCEPTION_RECORD record{};
+  CONTEXT context{};
+  EXCEPTION_POINTERS pointers{&record, nullptr};
+  CHECK(cd::handler(&pointers) == EXCEPTION_CONTINUE_SEARCH);
+  pointers = {nullptr, &context};
+  CHECK(cd::handler(&pointers) == EXCEPTION_CONTINUE_SEARCH);
+}
+
+// The write-back loop's base wraps near the top of the address space instead
+// of overflowing: clwb [rax]; add rax, 0x40; cmp rax, rdx; jbe -13.
+TEST(crash_clwb_loop_does_not_overflow_near_u64_max) {
+  alignas(32) u8 code[32] = {0x66, 0x0f, 0xae, 0x30, 0x48, 0x83, 0xc0, 0x40, 0x48, 0x39, 0xd0, 0x76, 0xf3};
+  EXCEPTION_RECORD record{};
+  record.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION;
+  alignas(16) CONTEXT context{};
+  context.Rip = reinterpret_cast<u64>(code);
+  context.Rax = 0;
+  context.Rdx = ~u64{0} - 63;
+  EXCEPTION_POINTERS pointers{&record, &context};
+  CHECK(cd::emulate_amd_only(&pointers));
+  CHECK(context.Rip == reinterpret_cast<u64>(code) + 13);
+  CHECK(context.Rax == 0);
+}
+
+// The walk of a copied stack gives the frames of the live walk: the copy is
+// taken from rsp to the stack's base, the registers moved into it.
+TEST(crash_unwind_copy_matches_the_live_walk) {
+  CONTEXT context{};
+  RtlCaptureContext(&context);
+  ULONG_PTR low = 0, high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  const usize len = std::min<usize>(high - static_cast<uptr>(context.Rsp), usize{512} << 10);
+  std::vector<u8> copy(len + (usize{64} << 10), 0);
+  std::memcpy(copy.data(), reinterpret_cast<const void*>(context.Rsp), len);
+  std::vector<u64> live, copied;
+  crash::unwind_into(context, low, high, live);
+  crash::unwind_copy(context, copy, len, copied);
+  REQUIRE(copied.size() >= 2);
+  CHECK(copied[0] == context.Rip);
+  CHECK(copied == live);
+  // Nothing copied: the instruction alone.
+  std::vector<u64> none;
+  crash::unwind_copy(context, copy, 0, none);
+  CHECK(none.size() == 1);
+}
+
+// larp-loader stacks.rs tests at 06c7b857.
+TEST(stacks_parse_times) {
+  using stacks::detail::kNever;
+  CHECK(stacks::detail::parse_times("5,2.5") == (std::vector<u64>{2'500'000'000, 5'000'000'000}));
+  CHECK(stacks::detail::parse_times("inf,1e30") == (std::vector<u64>{kNever, kNever}));
+  CHECK(stacks::detail::parse_times(" 1 ,x,-3,-inf,nan") == (std::vector<u64>{0, 1'000'000'000, kNever, kNever}));
+  CHECK(stacks::detail::parse_times("").empty());
 }

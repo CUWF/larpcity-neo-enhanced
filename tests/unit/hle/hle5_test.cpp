@@ -307,6 +307,13 @@ TEST(media_local_refuses_network) {
   CHECK(refused(L"\\\\?\\UNC\\server\\share\\a.mp4", "unc", "server"));
   CHECK(refused(L"\\\\?\\Volume{x}\\a.mp4", "unc", "Volume{x}"));
   CHECK(refused(L"file://other/C:/x.mp4", "file", "other"));
+  // file: URLs whose path is a network path (06c7b857: after decoding, two or
+  // more leading separators).
+  CHECK(refused(L"file:////server/share/video.mp4", "unc", "server"));
+  CHECK(refused(L"file:\\\\server\\share\\video.mp4", "unc", "server"));
+  CHECK(refused(L"file://localhost//server/share/video.mp4", "unc", "server"));
+  CHECK(refused(L"file:///%2Fserver/share/video.mp4", "unc", "server"));
+  CHECK(refused(L"file:///%5Cserver/share/video.mp4", "unc", "server"));
 }
 
 TEST(media_local_accepts_files) {
@@ -327,6 +334,8 @@ TEST(media_local_accepts_files) {
   CHECK(accepted(L"file://localhost/C:/x.mp4", L"C:\\x.mp4"));
   CHECK(accepted(L"FILE://LocalHost/C:/x.mp4", L"C:\\x.mp4"));
   CHECK(accepted(L"file:C:/x.mp4", L"C:\\x.mp4"));
+  CHECK(accepted(L"file:/C:/game/video.mp4", L"C:\\game\\video.mp4"));
+  CHECK(accepted(L"file:movies/intro.mp4", L"file:movies/intro.mp4"));
 }
 
 TEST(media_constants_and_null) {

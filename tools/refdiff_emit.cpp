@@ -595,6 +595,45 @@ int bitcode_cases(u64 n) {
   return 0;
 }
 
+// `refdiff emit opt <n>`: the modules of `bitcode` through the passes of
+// bitcode's opt (src/shader/emit/opt.cpp), each setting on a module built
+// anew (every third case after single_latches): the bitcode written and what
+// `usage` finds.
+int opt_cases(u64 n) {
+  constexpr u32 kSettings[11] = {95, 0, 1, 2, 4, 8, 16, 64, 3, 6, 31};
+  for (u64 c = 0; c < n; ++c) {
+    std::string out = std::to_string(c);
+    for (const u32 passes : kSettings) {
+      Gen g;
+      g.m = Mix{0x18a0'0000'0000ull + c * 0x1'0000'0001ull};
+      g.cross = g.m.below(5) == 0;
+      g.chaos = g.m.below(24) == 0;
+      g.i1 = g.md.int_ty(1);
+      g.i32t = g.md.int_ty(32);
+      g.f = g.md.float_ty();
+      g.arr = g.i32t;
+      (void)build(g);
+      if (g.md.failed()) {
+        out += " panic";
+        break;
+      }
+      if (c % 3 == 1) g.md.single_latches();
+      g.md.optimise(passes);
+      const bc::opt::Usage u = g.md.usage();
+      if (g.md.failed()) {
+        out += " p" + std::to_string(passes) + "=panic";
+        continue;
+      }
+      std::string flags;
+      for (const bool b : {u.wave_ops, u.int64, u.typed_uav_loads, u.heap_views, u.heap_samplers, u.atomic64})
+        flags += b ? '1' : '0';
+      out += " p" + std::to_string(passes) + "=" + written(g.md) + " u=" + flags;
+    }
+    std::printf("%s\n", out.c_str());
+  }
+  return 0;
+}
+
 // ---- emit pairs ----
 //
 // pairs: a module of structured code (statement runs, if/else with joined
@@ -1429,7 +1468,8 @@ int rules_run(const char* what, const char* path, u64 limit);
 
 int emit_run(int argc, char** argv) {
   const char* what = argc > 2 ? argv[2] : "";
-  if (std::strcmp(what, "by-hash") == 0 || std::strcmp(what, "sites") == 0 || std::strcmp(what, "reads") == 0) {
+  if (std::strcmp(what, "by-hash") == 0 || std::strcmp(what, "sites") == 0 || std::strcmp(what, "reads") == 0 ||
+      std::strcmp(what, "key") == 0) {
     if (argc < 4) return 2;
     return rules_run(what, argv[3], argc > 4 ? std::strtoull(argv[4], nullptr, 10) : ~0ull);
   }
@@ -1439,6 +1479,7 @@ int emit_run(int argc, char** argv) {
   }
   const u64 n = argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 0;
   if (std::strcmp(what, "bitcode") == 0) return bitcode_cases(n);
+  if (std::strcmp(what, "opt") == 0) return opt_cases(n);
   if (std::strcmp(what, "container") == 0) return container_cases(n);
   if (std::strcmp(what, "sampler") == 0) return sampler_cases(n);
   if (std::strcmp(what, "pairs") == 0) return pairs_cases(n);

@@ -2,9 +2,11 @@
 // modules/display.rs); see the header.
 #include "larp/hle/modules/display.h"
 
+#include <cstring>
 #include <string>
 
 #include "larp/core/log.h"
+#include "larp/hle/gpu_hooks.h"
 #include "larp/hle/modules/xasync.h"
 
 #include <windows.h>
@@ -15,10 +17,18 @@ namespace {
 
 using xgameruntime::Object;
 
-// 2: disabled. We present in SDR, so the title must render SDR.
-// shortcut: HDR output is not done; report enabled, with the host display's
-// luminance, once the swap chain can present HDR.
-u32 try_enable_hdr(const Object*, u32 preference, void*) {
+// 1: enabled (HDR10 when `LARP_HDR=1` and the display is in HDR, which the
+// GPU layer says), 2: disabled (SDR).
+u32 try_enable_hdr(const Object*, u32 preference, void* info) {
+  f32 nits[3] = {};
+  if (hdr_display_info(nits)) {
+    // XDisplayHdrModeInfo: { f32 minToneMapLuminance, maxToneMapLuminance,
+    // maxFullFrameToneMapLuminance }, the title's.
+    if (info != nullptr) std::memcpy(info, nits, sizeof nits);
+    LARP_LOG(Info, "hle", "HDR mode: enabled (HDR10)", log_arg("preference", preference), log_arg("min", nits[0]),
+             log_arg("max", nits[1]), log_arg("max_full", nits[2]));
+    return 1;
+  }
   LARP_LOG(Debug, "hle", "HDR mode: disabled (SDR presentation)", log_arg("preference", preference));
   return 2;
 }

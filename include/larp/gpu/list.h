@@ -184,9 +184,6 @@ bool copy_into_block(This self, This resource, u32 subresource, ID3D12Resource* 
 
 // Indirect executions dropped since the last call.
 [[nodiscard]] u64 take_indirect() noexcept;
-// Draws (any kind, mesh and indirect included) and compute dispatches
-// recorded since the last call.
-[[nodiscard]] std::pair<u64, u64> take_counts() noexcept;
 
 // ---- Submissions (the queue's side; QueueHooks' list entries) ----
 
@@ -261,6 +258,9 @@ struct ListHooks {
   // Host::new_list: open, on one of this thread's allocators. Null with the error's text.
   HostList* (*host_new_list)(std::string* error) = nullptr;
   HostList* (*host_new_closed_list)() = nullptr;  // Host::new_closed_list (null: failed)
+  // HostList::mark_title: the host list is a title list's (not one of the
+  // layer's own), on every one made here.
+  void (*host_list_mark_title)(HostList* list) = nullptr;
   void (*host_list_drop)(HostList* list) = nullptr;
   // Host::uav_buffer(Pool::Bind, bytes): a reference of the caller's, or null.
   ID3D12Resource* (*host_uav_buffer)(u64 bytes) = nullptr;
@@ -276,6 +276,13 @@ struct ListHooks {
   void (*host_list_reset)(const HostList* list) = nullptr;
   void (*host_list_release)(const HostList* list) = nullptr;
   bool (*host_list_untouched)(const HostList* list) = nullptr;
+  // HostList::noted_barrier: a barrier of the title's was recorded on it.
+  void (*host_list_noted_barrier)(const HostList* list) = nullptr;
+  // HostList::pix_set_marker / pix_begin_event / pix_end_event: the title's
+  // PIX marker and events, where markers are forwarded (gpu/pix.h).
+  void (*host_list_pix_set_marker)(const HostList* list, std::string_view name) = nullptr;
+  void (*host_list_pix_begin_event)(const HostList* list, std::string_view name) = nullptr;
+  void (*host_list_pix_end_event)(const HostList* list) = nullptr;
   u64 (*host_list_scratch_kept)(const HostList* list) = nullptr;
   void (*host_list_end_at_write)(const HostList* list) = nullptr;
   bool (*host_list_ends_at_write)(const HostList* list) = nullptr;
@@ -378,6 +385,8 @@ struct ListHooks {
   bool (*texture_committed)(const u8* at, usize len) = nullptr;
   void (*cardzones_own_start)(const HostList* list) = nullptr;  // cardzones::own(list, cardzones::START)
   void (*framewaits_happened_draw)() = nullptr;                 // framewaits::happened(Then::Draw)
+  // dlssfg::discard_recording(list): at the list's reset and at its end.
+  void (*dlssfg_discard_recording)(This list) = nullptr;
 };
 void set_list_hooks(const ListHooks& hooks) noexcept;
 [[nodiscard]] ListHooks list_hooks() noexcept;

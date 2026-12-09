@@ -1,8 +1,15 @@
 // Second batch of the runtime: XAsync and task queues, QueryApiImpl, and the
 // offline areas (user, package, game ui, networking, speech) through the
 // method tables titles call.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "check.h"
@@ -190,12 +197,466 @@ TEST(xtaskqueue_terminate_and_handles) {
   CHECK(xasync::XTaskQueueSubmitDelayedCallback(queue, 0, 0, &queued, &on_task) == kOk);
   CHECK(queued == 0);
   bool terminated = false;
-  CHECK(xasync::XTaskQueueTerminate(queue, false, &terminated, &on_terminated) == kOk);
+  // Waiting: what was queued is cancelled and the callback has run on return.
+  CHECK(xasync::XTaskQueueTerminate(queue, true, &terminated, &on_terminated) == kOk);
   CHECK(queued == 2);  // cancelled
   CHECK(terminated);
   CHECK(xasync::XTaskQueueSubmitDelayedCallback(queue, 0, 0, &queued, &on_task) == xasync::kAbort);
   CHECK(!xasync::XTaskQueueDispatch(queue, 0, 0xFFFF'FFFFu));  // ends at once: nothing can come
   xasync::XTaskQueueCloseHandle(queue);
+}
+
+// --- XTaskQueue termination and XAsync races, as the release's tests (xasync.rs at 06c7b857) ---
+
+namespace {
+
+// A flag threads wait on.
+struct Gate {
+  std::mutex lock;
+  std::condition_variable cv;
+  bool open = false;
+
+  void set() {
+    {
+      const std::lock_guard guard(lock);
+      open = true;
+    }
+    cv.notify_all();
+  }
+  // True when set within `ms`.
+  bool wait(int ms = 2000) {
+    std::unique_lock guard(lock);
+    return cv.wait_for(guard, std::chrono::milliseconds(ms), [&] { return open; });
+  }
+};
+
+// Events of callbacks, in order.
+struct Events {
+  std::mutex lock;
+  std::vector<std::string> list;
+
+  void push(std::string_view e) {
+    const std::lock_guard guard(lock);
+    list.emplace_back(e);
+  }
+  std::vector<std::string> get() {
+    const std::lock_guard guard(lock);
+    return list;
+  }
+};
+
+using Strings = std::vector<std::string>;
+
+Queue* manual_queue() {
+  Queue* queue = nullptr;
+  CHECK(xasync::XTaskQueueCreate(0, 0, &queue) == kOk);
+  return queue;
+}
+
+void store_canceled(void* context, bool canceled) {
+  static_cast<std::atomic<int>*>(context)->store(canceled ? 2 : 1, std::memory_order_release);
+}
+
+struct OrderCtx {
+  Events events;
+};
+void order_delayed(void* context, bool canceled) {
+  static_cast<OrderCtx*>(context)->events.push(canceled ? "delayed_canceled" : "delayed_ran");
+}
+void open_gate(void* context) { static_cast<Gate*>(context)->set(); }
+void order_terminated(void* context) { static_cast<OrderCtx*>(context)->events.push("terminated"); }
+
+struct InFlightCtx {
+  Gate entered;
+  Gate release;
+  Events events;
+  std::atomic<bool> first{true};
+};
+// The first call blocks until released; later ones record whether cancelled.
+void in_flight_cb(void* context, bool canceled) {
+  InFlightCtx* ctx = static_cast<InFlightCtx*>(context);
+  if (ctx->first.exchange(false)) {
+    CHECK(!canceled);
+    ctx->entered.set();
+    ctx->release.wait(10000);
+    ctx->events.push("in_flight_done");
+  } else {
+    ctx->events.push(canceled ? "queued_canceled" : "queued_ran");
+  }
+}
+void in_flight_terminated(void* context) { static_cast<InFlightCtx*>(context)->events.push("terminated"); }
+
+struct AsyncOnlyCtx {
+  Gate allow;
+  Gate done;
+  std::thread::id ran_on;
+};
+void async_only_terminated(void* context) {
+  AsyncOnlyCtx* ctx = static_cast<AsyncOnlyCtx*>(context);
+  ctx->allow.wait(10000);
+  ctx->ran_on = std::this_thread::get_id();
+  ctx->done.set();
+}
+
+struct DeferredCtx {
+  Gate entered;
+  Gate release;
+  Gate terminated;
+  Events events;
+};
+void deferred_work(void* context, bool canceled) {
+  DeferredCtx* ctx = static_cast<DeferredCtx*>(context);
+  CHECK(!canceled);
+  ctx->entered.set();
+  ctx->release.wait(10000);
+  ctx->events.push("in_flight_done");
+}
+void deferred_terminated(void* context) {
+  DeferredCtx* ctx = static_cast<DeferredCtx*>(context);
+  ctx->events.push("terminated");
+  ctx->terminated.set();
+}
+
+void base_cb(void* context, bool canceled) {
+  static_cast<Events*>(context)->push(canceled ? "base canceled" : "base ran");
+}
+void comp_cb(void* context, bool canceled) {
+  static_cast<Events*>(context)->push(canceled ? "comp canceled" : "comp ran");
+}
+
+struct SerCtx {
+  Gate entered;
+  Gate release;
+  Gate done;
+  Events events;
+};
+void ser_blocker(void* context, bool canceled) {
+  SerCtx* ctx = static_cast<SerCtx*>(context);
+  ctx->entered.set();
+  ctx->release.wait(10000);
+  ctx->events.push(canceled ? "base_first canceled" : "base_first ran");
+}
+void ser_comp(void* context, bool canceled) {
+  static_cast<SerCtx*>(context)->events.push(canceled ? "comp_queued canceled" : "comp_queued ran");
+}
+void ser_base_second(void* context, bool canceled) {
+  SerCtx* ctx = static_cast<SerCtx*>(context);
+  ctx->events.push(canceled ? "base_second canceled" : "base_second ran");
+  ctx->done.set();
+}
+
+struct CleanupGate {
+  Gate in_cleanup;
+  Gate release;
+  std::atomic<Hresult> saw_status{0};
+};
+Hresult gated_provider(u32 op, const xasync::ProviderData* data) {
+  if (op == xasync::kOpCleanup) {
+    CleanupGate* gate = static_cast<CleanupGate*>(data->context);
+    // Asking for the status and completing again inside cleanup neither
+    // deadlocks nor sees the final status early.
+    gate->saw_status.store(xasync::XAsyncGetStatus(data->block, false), std::memory_order_release);
+    xasync::XAsyncComplete(data->block, xasync::kInvalidArg, 0);
+    gate->in_cleanup.set();
+    gate->release.wait(10000);
+  }
+  return kOk;
+}
+Hresult noop_provider(u32, const xasync::ProviderData*) { return kOk; }
+
+}  // namespace
+
+TEST(xasync_pending_cancel_then_reuse_of_the_block) {
+  Queue* q = manual_queue();
+  AsyncBlock block{};
+  block.queue = q;
+  Gate go1, done1, go2;
+  CHECK(xasync::pending_with(&block, &g_identity, [&]() -> xasync::AsyncData {
+          go1.wait(10000);
+          done1.set();
+          return std::vector<u8>{1, 2, 3, 4};
+        }) == kOk);
+  CHECK(xasync::XAsyncGetStatus(&block, false) == xasync::kPending);
+
+  // Cancelled while the worker is still blocked: cleanup runs at once.
+  xasync::XAsyncCancel(&block);
+  CHECK(xasync::XAsyncGetStatus(&block, false) == xasync::kAbort);
+
+  // The same block at once for a new call.
+  CHECK(xasync::pending_with(&block, &g_other_identity, [&]() -> xasync::AsyncData {
+          go2.wait(10000);
+          return std::vector<u8>{9, 8};
+        }) == kOk);
+
+  // The first (cancelled) worker ends: it must not complete the second call.
+  go1.set();
+  CHECK(done1.wait());
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  CHECK(xasync::XAsyncGetStatus(&block, false) == xasync::kPending);
+
+  go2.set();
+  CHECK(xasync::XAsyncGetStatus(&block, true) == kOk);
+  u8 out[2] = {};
+  usize used = 0;
+  CHECK(xasync::XAsyncGetResult(&block, &g_other_identity, sizeof out, out, &used) == kOk);
+  CHECK(used == 2);
+  CHECK(out[0] == 9 && out[1] == 8);
+  xasync::XTaskQueueCloseHandle(q);
+}
+
+TEST(xasync_get_result_is_claimed_by_one_of_two_callers) {
+  Queue* q = manual_queue();
+  for (int round = 0; round < 32; ++round) {
+    AsyncBlock block{};
+    block.queue = q;
+    CHECK(xasync::finished_with(&block, &g_identity, std::vector<u8>{0xDE, 0xAD, 0xBE, 0xEF}) == kOk);
+    CHECK(xasync::XAsyncGetStatus(&block, true) == kOk);
+
+    // A buffer too small fails without using the call up.
+    u8 tiny[2] = {};
+    CHECK(xasync::XAsyncGetResult(&block, &g_identity, sizeof tiny, tiny, nullptr) == xasync::kNotSufficientBuffer);
+
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    u8 buf1[4] = {};
+    Hresult hr1 = 0;
+    std::thread other([&] {
+      ready.fetch_add(1);
+      while (!go.load()) std::this_thread::yield();
+      hr1 = xasync::XAsyncGetResult(&block, &g_identity, sizeof buf1, buf1, nullptr);
+    });
+    while (ready.load() == 0) std::this_thread::yield();
+    u8 buf2[4] = {};
+    go.store(true);
+    const Hresult hr2 = xasync::XAsyncGetResult(&block, &g_identity, sizeof buf2, buf2, nullptr);
+    other.join();
+    const u8 want[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    const bool first = hr1 == kOk && std::memcmp(buf1, want, 4) == 0 && hr2 == xasync::kIllegalMethodCall;
+    const bool second = hr2 == kOk && std::memcmp(buf2, want, 4) == 0 && hr1 == xasync::kIllegalMethodCall;
+    CHECK(first || second);
+  }
+  xasync::XTaskQueueCloseHandle(q);
+}
+
+TEST(xtaskqueue_delayed_callback_on_terminated_queue_runs_canceled) {
+  Queue* q = manual_queue();
+  std::atomic<int> state{0};
+  CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 25, &state, &store_canceled) == kOk);
+  CHECK(xasync::XTaskQueueTerminate(q, true, nullptr, nullptr) == kOk);
+  // Waiting: the delayed callback has already run, cancelled, on return.
+  CHECK(state.load(std::memory_order_acquire) == 2);
+  CHECK(!xasync::XTaskQueueDispatch(q, 0, 0));
+  xasync::XTaskQueueCloseHandle(q);
+}
+
+TEST(xtaskqueue_terminate_wakes_a_long_delay_before_its_callback) {
+  Queue* q = manual_queue();
+  OrderCtx ctx;
+  CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 5000, &ctx, &order_delayed) == kOk);
+  const auto started = std::chrono::steady_clock::now();
+  CHECK(xasync::XTaskQueueTerminate(q, true, &ctx, &order_terminated) == kOk);
+  CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(2));
+  CHECK(ctx.events.get() == (Strings{"delayed_canceled", "terminated"}));
+  CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &ctx, &order_delayed) == xasync::kAbort);
+  xasync::XTaskQueueCloseHandle(q);
+}
+
+TEST(xtaskqueue_terminate_waits_for_callbacks_in_flight) {
+  // Manual (0), thread pool (1), serialized (2) and immediate (3) work ports.
+  for (const u32 mode : {0u, 1u, 2u, 3u}) {
+    Queue* q = nullptr;
+    REQUIRE(xasync::XTaskQueueCreate(mode, 0, &q) == kOk);
+    InFlightCtx ctx;
+    std::thread runner;
+    if (mode == 0) {
+      CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &ctx, &in_flight_cb) == kOk);
+      runner = std::thread([&] { CHECK(xasync::XTaskQueueDispatch(q, 0, 0xFFFF'FFFFu)); });
+    } else {
+      // (An immediate port runs the callback inside the submit.)
+      runner = std::thread([&] { CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &ctx, &in_flight_cb) == kOk); });
+    }
+    REQUIRE(ctx.entered.wait());
+    // One more behind it, where the port queues: cancelled by the terminate.
+    // (Not on the thread pool, where another worker would take it at once.)
+    const bool queues = mode == 0 || mode == 2;
+    if (queues) CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &ctx, &in_flight_cb) == kOk);
+
+    Gate term_done;
+    Hresult term_hr = -1;
+    std::thread terminator([&] {
+      term_hr = xasync::XTaskQueueTerminate(q, true, &ctx, &in_flight_terminated);
+      term_done.set();
+    });
+    CHECK(!term_done.wait(50));  // waits for the callback in flight
+    ctx.release.set();
+    CHECK(term_done.wait());
+    terminator.join();
+    runner.join();
+    CHECK(term_hr == kOk);
+
+    const Strings events = ctx.events.get();
+    CHECK(events.size() == (queues ? 3u : 2u));
+    if (queues) CHECK(std::find(events.begin(), events.end(), "queued_canceled") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "in_flight_done") != events.end());
+    CHECK(!events.empty() && events.back() == "terminated");
+    xasync::XTaskQueueCloseHandle(q);
+  }
+}
+
+TEST(xtaskqueue_terminate_without_waiting_runs_its_callback_on_another_thread) {
+  // An empty queue: the callback is not run inside the call.
+  {
+    Queue* q = manual_queue();
+    AsyncOnlyCtx ctx;
+    CHECK(xasync::XTaskQueueTerminate(q, false, &ctx, &async_only_terminated) == kOk);
+    ctx.allow.set();  // (never reached, were the callback run inside the call)
+    CHECK(ctx.done.wait());
+    CHECK(ctx.ran_on != std::this_thread::get_id());
+    xasync::XTaskQueueCloseHandle(q);
+  }
+  // With a callback in flight: returns at once, and the termination callback
+  // comes after the callback in flight has ended.
+  {
+    Queue* q = manual_queue();
+    DeferredCtx ctx;
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &ctx, &deferred_work) == kOk);
+    std::thread runner([&] { CHECK(xasync::XTaskQueueDispatch(q, 0, 0xFFFF'FFFFu)); });
+    REQUIRE(ctx.entered.wait());
+    CHECK(xasync::XTaskQueueTerminate(q, false, &ctx, &deferred_terminated) == kOk);
+    CHECK(!ctx.terminated.wait(50));
+    ctx.release.set();
+    CHECK(ctx.terminated.wait());
+    runner.join();
+    CHECK(ctx.events.get() == (Strings{"in_flight_done", "terminated"}));
+    // Closed after terminating without waiting: nothing is left behind.
+    xasync::XTaskQueueCloseHandle(q);
+  }
+  // Queued work is cancelled on another thread.
+  {
+    Queue* q = manual_queue();
+    std::atomic<int> state{0};
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(q, 0, 0, &state, &store_canceled) == kOk);
+    Gate terminated;
+    CHECK(xasync::XTaskQueueTerminate(q, false, &terminated, &open_gate) == kOk);
+    xasync::XTaskQueueCloseHandle(q);
+    // The termination callback follows the cancelled task.
+    CHECK(terminated.wait());
+    CHECK(state.load() == 2);
+  }
+}
+
+TEST(xtaskqueue_terminate_of_a_composite_cancels_only_its_own_tasks) {
+  // Manual ports shared with the base queue.
+  {
+    Queue* base = manual_queue();
+    void* work_port = nullptr;
+    void* comp_port = nullptr;
+    CHECK(xasync::XTaskQueueGetPort(base, 0, &work_port) == kOk);
+    CHECK(xasync::XTaskQueueGetPort(base, 1, &comp_port) == kOk);
+    Queue* composite = nullptr;
+    REQUIRE(xasync::XTaskQueueCreateComposite(work_port, comp_port, &composite) == kOk);
+
+    Events rec;
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(base, 0, 0, &rec, &base_cb) == kOk);
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(composite, 0, 0, &rec, &comp_cb) == kOk);
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(base, 0, 0, &rec, &base_cb) == kOk);
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(composite, 1, 0, &rec, &comp_cb) == kOk);
+
+    CHECK(xasync::XTaskQueueTerminate(composite, true, nullptr, nullptr) == kOk);
+    CHECK(rec.get() == (Strings{"comp canceled", "comp canceled"}));
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(composite, 0, 0, &rec, &comp_cb) == xasync::kAbort);
+    CHECK(!xasync::XTaskQueueDispatch(composite, 0, 0));
+
+    // The base queue's two tasks are still there and run.
+    CHECK(xasync::XTaskQueueDispatch(base, 0, 0));
+    CHECK(xasync::XTaskQueueDispatch(base, 0, 0));
+    CHECK(!xasync::XTaskQueueDispatch(base, 0, 0));
+    CHECK(rec.get() == (Strings{"comp canceled", "comp canceled", "base ran", "base ran"}));
+    xasync::XTaskQueueCloseHandle(composite);
+    xasync::XTaskQueueCloseHandle(base);
+  }
+  // A serialized port shared with the base queue, a base task running.
+  {
+    Queue* base = nullptr;
+    REQUIRE(xasync::XTaskQueueCreate(2, 2, &base) == kOk);
+    void* work_port = nullptr;
+    void* comp_port = nullptr;
+    CHECK(xasync::XTaskQueueGetPort(base, 0, &work_port) == kOk);
+    CHECK(xasync::XTaskQueueGetPort(base, 1, &comp_port) == kOk);
+    Queue* composite = nullptr;
+    REQUIRE(xasync::XTaskQueueCreateComposite(work_port, comp_port, &composite) == kOk);
+
+    SerCtx ctx;
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(base, 0, 0, &ctx, &ser_blocker) == kOk);
+    REQUIRE(ctx.entered.wait());
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(composite, 0, 0, &ctx, &ser_comp) == kOk);
+    CHECK(xasync::XTaskQueueSubmitDelayedCallback(base, 0, 0, &ctx, &ser_base_second) == kOk);
+
+    // Does not wait for the base queue's running task; cancels only its own.
+    CHECK(xasync::XTaskQueueTerminate(composite, true, nullptr, nullptr) == kOk);
+    CHECK(ctx.events.get() == (Strings{"comp_queued canceled"}));
+
+    ctx.release.set();
+    CHECK(ctx.done.wait());
+    CHECK(ctx.events.get() == (Strings{"comp_queued canceled", "base_first ran", "base_second ran"}));
+    xasync::XTaskQueueCloseHandle(composite);
+    xasync::XTaskQueueCloseHandle(base);
+  }
+}
+
+TEST(xasync_get_status_waits_through_cleanup_and_the_block_can_be_reused) {
+  Queue* q = manual_queue();
+  // A success without a result, and a failure.
+  for (const Hresult terminal : {kOk, xasync::kAbort}) {
+    AsyncBlock block{};
+    block.queue = q;
+    CleanupGate gate;
+    CHECK(xasync::XAsyncBegin(&block, &gate, nullptr, nullptr, &gated_provider) == kOk);
+
+    std::thread completer([&] { xasync::XAsyncComplete(&block, terminal, 0); });
+    REQUIRE(gate.in_cleanup.wait());
+    CHECK(gate.saw_status.load(std::memory_order_acquire) == xasync::kPending);
+    CHECK(xasync::XAsyncGetStatus(&block, false) == xasync::kPending);
+
+    Gate waited;
+    Hresult got = 0;
+    std::thread waiter([&] {
+      got = xasync::XAsyncGetStatus(&block, true);
+      waited.set();
+    });
+    CHECK(!waited.wait(50));  // blocked while cleanup runs
+    gate.release.set();
+    CHECK(waited.wait());
+    waiter.join();
+    completer.join();
+    CHECK(got == terminal);
+
+    // The same block again at once.
+    CHECK(xasync::XAsyncBegin(&block, nullptr, nullptr, nullptr, &noop_provider) == kOk);
+    xasync::XAsyncComplete(&block, kOk, 0);
+    CHECK(xasync::XAsyncGetStatus(&block, true) == kOk);
+  }
+  xasync::XTaskQueueCloseHandle(q);
+}
+
+TEST(xasync_get_status_waiting_never_answers_pending) {
+  Queue* q = manual_queue();
+  for (int round = 0; round < 128; ++round) {
+    const Hresult terminal = round % 2 == 0 ? kOk : xasync::kAbort;
+    AsyncBlock block{};
+    block.queue = q;
+    CHECK(xasync::XAsyncBegin(&block, nullptr, nullptr, nullptr, &noop_provider) == kOk);
+    std::atomic<bool> go{false};
+    std::thread completer([&] {
+      while (!go.load()) std::this_thread::yield();
+      xasync::XAsyncComplete(&block, terminal, 0);
+    });
+    go.store(true);
+    const Hresult hr = xasync::XAsyncGetStatus(&block, true);
+    completer.join();
+    CHECK(hr == terminal);
+  }
+  xasync::XTaskQueueCloseHandle(q);
 }
 
 TEST(query_api_impl_finds_objects) {

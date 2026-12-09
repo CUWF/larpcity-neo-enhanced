@@ -32,6 +32,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "larp/core/base.h"
@@ -80,11 +81,19 @@ class Kept {
   std::vector<u8> bytes_;
 };
 
-// A stored result read back: the data record, the decoded bytes at its end.
+// A stored result read back: the reading thread's scratch buffer (given back
+// when this goes, unless it is larger than 8 MiB) and the decoded bytes in it.
 struct Stored {
   std::vector<u8> record;
   usize start = 0;
-  [[nodiscard]] std::span<const u8> bytes() const noexcept { return std::span<const u8>(record).subspan(start); }
+  usize end = 0;
+  Stored() = default;
+  Stored(Stored&&) noexcept = default;
+  Stored& operator=(Stored&&) noexcept = default;
+  ~Stored();
+  [[nodiscard]] std::span<const u8> bytes() const noexcept {
+    return std::span<const u8>(record).subspan(start, end - start);
+  }
 };
 
 // A request the store could serve or keep.
@@ -123,6 +132,44 @@ namespace detail {
 [[nodiscard]] std::array<u8, 32> identity() noexcept;
 // Waits (tests) until the store has been read and the writer's queue is empty.
 bool wait_idle(u32 timeout_ms);
+// The store's size limit from `LARP_DSTORAGE_CACHE_GB` (256 without a
+// number), in bytes, saturating.
+[[nodiscard]] u64 parse_cap_bytes(std::optional<std::string_view> raw) noexcept;
+
+// A store of its own in `dir` (tests): the process's store and its writer
+// thread are not involved; entries are appended and read on the caller's thread.
+class Private {
+ public:
+  enum class Outcome : u8 { Stored, Duplicate, OverCap, Oversized, Failed };
+  Private(const Path& dir, u64 cap);
+  ~Private();
+  Private(const Private&) = delete;
+  Private& operator=(const Private&) = delete;
+  // Opens the two files and reads the index (again: the files are closed first).
+  [[nodiscard]] bool load();
+  void close_files();
+  Outcome append(const FileId& file, const Request& request, std::span<const u8> payload);
+  [[nodiscard]] std::optional<Stored> get(const FileId& file, const Request& request);
+  // Whether a read finds this thread without a handle on the data file.
+  [[nodiscard]] bool no_reader(const FileId& file, const Request& request);
+  [[nodiscard]] bool holds(const FileId& file, const Request& request);
+  [[nodiscard]] usize entries();
+  [[nodiscard]] u64 data_end() const;
+  [[nodiscard]] u64 index_end() const;
+  bool write_data(u64 at, std::span<const u8> bytes);
+  bool write_index(u64 at, std::span<const u8> bytes);
+  // Where the entry's decoded bytes start in the data file.
+  [[nodiscard]] std::optional<u64> payload_offset(const FileId& file, const Request& request);
+
+ private:
+  struct Impl;
+  Impl* impl_;
+};
+// This thread's reader: its handle closed, its scratch buffer dropped, the
+// scratch buffer's capacity.
+void forget_reader_for_tests();
+void drop_reader_scratch_for_tests();
+[[nodiscard]] usize reader_scratch_capacity_for_tests();
 }  // namespace detail
 
 }  // namespace store

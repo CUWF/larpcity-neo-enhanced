@@ -4,6 +4,7 @@
 #include "check.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <initializer_list>
@@ -17,6 +18,7 @@
 #include "larp/core/platform.h"
 #include "larp/loader/after.h"
 #include "larp/loader/callhook.h"
+#include "larp/loader/hooks.h"
 #include "larp/loader/image.h"
 #include "larp/loader/replay.h"
 #include "larp/loader/threads.h"
@@ -448,4 +450,84 @@ TEST(tls_watch_counts_without_a_watch) {
   CHECK(c.hits == 0);
   CHECK(c.small_hits == 0);
   CHECK(tls_watch::at_assertion(0) == "  TLS write watch: not installed");
+}
+
+// larp-loader windows.rs at 06c7b857: pointer slots and code addresses of an
+// image, checked against its sections before a hook uses them.
+TEST(loader_slots_are_checked_against_the_sections) {
+  u8* const mem = static_cast<u8*>(VirtualAlloc(nullptr, 0x3000, MEM_COMMIT | MEM_RESERVE, PAGE_READONLY));
+  REQUIRE(mem != nullptr);
+  const pe::Section sections[] = {
+      {".text", 0x1000, 0x1000, 0, 0, 0x6000'0020},  // code, execute, read
+      {".data", 0x2000, 0x0ff0, 0, 0, 0xC000'0040},  // data, read, write
+  };
+  pe::ImageInfo info{};
+  info.size_of_image = 0x3000;
+  info.sections = sections;
+  const auto image = loader::LoadedImage::adopt(mem, Path(), info);
+  using Kind = loader::SlotError::Kind;
+
+  const auto code = image.code_address(0x1234);
+  REQUIRE(code.has_value());
+  CHECK(*code == image.base() + 0x1234);
+  CHECK(image.code_address(0x2000).error() == (loader::SlotError{Kind::NotCode, 0x2000}));
+  CHECK(image.code_address(0x800).error() == (loader::SlotError{Kind::NotCode, 0x800}));  // the headers
+  CHECK(image.code_address(0x3000).error() == (loader::SlotError{Kind::OutsideImage, 0x3000}));
+
+  // The page is read-only: write_pointer makes it writable and restores it.
+  REQUIRE(image.write_pointer(0x2008, 0x1122'3344'5566'7788).has_value());
+  const auto read = image.read_pointer(0x2008);
+  REQUIRE(read.has_value());
+  CHECK(*read == 0x1122'3344'5566'7788);
+  MEMORY_BASIC_INFORMATION mbi{};
+  VirtualQuery(mem + 0x2008, &mbi, sizeof mbi);
+  CHECK(mbi.Protect == PAGE_READONLY);
+
+  CHECK(image.read_pointer(0x2004).error() == (loader::SlotError{Kind::Misaligned, 0x2004}));
+  CHECK(image.read_pointer(0x1008).error() == (loader::SlotError{Kind::NotData, 0x1008}));
+  CHECK(image.read_pointer(0x2ff0).error() == (loader::SlotError{Kind::NotData, 0x2ff0}));  // past the section
+  CHECK(image.read_pointer(0x2ff8).error() == (loader::SlotError{Kind::NotData, 0x2ff8}));
+  CHECK(image.write_pointer(0x3000, 1).error() == (loader::SlotError{Kind::OutsideImage, 0x3000}));
+  CHECK(image.read_pointer(0xFFFF'FFF8).error() == (loader::SlotError{Kind::OutsideImage, 0xFFFF'FFF8}));
+  CHECK((loader::SlotError{Kind::Misaligned, 0x2004}).text() == "the pointer slot at 0x2004 is not 8-byte aligned");
+  CHECK((loader::SlotError{Kind::OutsideImage, 0x3000}).text() == "0x3000 is outside the image");
+  VirtualFree(mem, 0, MEM_RELEASE);
+}
+
+// larp-loader hooks.rs at 06c7b857: the watchdog's quit flag is given only
+// for the known build and only when the watchdog's trap is where it was found.
+TEST(loader_watchdog_quit_flag_needs_the_build_and_the_trap) {
+  constexpr usize kTrap = 0x23cf683, kQuit = 0x71b6340, kHeartbeat = 0x71b6338;
+  u8* const mem = static_cast<u8*>(VirtualAlloc(nullptr, kTrap + 0x2000, MEM_RESERVE, PAGE_NOACCESS));
+  REQUIRE(mem != nullptr);
+  u8* const page = mem + (kTrap & ~usize{0xfff});
+  REQUIRE(VirtualAlloc(page, 0x2000, MEM_COMMIT, PAGE_READWRITE) != nullptr);
+  const uptr base = reinterpret_cast<uptr>(mem);
+  std::array<u8, 32> hash{0xb9, 0x9f, 0x87, 0x6b, 0x74, 0xd4, 0xa7, 0x7f, 1, 2, 3};
+  CHECK(hooks::watchdog_heartbeat(base, hash) == std::optional<uptr>(base + kHeartbeat));
+  CHECK(!hooks::watchdog_quit_flag(base, hash).has_value());  // no trap there
+  const u8 trap[11] = {0xc7, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x21, 0xd4, 0x8b, 0x4d};
+  std::memcpy(mem + kTrap, trap, sizeof trap);
+  CHECK(hooks::watchdog_quit_flag(base, hash) == std::optional<uptr>(base + kQuit));
+  hash[7] ^= 1;
+  CHECK(!hooks::watchdog_quit_flag(base, hash).has_value());
+  CHECK(!hooks::watchdog_heartbeat(base, hash).has_value());
+  VirtualFree(mem, 0, MEM_RELEASE);
+}
+
+// larp-loader replay.rs test at 06c7b857: the passes of a call count from the
+// number of added slots its begin took, whatever is added meanwhile.
+TEST(replay_passes_use_the_count_captured_by_begin) {
+  const u8 two[2] = {1, 2};
+  const u8 four[4] = {1, 2, 3, 4};
+  replay::replay_for(two);
+  const usize captured = replay::detail::snapshot_added_count();
+  replay::replay_for(four);
+  CHECK(captured == 2);
+  CHECK(replay::detail::replay_slot(2) == std::optional<usize>(0));
+  CHECK(replay::detail::replay_slot(1) == std::optional<usize>(1));
+  CHECK(replay::detail::replay_slot(0) == std::optional<usize>(2));
+  CHECK(!replay::detail::replay_slot(3).has_value());
+  replay::replay_for({});
+  CHECK(replay::detail::snapshot_added_count() == 0);
 }

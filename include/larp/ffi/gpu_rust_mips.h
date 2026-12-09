@@ -35,6 +35,9 @@ typedef struct larp_rs_mip_loaded_t {
   uintptr_t memory;
   uint64_t size;
   uint32_t desc[14];
+  /* The release's row_prefix_len: the start of the placed bytes kept for the
+   * title's row reader (larp_rs_mips_placed_row_prefix). */
+  size_t row_prefix_len;
 } larp_rs_mip_loaded_t;
 uint64_t larp_rs_mips_hand_out_loaded(const larp_rs_mip_loaded_t* loaded);
 
@@ -65,6 +68,8 @@ typedef struct larp_rs_mip_bytes_t {
 bool larp_rs_mips_cpu_image(uint64_t handle, larp_rs_mip_bytes_t* out);
 bool larp_rs_mips_level_image(uint64_t handle, uint32_t level, larp_rs_mip_bytes_t* out);
 bool larp_rs_mips_memory_start(uint64_t handle, size_t len, larp_rs_mip_bytes_t* out);
+/* mips::placed_row_prefix (the release's; false with the pinned source). */
+bool larp_rs_mips_placed_row_prefix(uint64_t handle, size_t len, larp_rs_mip_bytes_t* out);
 void larp_rs_mips_bytes_free(void* token);
 
 #ifdef __cplusplus

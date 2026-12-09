@@ -21,12 +21,12 @@
 // DittoSR, MVFG, 5x and 6x) are read and kept and have no effect; `load`
 // names the ones that are set.
 //
-// Not ported: the menu over the game (larp-hle settings/menu.rs draws with
-// the GPU layer's overlay panel). Nothing queues a change while the title
-// runs until it is, so `asking` hands nothing over; the file and the
-// environment are read once, at `load`.
+// The menu over the game (larp-hle settings/menu.rs) is larp/hle/settings_menu.h:
+// a change made there is written to the file and queued for `asking`. The
+// environment is read once, at `load`.
 #pragma once
 
+#include <atomic>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -44,6 +44,11 @@ namespace larp::hle::settings {
 struct Layer {
   // reflex::set: 0 off, 1 on, 2 on with boost.
   void (*reflex_set)(u8 mode) = nullptr;
+  // antilag::set (the AMD flavor's layer): Anti-Lag 2 on or off.
+  void (*antilag_set)(bool on) = nullptr;
+  // frame::setting_rate (the AMD flavor's layer): the frame-rate cap the title's settings block takes, so
+  // the frame clock follows a cap of 120 or 240.
+  void (*frame_setting_rate)(u32 rate) = nullptr;
   // dlssfg::ask: the pictures made to each of the title's frames.
   u32 (*dlssfg_ask)(u32 count) = nullptr;
   // dlss::ask_upscaler: `has` + `which` stand for the option's value or none.
@@ -65,6 +70,20 @@ void load(const Path& path);
 // menu: read before the title starts (`layer_value`).
 inline constexpr std::string_view LAYER_KEYS[] = {"pipeline_cache_dir", "keep_graphics_pipelines"};
 
+// Whether `key` is a start option of the build's flavor: a key of the settings file that `larp run` reads
+// before the title starts and that is no option of the table, so `load` passes over its line. The AMD
+// flavor has the switches of the AMD line's layer (apps/larp/flavor_amd.h); the NVIDIA flavor has none.
+// Not written into a new file: its text stays the released build's.
+[[nodiscard]] constexpr bool flavor_key([[maybe_unused]] std::string_view key) noexcept {
+#if defined(LARP_FLAVOR_AMD)
+  for (const std::string_view k : {std::string_view("heap_first_lane"), std::string_view("coherent_views"),
+                                   std::string_view("no_live_quads"), std::string_view("cores"),
+                                   std::string_view("fsr_fg_version")})
+    if (k == key) return true;
+#endif
+  return false;
+}
+
 // The value of one of the layer's own keys (LAYER_KEYS) in the settings file
 // at `settings`, as written (its last line); none without the file or the
 // key.
@@ -72,15 +91,44 @@ inline constexpr std::string_view LAYER_KEYS[] = {"pipeline_cache_dir", "keep_gr
 // The same of a file's text.
 [[nodiscard]] std::optional<std::string> layer_value_in(std::string_view text, std::string_view key);
 
+// A value of the menu's own file beside `settings` (`menu_style.ini`, which
+// the released build's settings menu writes; this build has no menu and only
+// reads it): `key = value` lines, trimmed, the last of a key.
+[[nodiscard]] std::optional<std::string> menu_value(const Path& settings, std::string_view key);
+// The same of a file's text.
+[[nodiscard]] std::optional<std::string> menu_value_in(std::string_view text, std::string_view key);
+
+// The console chosen in the settings menu for the next start: true for
+// Series S, false for Series X, none if not chosen.
+[[nodiscard]] std::optional<bool> chosen_console(const Path& settings);
+// Whether the command line chose the console (the menu's choice is then not
+// used).
+void console_from_command_line(bool given) noexcept;
+[[nodiscard]] bool console_was_from_command_line() noexcept;
+
+// Notes that the environment variable `var` was set from the menu's file at
+// the start (not fixed by the user).
+void set_by_menu(std::string_view var);
+[[nodiscard]] bool was_set_by_menu(std::string_view var);
+
 // The output size this run asks for (the environment's, else the file's);
 // none where the title keeps its own saved one. Known from `load` on.
-[[nodiscard]] std::optional<std::pair<u32, u32>> output_size();
+[[nodiscard]] std::optional<std::pair<u32, u32>> requested_resolution();
+// The same, by its name in the pinned source.
+[[nodiscard]] inline std::optional<std::pair<u32, u32>> output_size() { return requested_resolution(); }
 
-// `f` is called once with the run's output size, at the title's first
-// settings apply: the size whichever way it was chosen (the environment, or
-// the title's own saved one), for what must be sized from it before the
-// title makes its back buffers. First call wins.
-void on_output(void (*f)(u32 width, u32 height));
+// Whether the title's update's condition is hooked: a change made while the
+// title runs takes effect at once, and `asking` (with the LOD scale's hold
+// in it) runs every frame.
+[[nodiscard]] bool live() noexcept;
+// Where the title keeps its world LOD scale, in the image
+// (game::hooks' LodScale).
+void lod_scale_at(uptr at) noexcept;
+// One hold of the title's world LOD scale: what the option asked for is put
+// back whenever the title has replaced it. Called at the entry of the
+// settings manager update's condition (`asking`); from a thread's loop when
+// that condition is not watched.
+void lod_scale_once();
 
 // The title's settings manager is hooked: its apply always, its update's
 // condition if `live` (else every change waits for the next start).
@@ -101,9 +149,21 @@ void applying(u8* block);
 void asking(uptr manager);
 
 namespace detail {
-// For the unit tests: forgets what `load` read, the first apply and the run's
-// output size (not `on_output`'s function, which is set once).
+// For the unit tests: forgets what `load` read, the first apply, and the
+// LOD scale's hold.
 void reset_for_test();
+// The legacy UI surface size (+0x63C, +0x640) for outputs below 4K: the
+// virtual HUD's when one is installed, else 3840x2160 to match the patched
+// UI memory pool.
+[[nodiscard]] std::pair<u32, u32> legacy_ui_size(std::optional<std::pair<u32, u32>> active_virtual) noexcept;
+// One look at the title's world LOD scale at `at` and its correction to
+// `want` (f32 bits; 0: nothing asked): the value found before the write,
+// when it wrote.
+[[nodiscard]] std::optional<u32> lod_hold(u32 want, uptr at) noexcept;
+// Whether a correction may be said: sixteen lines a run, then silence.
+[[nodiscard]] bool lod_say(std::atomic<u8>& said) noexcept;
+// The value the hold keeps (none: the title's own).
+void lod_want(std::optional<double> want) noexcept;
 }  // namespace detail
 
 }  // namespace larp::hle::settings

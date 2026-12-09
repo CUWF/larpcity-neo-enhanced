@@ -52,7 +52,7 @@ bool layout(uptr base, Layout& l) noexcept {
   while (at + 8 <= end) {
     const u32 page = u32_at(at);
     const usize block = u32_at(at + 4);
-    if (block < 8) break;
+    if (block < 8 || at + block > end) break;  // a block may not run past the directory
     for (usize e = at + 8; e < at + block; e += 2) {
       const u16 entry = u16_at(e);
       if ((entry >> 12) == 10) l.pointers.push_back(page + (entry & 0xFFFu));  // IMAGE_REL_BASED_DIR64

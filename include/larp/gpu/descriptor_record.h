@@ -105,7 +105,13 @@ struct Shape {
   std::array<u32, 14> rest{};
   friend bool operator==(const Shape&, const Shape&) = default;
 };
-// A placed view's shape and its address, from its 16 description words.
+// Zeroes struct padding and unused union tail words in a placed view
+// description so uninitialized stack bytes from the title do not create
+// distinct shapes for identical views.
+[[nodiscard]] std::array<u32, 16> normalize_placed_desc(bool unordered, const std::array<u32, 16>& desc) noexcept;
+// A placed view's shape and its address, from its 16 description words: the
+// resource description as its key (resource.h's placed_desc_key) and the
+// view's normalized.
 struct Shaped {
   Shape shape;
   u64 address;

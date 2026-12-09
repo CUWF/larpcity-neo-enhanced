@@ -45,14 +45,18 @@ using CameraSource = bool (*)(std::string_view blake3_hex, uptr base);
 [[nodiscard]] std::optional<std::string> bvh_builder(const loader::LoadedImage& image, std::string_view blake3_hex,
                                                      BvhMemory bvh_memory);
 
-// Unless `LARP_UPSCALER=off`: the title's FidelityFX upscaler is answered by
-// DLSS or FSR (the layer's `dlss`, `fsr`): the four FidelityFX imports go to
-// the layer and the title's upscaler pick is detoured to the FidelityFX
-// path. Everything is checked first (the build's hooks, the imports, NGX and
-// AMD's runtime on the host device); each of the two missing is said, and
-// with neither the title is left as it is. A text: a failure that stops the
-// run.
+// Unless `LARP_UPSCALER=off` (or `0`): the title's FidelityFX upscaler is
+// answered by DLSS, FSR or DittoSR (the layer's `dlss`, `fsr`): the four
+// FidelityFX imports go to the layer and the title's upscaler pick is
+// detoured to the FidelityFX path. Everything is checked first (the build's
+// hooks, the imports, NGX, AMD's runtime and DittoSR's on the host device);
+// each one missing is said, and with none the title is left as it is, but
+// for `pick_only` (hooks.rs `upscaler_mode_pick_only`: the pick alone is
+// detoured, so that the smaller console falls back from FidelityFX to the
+// title's own upscaler), which is also placed when no upscaler is wanted. A
+// text: a failure that stops the run.
 [[nodiscard]] std::optional<std::string> dlss(std::string_view blake3_hex, const loader::LoadedImage& image,
-                                              UpscalerMode upscaler_mode, CameraSource camera_source);
+                                              UpscalerMode upscaler_mode, CameraSource camera_source,
+                                              UpscalerMode pick_only = nullptr);
 
 }  // namespace larp::app::imports

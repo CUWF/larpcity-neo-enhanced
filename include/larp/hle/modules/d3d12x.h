@@ -56,6 +56,14 @@ struct GpuEntry {
   void (*stacks_at_stall)(void (*dump)()) = nullptr;
   // larp_gpu::cardmem::ask: the card budget asked for, in bytes (0: none).
   void (*cardmem_ask)(bool given, u64 bytes) = nullptr;
+  // larp_gpu::pipeline::configure_graphics_pipeline_residency (first call
+  // wins, before the shader cache is named) and larp_gpu::set_default_present_cap
+  // (the released layer's; nothing behind them with the pinned one).
+  void (*configure_graphics_pipeline_residency)(bool keep) = nullptr;
+  void (*set_default_present_cap)(u32 width, u32 height) = nullptr;
+  // larp_core::NATIVE_OUTPUT of the released layer: the native ultrawide
+  // output the start chose (set once, before the device is made).
+  void (*set_native_output)(u32 width, u32 height) = nullptr;
 };
 
 // Installs the GPU layer's entry points (replaces the table). Before the
@@ -64,9 +72,20 @@ void set_gpu_entry(const GpuEntry& entry) noexcept;
 [[nodiscard]] const GpuEntry& gpu_entry() noexcept;
 
 // Keeps the host's translations of the title's shaders in `dir` (a folder
-// of the cache) across runs, and its compiled pipelines beside it
-// (`pipelines`).
-void use_shader_cache(const Path& dir);
+// of the cache) across runs, and its compiled pipelines in `pipelines`
+// (beside it, `<cache>/pipelines`, unless the user names another folder:
+// `LARP_PIPELINE_CACHE_DIR`).
+void use_shader_cache(const Path& dir, const Path& pipelines);
+// Whether warmed graphics pipelines stay resident; before `use_shader_cache`.
+void configure_graphics_pipeline_residency(bool keep);
+// Caps implicit swap chain sizing (used when no explicit resolution was
+// requested), so a high-resolution UI plane does not inflate a default
+// Series S swap chain to 4K.
+void set_default_present_cap(u32 width, u32 height);
+// The native ultrawide output the start chose and hooked the title for, told
+// to the layer (the Rust's `larp_core::NATIVE_OUTPUT`); once, before the
+// title makes its device.
+void set_native_output(u32 width, u32 height);
 // Our replacement shaders; the error is the text to show.
 [[nodiscard]] bool shader_replace_open(std::string* error);
 // The title's watchdog heartbeat is at `at`: it is fed while the title's

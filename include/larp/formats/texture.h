@@ -30,8 +30,9 @@
 // Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
 // EXPRESS OR IMPLIED.
 //
-// Ported from larp-formats texture.rs; results are identical to the Rust
-// (see design/PROGRESS.md row 9 and `refdiff texture`).
+// Ported from larp-formats texture.rs as released (commit 06c7b857); results
+// are identical to the Rust (see design/PROGRESS.md row 9 and `refdiff
+// texture`).
 #pragma once
 
 #include <array>
@@ -147,6 +148,7 @@ struct Tail {
   u32 offset = 0;
   u32 x = 0;
   u32 y = 0;
+  u32 z = 0;
 
   friend constexpr bool operator==(const Tail&, const Tail&) = default;
 };
@@ -169,6 +171,12 @@ struct Mip {
 
   friend constexpr bool operator==(const Mip&, const Mip&) = default;
 };
+
+namespace detail {
+// Block-local byte offsets and the copy plan of one swizzle pattern
+// (texture.cpp).
+struct SwizzleTable;
+}  // namespace detail
 
 struct Layout {
   Desc desc;
@@ -198,7 +206,7 @@ struct Layout {
   // differ). Titles use them for render targets and depth, which the
   // host renders; add them when a title copies into or out of one.
   [[nodiscard]] bool addressable() const noexcept {
-    return desc.swizzle == Swizzle::kLinear || !pattern_[0].empty();
+    return desc.swizzle == Swizzle::kLinear || table_ != nullptr;
   }
 
   // Byte offset of element (`x`, `y`) of mip `mip` in array slice or
@@ -243,9 +251,12 @@ struct Layout {
   Result<void> walk(bool to_linear, std::span<const u8> src, std::span<u8> dst, u32 mip, u32 slice,
                     usize row_pitch, usize depth_pitch) const;
 
-  // Byte offsets inside a block of each element coordinate, per axis
-  // (block[axis] entries each); empty for linear and unsupported modes.
-  std::array<std::vector<u32>, 3> pattern_;
+  // log2(block[i]), for shift and mask coordinate arithmetic.
+  std::array<u8, 3> block_log2_{};
+  // Block-local byte offsets and the strip plan, one shared table per
+  // (kind, element size, block size); null for linear and unsupported modes.
+  // Two layouts are equal when they name the same table, as in the Rust.
+  const detail::SwizzleTable* table_ = nullptr;
 };
 
 // What a DXGI format stores per element: bytes, texels per element side

@@ -92,7 +92,7 @@
 91 st 13:36:ec00e363644e4ea3 | eog - | skd 13:36:d73df68f15f39cb8 | wide 13:40:b9ca1f570c0221f3 | nq 13:36:ec00e363644e4ea3 | meet 29:eefbdb6f992ba1dd | ops 194:8bf7ccef82226ab3 | ro 178:7a8b1236d9c41fef
 92 st 4:28:9f406dc7aa66038b | eog - | skd - | wide 4:26:55f43a6bae16d1a5 | nq 4:28:9f406dc7aa66038b | meet 7:9c357c95be56f043 | ops 92:afa38db07b9f773 | ro 75:be5640f49bcf910f
 93 st 2:5:71d1138ec5b0e013 | eog - | skd - | wide 2:5:71d1138ec5b0e013 | nq 2:5:71d1138ec5b0e013 | meet 3:4568b718181c937c | ops 15:e38de87a3766d44d | ro 45:d119757e34f9f671
-94 st 8:16:a57f2f5dace87ea1 | eog - | skd - | wide 8:16:c9c1bbf76f48f58a | nq 8:16:1bfcf62189cf6336 | meet 12:47685b89f7b6bd69 | ops 75:ac0e26d5e877a5d6 | ro 33:7071fac49c3eb678
+94 st 8:16:148034eb98b771b | eog - | skd - | wide 8:16:4ef41c042c5973c3 | nq 8:16:2fb92f084980b596 | meet 12:47685b89f7b6bd69 | ops 75:ac0e26d5e877a5d6 | ro 33:7071fac49c3eb678
 95 st 4:13:dfd29f66452417e8 | eog - | skd - | wide 4:13:dfd29f66452417e8 | nq - | meet 4:16957ff0fdd03939 | ops 59:dc350fe973755225 | ro 29:21da02726b97ffe9
 96 st 6:21:8d242a06b4a0601e | eog - | skd - | wide 6:21:72a17d42a0b5681e | nq 6:22:6473e829fcca412b | meet 14:a4395bafe9f7a655 | ops 86:ed04564a3484c89d | ro 91:1959f110e2d60b78
 97 st 2:0:9e625389af7b2709 | eog - | skd - | wide 2:0:9e625389af7b2709 | nq 2:0:9e625389af7b2709 | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
@@ -101,7 +101,7 @@
 100 st 5:30:7a5f45384f338544 | eog - | skd - | wide 5:30:7a5f45384f338544 | nq 5:30:b5c4b922daf21de2 | meet 8:18756f697eb0e7ad | ops 140:4f120e5a78d8caca | ro 104:62111272b712802f
 101 st 7:23:cf4d87037c7ffff9 | eog - | skd - | wide 7:18:c9757fffa87a89c3 | nq 7:23:cf4d87037c7ffff9 | meet 18:9c2581802b1698b3 | ops 320:5c70ffbd0616053 | ro 153:59c553f6b5528306
 102 st 2:1:2d222155ffb18ef9 | eog - | skd - | wide 2:1:2d222155ffb18ef9 | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 15:f929a894b1572bf9
-103 st 1:38:91f5b5df27b961c0 | eog - | skd - | wide 1:38:91f5b5df27b961c0 | nq - | meet 10:1423725c42926cc8 | ops 5:fd1636c471e1b5d6 | ro 110:9e66b0b9859a963c
+103 st 1:38:b410cde58e0377b0 | eog - | skd - | wide 1:38:b410cde58e0377b0 | nq - | meet 10:1423725c42926cc8 | ops 5:fd1636c471e1b5d6 | ro 110:9e66b0b9859a963c
 104 st 8:20:9a6dfc5dd215f54c | eog - | skd - | wide 8:22:e61903bf2c0fe658 | nq 8:4:ffee69bdadd84847 | meet 18:e9fc1f5cc464301c | ops 233:185d7bc70f44117a | ro 151:3f3f6be7d8f6bf95
 105 st 1:6:e276e093ad6ff4b0 | eog - | skd - | wide 1:6:e276e093ad6ff4b0 | nq - | meet 3:4e7ef2181d60f747 | ops 5:fd1636c471e1b5d6 | ro 20:4543f449c256d8b0
 106 st 3:6:564c918f1de5c58d | eog - | skd - | wide 3:8:79b999b1832c30ff | nq - | meet 4:169904f0fdd3510f | ops 25:222f88a56ef0bada | ro 8:6b0ac5a231a57bc0
@@ -116,7 +116,7 @@
 115 st 6:26:fb9563edd2dd855 | eog - | skd - | wide 6:28:16166eeac0129c10 | nq 6:26:fb9563edd2dd855 | meet 12:3475e033b58dfc37 | ops 153:a6dbea699bc091c6 | ro 57:5fb89c7f5f3a3063
 116 st 5:46:2e2c3e241990f8db | eog - | skd - | wide 5:43:b6b83327e1e35f5e | nq 5:43:1ae9a63cee36501e | meet 8:18756f697eb0e7ad | ops 213:cf10fe0abd6755a8 | ro 77:769eb3c85af46506
 117 st 3:9:db5a1825c3e340ef | eog - | skd - | wide 3:8:df82c9bf2235416 | nq 3:8:535d769d0aafe2e8 | meet 4:16957ff0fdd03939 | ops 46:35a075b6a1ebad50 | ro 25:749c8e5ec0c756e1
-118 st 7:14:9ac10ae149976224 | eog - | skd 7:13:bc72fd7817cacd35 | wide 7:11:71cc75ffef6ac029 | nq 7:14:9ac10ae149976224 | meet 14:2682223694081b56 | ops 209:e4b9634040cd892b | ro 117:6c6d5ae78b98ee99
+118 st 7:14:b96181ebc509ab34 | eog - | skd 7:13:d65bfb188ed028d7 | wide 7:11:a22e334ed91fc5dd | nq 7:14:b96181ebc509ab34 | meet 14:2682223694081b56 | ops 209:e4b9634040cd892b | ro 117:6c6d5ae78b98ee99
 119 st 2:1:fe592ca076bfc7d8 | eog - | skd - | wide 2:1:fe592ca076bfc7d8 | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
 120 st 5:18:3247cffccd557b14 | eog - | skd - | wide 5:16:cee4e258f9701131 | nq 5:18:3247cffccd557b14 | meet 10:1e88989df6ec872c | ops 140:43973a3c792ea8d4 | ro 89:fae32b8764c4094a
 121 st 6:16:48f66dd972ec9303 | eog - | skd - | wide 6:15:182aca1706e95c4e | nq 6:16:48f66dd972ec9303 | meet 8:c5cfa0726db77b93 | ops 88:1db7514079f69149 | ro 65:6661a4ad69bb1154
@@ -166,7 +166,7 @@
 165 st 1:2:e584858c3447d76b | eog - | skd - | wide 1:2:e584858c3447d76b | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
 166 st 7:9:68d6a029d3342305 | eog - | skd - | wide 7:6:8803a97d8c67a19e | nq - | meet 16:1a38b1558191d989 | ops 172:f3535ed3fd0a5a2a | ro 99:75a0d4222e6bd960
 167 st 11:30:a78e609c55c69a0d | eog - | skd - | wide 11:37:8f832de00c14b1ed | nq 11:30:a78e609c55c69a0d | meet 26:d053fb631e55b826 | ops 360:7644b3135877c7ce | ro 188:dc0b9276fe7b784a
-168 st 6:28:e1c5e9c7fd03aa0 | eog - | skd - | wide 6:22:8c93557bff0b10ad | nq 6:28:e1c5e9c7fd03aa0 | meet 19:d979ce0c26db3d75 | ops 329:ed6880fe903e71b4 | ro 174:d863463ab17f5c10
+168 st 6:28:67c666fb3504dd75 | eog - | skd - | wide 6:22:9e09a234a3944a24 | nq 6:28:67c666fb3504dd75 | meet 19:d979ce0c26db3d75 | ops 329:ed6880fe903e71b4 | ro 174:d863463ab17f5c10
 169 st 1:9:f7a3452f4efc5f9e | eog - | skd - | wide 1:9:f7a3452f4efc5f9e | nq - | meet 3:4568b818181c952f | ops 5:fd1636c471e1b5d6 | ro 70:93a75dd0bc79b125
 170 st 2:9:5ebfab4c951ffb4b | eog - | skd - | wide 2:9:5ebfab4c951ffb4b | nq - | meet 1:af63ac4c86019afc | ops 15:e38de87a3766d44d | ro 37:1480bf8f5a43da40
 171 st 9:61:f22ea5940d8fda45 | eog - | skd - | wide 9:43:fc38ff7a54d3e669 | nq 9:61:f22ea5940d8fda45 | meet 22:97c1c7b951493a62 | ops 748:bc1ce20064fa401f | ro 421:baafea0e74488382
@@ -186,7 +186,7 @@
 185 st 12:21:5fd3d7db5bbe572b | eog - | skd - | wide 12:30:8b466937b12915b9 | nq 12:21:5fd3d7db5bbe572b | meet 26:c4843362392be73f | ops 150:60b251e14a496711 | ro 85:da9057d46f2231fe
 186 st 7:10:87d1340dae09b13e | eog - | skd - | wide 7:8:7ebd6a3d2939057e | nq 7:10:87d1340dae09b13e | meet 10:1e8c1d9df6ef9f02 | ops 174:745bee44de730d99 | ro 73:d1d405d9fef53436
 187 st 1:0:83d9784620ba4cc7 | eog - | skd - | wide 1:0:83d9784620ba4cc7 | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
-188 st 1:19:a9987f6739e4d2bc | eog - | skd - | wide 1:19:a9987f6739e4d2bc | nq - | meet 4:d85eef0f89161fa | ops 5:fd1636c471e1b5d6 | ro 61:b6d87851542e1767
+188 st 1:19:c61360fdd254d285 | eog - | skd - | wide 1:19:c61360fdd254d285 | nq - | meet 4:d85eef0f89161fa | ops 5:fd1636c471e1b5d6 | ro 61:b6d87851542e1767
 189 st 9:33:66f2e81e73a3c625 | eog - | skd - | wide 9:28:7960c14b0a869ba1 | nq 9:34:a8899c7776eb557 | meet 18:d2f98cd5a7f26653 | ops 293:f4c85fe8d53f2af | ro 110:1ed57c2f97bf13ae
 190 st 2:0:d3c4c905e54ff1f4 | eog - | skd - | wide 2:0:d3c4c905e54ff1f4 | nq 2:0:d3c4c905e54ff1f4 | meet 1:af63ad4c86019caf | ops 15:e38de87a3766d44d | ro 8:b256328216b591c9
 191 st 10:20:2f82be9bf602a5b8 | eog - | skd - | wide 10:32:57e2ad133e43810e | nq 10:19:dabfd902cf8750fc | meet 20:a27c2d376cbddb9b | ops 118:f4c912da56f14065 | ro 84:ee17ee66d59f082d
@@ -343,7 +343,7 @@
 342 st 8:23:8d1674d99d25f166 | eog - | skd - | wide 8:26:ed3f1cf9ff98065e | nq 8:23:8d1674d99d25f166 | meet 17:683c1d1c2bc571be | ops 303:55de07c4f6f49b3c | ro 115:9f78fa804446274
 343 st 1:3:fedd79c11ad956bc | eog - | skd - | wide 1:3:fedd79c11ad956bc | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
 344 st 4:7:2d433148c64898d9 | eog - | skd - | wide 4:7:2d433148c64898d9 | nq 4:7:2d433148c64898d9 | meet 4:16957ff0fdd03939 | ops 56:8f603ce535f0e97a | ro 40:9a60f926bd9eb6fa
-345 st 3:1:3fbc7c3b4c3c68bc | eog - | skd - | wide 3:1:3fbc7c3b4c3c68bc | nq 3:1:3fbc7c3b4c3c68bc | meet 4:c2a950f9ebc1675f | ops 25:e67a73c7a3bc2c26 | ro 22:e88b1a2c18a836ac
+345 st 3:1:9336940e52e9bac7 | eog - | skd - | wide 3:1:9336940e52e9bac7 | nq 3:1:9336940e52e9bac7 | meet 4:c2a950f9ebc1675f | ops 25:e67a73c7a3bc2c26 | ro 22:e88b1a2c18a836ac
 346 st 6:3:dcea187978edde5d | eog - | skd - | wide 6:2:d5cd39df567ba9a4 | nq - | meet 8:1878d4697eb3c923 | ops 79:17775b06b987e353 | ro 35:4db00634c09f9d9e
 347 st 8:16:b2026b737b098e82 | eog - | skd 8:18:3b44b0f1e48bcb54 | wide 8:16:22da67607fdaf34 | nq - | meet 15:e1d73ad0f89f5e2e | ops 75:2d657a86877b2439 | ro 68:5c11672acb8ce421
 348 st 6:32:c53f2a30d6742a92 | eog - | skd - | wide 6:25:249d2a57333b48d2 | nq 6:32:c53f2a30d6742a92 | meet 11:d7b88b6a992dc1ff | ops 370:5d6b99b5dd1c7083 | ro 168:881689ce2ea3507f
@@ -409,7 +409,7 @@
 408 st 6:47:7a782dfaccd5f42c | eog - | skd - | wide 6:40:477695cc8fa90dd5 | nq 6:45:e3b64ea932d79281 | meet 17:c5b73aed6c366a61 | ops 390:69c74160d3f0f5ce | ro 222:5f0b6d5982aa36f8
 409 st 3:5:f54e4bce64c5273f | eog - | skd - | wide 3:4:bdde1d9e4ccd813b | nq 3:5:f54e4bce64c5273f | meet 4:16957ff0fdd03939 | ops 46:f46b6c5882443920 | ro 36:892b588c7960f9cd
 410 st 5:7:d28a7322d644bf03 | eog - | skd - | wide 5:7:d28a7322d644bf03 | nq 5:7:d28a7322d644bf03 | meet 11:8ad5baca6df33c29 | ops 102:bb37ed85b2bce904 | ro 83:aa3e4f2e5cc684a0
-411 st 16:52:633041977e64ddb7 | eog - | skd - | wide 16:20:d075ff5fd58d288e | nq 16:52:633041977e64ddb7 | meet 31:3dec3f43eb138bd5 | ops 722:9edf9a3ff2c9a030 | ro 406:1a9800ec0917d7d8
+411 st 16:52:b38ba92bad170265 | eog - | skd - | wide 16:20:c1db3f7559a5ea0a | nq 16:52:b38ba92bad170265 | meet 31:3dec3f43eb138bd5 | ops 722:9edf9a3ff2c9a030 | ro 406:1a9800ec0917d7d8
 412 st 12:74:ca590a5ed88d2766 | eog - | skd - | wide 12:45:aee932d4a92933b | nq 12:74:ca590a5ed88d2766 | meet 32:69af785c2440c917 | ops 865:b2a6492588ffe460 | ro 392:f8a9884818dfb656
 413 st 8:81:1c4e1c36df851eae | eog 8:69:5bfa5d3a534f9afc | skd 8:69:5bfa5d3a534f9afc | wide 8:70:6678fd3fc95bd801 | nq 8:81:bb98d62352894169 | meet 17:bca484ed66f51e6c | ops 1030:62154354d1ea5ffb | ro 329:5217a125dbcc92bc
 414 st 10:10:5cb7540fe1f2bc48 | eog 10:10:2b420933f043dd56 | skd 10:10:ee3a7d9167ace4dd | wide 10:11:ca761342b0ff861d | nq 10:10:5cb7540fe1f2bc48 | meet 22:b4f16ec87b86ea93 | ops 100:c08f9b48b8b6692e | ro 90:f1c654e42ee071a8
@@ -417,7 +417,7 @@
 416 st 6:30:ef75accc6c13eba7 | eog - | skd - | wide 6:25:eaa568f856203367 | nq 6:26:11ec0b0289d6106b | meet 13:7dc42815e6722eb0 | ops 264:fc6292ac3cb71393 | ro 136:e94bc9e3cc3d74fa
 417 st 1:5:2eed1f678ada8a5c | eog - | skd - | wide 1:5:2eed1f678ada8a5c | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 13:83914a3aec660776
 418 st 4:5:faf45cb9c6b02f88 | eog - | skd - | wide 4:5:c64f9e750d596d20 | nq - | meet 8:18756f697eb0e7ad | ops 59:ca88b9ca7f87a1ca | ro 54:a837291188495f5f
-419 st 3:27:353a7e7e20d68df | eog - | skd - | wide 3:26:b3495f8c03c0bf09 | nq 3:25:773fac2e9d53726b | meet 12:e4728cf67d18e3ae | ops 49:5cfe0693d8d60428 | ro 124:dbea31f7dc7d5d70
+419 st 3:27:2aaeb9536341904b | eog - | skd - | wide 3:26:dceccb3755695b7f | nq 3:25:16d760b46ff535c1 | meet 12:e4728cf67d18e3ae | ops 49:5cfe0693d8d60428 | ro 124:dbea31f7dc7d5d70
 420 st 9:37:a3596e29a6e941ca | eog - | skd - | wide 9:22:accd7e1fb4a1a1d7 | nq 9:33:da0f71b8107bb432 | meet 26:f14c819bc97505f4 | ops 621:bcdbe103307d841d | ro 308:de59fc899d82fd98
 421 st 7:23:6c46013f2d8b07a7 | eog - | skd - | wide 7:20:cabc2c5bd88fc64a | nq 7:16:5f7021a909afefb4 | meet 22:44b147c545220cc1 | ops 302:87434bf8951ddd14 | ro 161:89fc420ba99bfefd
 422 st 4:18:c28408665761c1d | eog - | skd - | wide 4:18:c28408665761c1d | nq 4:18:69d505593692cb4 | meet 7:931ee195b911e958 | ops 123:2098fc9b6e123599 | ro 86:e58c4cb2b91c2870
@@ -502,7 +502,7 @@
 501 st 7:31:6d6134fd06c6595e | eog - | skd - | wide 7:24:762639d4066c9de1 | nq 7:31:6d6134fd06c6595e | meet 16:60b7bd111c63f239 | ops 465:e78d5746b6fda781 | ro 197:3938b2341ec7dc69
 502 st 4:10:c7b62dbe6c60e167 | eog - | skd - | wide 4:7:e27dd4ace7de986e | nq 4:10:c7b62dbe6c60e167 | meet 10:1e88989df6ec872c | ops 148:b14d66bea1d379b0 | ro 109:4d2047039b367536
 503 st 1:5:e346b9a33bd0af61 | eog - | skd - | wide 1:5:e346b9a33bd0af61 | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 13:3dfa95e71693d8d7
-504 st 7:4:21e932ca8ec9f407 | eog - | skd - | wide 7:13:e3c366a988c79969 | nq - | meet 14:a4f7a444289a1e01 | ops 65:b7b12948acf7a659 | ro 38:237933745989ef2a
+504 st 7:4:8023d00b9a66b42c | eog - | skd - | wide 7:13:7c9ca5ca5a28054f | nq - | meet 14:a4f7a444289a1e01 | ops 65:b7b12948acf7a659 | ro 38:237933745989ef2a
 505 st 3:13:3312c608c5f3f7e4 | eog - | skd - | wide 3:13:fd23818ee7bb7384 | nq - | meet 10:44aa97152a3b30fe | ops 121:e836b38e899074bf | ro 100:1b3b808f0934a341
 506 st 5:8:bf69040cad26964 | eog - | skd - | wide 5:8:bf69040cad26964 | nq - | meet 6:7de1c151aa6131a7 | ops 45:6c3f817beb963cca | ro 18:1a03af5dd3729b14
 507 st 5:33:218b4dd6c3582045 | eog - | skd - | wide 5:30:c24a1fc254194f7e | nq 5:33:e102039ff295c724 | meet 15:d6d742b53336e30a | ops 200:5e88288b0109214 | ro 180:280a56ae92a8a12e
@@ -515,9 +515,9 @@
 514 st 4:6:626f7b5176076cb2 | eog - | skd - | wide 4:4:bc0dfce13b729370 | nq - | meet 4:16957ff0fdd03939 | ops 86:f6879105064905ac | ro 51:82242d5b5f23205d
 515 st 2:3:3c4e994b296e2684 | eog - | skd - | wide 2:3:3c4e994b296e2684 | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 14:664d6777b5063544
 516 st 4:5:c2db590c9b0567ae | eog - | skd - | wide 4:9:99d9e8ef68b40655 | nq - | meet 8:7caa1de1edc6c339 | ops 35:97203cf21e712c89 | ro 12:c374306deb679880
-517 st 26:11:81a3c2a53bf444bb | eog - | skd - | wide 26:48:7b0a44ba09f8e53d | nq 26:11:df923c22c9c526ae | meet 56:7bacb36a7b1eec9f | ops 75:7382427aa58ca66d | ro 80:68a92baa8b89ff88
+517 st 26:11:4219644bd566c22a | eog - | skd - | wide 26:48:2d14aab993083a0a | nq 26:11:f7c15484f0d55147 | meet 56:7bacb36a7b1eec9f | ops 75:7382427aa58ca66d | ro 80:68a92baa8b89ff88
 518 st 1:4:3f3d6d36fa11a07f | eog - | skd - | wide 1:4:3f3d6d36fa11a07f | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
-519 st 5:28:19e5d1210c2170c5 | eog 5:24:e870a37c8f6d7551 | skd 5:24:e870a37c8f6d7551 | wide 5:21:6fe46be9e2508600 | nq 5:28:19e5d1210c2170c5 | meet 12:10ac5f195b28dea1 | ops 407:d801f7f4ef3bd036 | ro 134:f46e04f2a6e7f48a
+519 st 5:28:71c85211ab6dea0 | eog 5:24:3afb6113f69fc056 | skd 5:24:3afb6113f69fc056 | wide 5:21:5c3a6e02bf5f4a16 | nq 5:28:71c85211ab6dea0 | meet 12:10ac5f195b28dea1 | ops 407:d801f7f4ef3bd036 | ro 134:f46e04f2a6e7f48a
 520 st 2:1:b4e7f80e163e5e66 | eog - | skd - | wide 2:1:b4e7f80e163e5e66 | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 15:544a446e3cc8c65f
 521 st 3:10:1fb976528bc6edf6 | eog - | skd - | wide 3:10:1fb976528bc6edf6 | nq - | meet 7:931ee195b911e958 | ops 80:c38f66529e6b0ba6 | ro 80:5898c6cfd1579131
 522 st 6:18:ddb4945bd54c79b1 | eog - | skd - | wide 6:19:527a8defd658fc48 | nq 6:18:ddb4945bd54c79b1 | meet 16:39d40be242f5e798 | ops 114:230ad2e07b8237a1 | ro 81:8b4463af525e501b
@@ -538,7 +538,7 @@
 537 st 16:36:657e4104137fa9b9 | eog - | skd - | wide 16:39:80e2d7a9fe4bb549 | nq 16:36:127be2ae2b31f67a | meet 43:7784dc5675b27d3f | ops 553:25d39475971870d4 | ro 210:c1caa95ab355bbfa
 538 st 3:1:9760a6c37e6dc1ca | eog - | skd - | wide 3:1:9760a6c37e6dc1ca | nq - | meet 4:c2a950f9ebc1675f | ops 25:76364bbed76ff0bf | ro 8:cc95c95698071dd0
 539 st 2:2:4c7f687d3446c716 | eog - | skd - | wide 2:2:4c7f687d3446c716 | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
-540 st 6:32:b57f239196f06cbc | eog - | skd - | wide 6:30:3caa3b46fbb567d4 | nq 6:32:b57f239196f06cbc | meet 8:18756f697eb0e7ad | ops 203:cbfb4398b9e8afa2 | ro 100:cc30029819d137c2
+540 st 6:32:f1da686441a58e78 | eog - | skd - | wide 6:30:d0b164f35c1170d4 | nq 6:32:f1da686441a58e78 | meet 8:18756f697eb0e7ad | ops 203:cbfb4398b9e8afa2 | ro 100:cc30029819d137c2
 541 st 7:20:c667f06f3deaac6b | eog - | skd - | wide 7:17:36c4ca6e3c40b0b7 | nq 7:19:5867291579f63f0 | meet 17:eb7ae07f0db7ee1a | ops 250:ec8ca580a650f17b | ro 101:376d15f388029b7e
 542 st 1:1:c74bac936c23ae40 | eog - | skd - | wide 1:1:c74bac936c23ae40 | nq - | meet 1:af63ad4c86019caf | ops 5:fd1636c471e1b5d6 | ro 6:a80b3d0273657194
 543 st 7:31:d514193a28c3aa9c | eog - | skd - | wide 7:21:8824457f3666c78c | nq 7:31:d514193a28c3aa9c | meet 20:4238676bbcfdd4fa | ops 523:bb9a0bbd8481bb8e | ro 204:acc25f9f78e1a43e
@@ -607,7 +607,7 @@
 606 st 11:24:ee8124aa563209a8 | eog - | skd - | wide 11:16:22b07de9df902c3 | nq 11:24:7aa193e11b713699 | meet 27:5460f4b72cc31855 | ops 222:c90a6150ca748d8 | ro 129:578115ecd92a92d4
 607 st 4:2:2ce3756af373d67a | eog - | skd - | wide 4:2:2ce3756af373d67a | nq - | meet 4:c2a950f9ebc1675f | ops 35:1b3ce05f691fd7d | ro 10:bed501bb1e8b3b6d
 608 st 5:3:205bec17ea7f24ff | eog - | skd - | wide 5:3:d6ea12bfad1fdf29 | nq 5:3:205bec17ea7f24ff | meet 9:6cbded2ed14c66eb | ops 45:88cbfce2d960e736 | ro 18:33c0618618ca9864
-609 st 7:13:d27857c7253d3fef | eog - | skd - | wide 7:7:c41810047727c4c5 | nq 7:13:d27857c7253d3fef | meet 13:7dc42815e6722eb0 | ops 291:33a9bbc01c4674bb | ro 142:6d50d65ecdf2cab5
+609 st 7:13:5e9ddf3925708a0e | eog - | skd - | wide 7:7:1c26ae21ade0861a | nq 7:13:5e9ddf3925708a0e | meet 13:7dc42815e6722eb0 | ops 291:33a9bbc01c4674bb | ro 142:6d50d65ecdf2cab5
 610 st 5:35:3eb997bd66e89fac | eog - | skd - | wide 5:32:20407e5302a23145 | nq 5:35:3eb997bd66e89fac | meet 12:bc53b02248be1467 | ops 213:16f50536573f448d | ro 154:347c8b584420aea7
 611 st 5:21:9b217b864a33b45 | eog - | skd - | wide 5:20:a693f87de8e54171 | nq 5:26:96d19c25eb8c2ff2 | meet 6:d0176b48bafb572b | ops 81:b5da567cbf3ea4e0 | ro 107:304a31bab4f4d8ee
 612 st 6:18:686fa13849956c54 | eog - | skd - | wide 6:18:689436937ba586e3 | nq 6:18:686fa13849956c54 | meet 14:b7f6627a5b256a49 | ops 173:1182b5d56716c9fa | ro 127:361b16e77733b9f9
@@ -809,8 +809,8 @@
 808 st 9:6:bd1398a317b606d7 | eog - | skd - | wide 9:22:e918f480ab4a88ba | nq 9:6:5ee04c7ee8a3f678 | meet 20:b65e9b85db1958cf | ops 75:7382427aa58ca66d | ro 28:4998e4bb21c35bb1
 809 st 4:3:ba4f3e30e2809766 | eog 4:3:6955a99da05c6d24 | skd 4:3:6955a99da05c6d24 | wide 4:2:3dedcb6a09dfa47a | nq - | meet 8:c5cfa0726db77b93 | ops 59:a94df3fce43ef633 | ro 31:2a66d29d9ed960b8
 810 st 8:50:41c158097cc1a3d3 | eog - | skd - | wide 8:45:1a32b622c89f698c | nq - | meet 23:9ec369e22f6f3994 | ops 525:288d658044750faf | ro 272:8b78d3adb15e2764
-811 st 1:7:627549ac77000469 | eog - | skd - | wide 1:7:627549ac77000469 | nq - | meet 1:af63ac4c86019afc | ops 5:fd1636c471e1b5d6 | ro 42:80b6d95e6b59b768
-812 st 3:12:60b4e77956c323c2 | eog - | skd - | wide 3:11:96ca4e4320476eae | nq 3:12:60b4e77956c323c2 | meet 6:d0176a48bafb5578 | ops 46:fea2fd2480f7a6e4 | ro 51:e162ef3fc762ed2f
+811 st 1:7:2850939788a4642b | eog - | skd - | wide 1:7:2850939788a4642b | nq - | meet 1:af63ac4c86019afc | ops 5:fd1636c471e1b5d6 | ro 42:80b6d95e6b59b768
+812 st 3:12:8ba3e8f4e571bde7 | eog - | skd - | wide 3:11:7ecccce090b2ed1c | nq 3:12:8ba3e8f4e571bde7 | meet 6:d0176a48bafb5578 | ops 46:fea2fd2480f7a6e4 | ro 51:e162ef3fc762ed2f
 813 st 9:29:379c1ca4ad18605d | eog - | skd - | wide 9:23:2175d567df3a99a5 | nq 9:29:379c1ca4ad18605d | meet 17:bca484ed66f51e6c | ops 443:f3cb910f15ceb5a4 | ro 217:ad5d4dfc4c50d215
 814 st 3:21:1aecaf13ec87f4f8 | eog - | skd - | wide 3:21:1aecaf13ec87f4f8 | nq 3:21:1aecaf13ec87f4f8 | meet 4:16957ff0fdd03939 | ops 85:5d562e58901a8c8e | ro 51:df59e68aa358592f
 815 st 5:19:99cf537034250523 | eog 5:19:56facad144f7c7a9 | skd 5:19:56facad144f7c7a9 | wide 5:17:6bc598473813049a | nq 5:19:99cf537034250523 | meet 14:2682223694081b56 | ops 189:9835a46815ca9d4d | ro 121:48ee82645a326ac8
@@ -891,7 +891,7 @@
 890 st 2:2:286de638abb44dec | eog - | skd - | wide 2:2:286de638abb44dec | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
 891 st 8:8:6fef3b1e3331ee4f | eog - | skd - | wide 8:16:26e3bd4ee4cbb919 | nq - | meet 16:42eaa6e2483aee83 | ops 108:9ed71f89ade5868c | ro 49:2568c8d0a116d909
 892 st 9:25:916606ae7a7aad02 | eog - | skd - | wide 9:34:f6484b2841ca3812 | nq 9:25:916606ae7a7aad02 | meet 20:f414b85b1b983257 | ops 177:8e6ea062e2ad485b | ro 101:9906c74d3a60c75c
-893 st 1:21:73889be76370b106 | eog - | skd - | wide 1:21:73889be76370b106 | nq 1:21:73889be76370b106 | meet 1:af63ac4c86019afc | ops 5:fd1636c471e1b5d6 | ro 51:1146b1b1bb8d3956
+893 st 1:21:b7c6b0243f6d0e9c | eog - | skd - | wide 1:21:b7c6b0243f6d0e9c | nq 1:21:b7c6b0243f6d0e9c | meet 1:af63ac4c86019afc | ops 5:fd1636c471e1b5d6 | ro 51:1146b1b1bb8d3956
 894 st 6:27:38059e1e9079367e | eog - | skd - | wide 6:24:94b894abb11934b2 | nq 6:21:dfeab0d2d8e8428b | meet 13:c7a550419eca058e | ops 199:d2ef7b669efe8607 | ro 147:55ffc92fec723e71
 895 st 3:6:5148f4d47656adc6 | eog - | skd - | wide 3:6:5148f4d47656adc6 | nq 3:6:5148f4d47656adc6 | meet 4:16957ff0fdd03939 | ops 52:31a72ae8d98e773e | ro 29:110247e07cf32d55
 896 st 8:22:999c987bc245fd02 | eog - | skd - | wide 8:24:866f850a33ba590c | nq 8:22:999c987bc245fd02 | meet 17:9f408652fd689ffe | ops 211:41b943f48c1b6e66 | ro 115:9470ed666fa5a75c
@@ -909,7 +909,7 @@
 908 st 2:1:f476d8e217ac3c72 | eog - | skd - | wide 2:1:12b4ab4654294e3c | nq - | meet 4:16957ff0fdd03939 | ops 15:e38de87a3766d44d | ro 14:2fc0ffac0bd4e737
 909 st 4:11:5c44243e1a615b83 | eog - | skd - | wide 4:11:bf5db467b11a4a97 | nq 4:11:16bcbf613f2b3ba5 | meet 8:18756f697eb0e7ad | ops 66:4269983e13ffef1f | ro 65:4aeae5e71e1e370
 910 st 4:19:72c5f2017d4d0adb | eog - | skd - | wide 4:19:72c5f2017d4d0adb | nq 4:19:72c5f2017d4d0adb | meet 4:16957ff0fdd03939 | ops 91:7aaa8515b1df4e4a | ro 62:491cd69913d92d3a
-911 st 7:26:444d8fff82571fb9 | eog 7:26:f8730a024765c3e3 | skd 7:26:ad71320e5cfc557d | wide 7:24:62339240108cd348 | nq 7:21:e39fc4ef5ac18f66 | meet 18:c9a89153b71b7253 | ops 157:d10c16bb63e2475e | ro 143:aafc4580b180b337
+911 st 7:26:444d8fff82571fb9 | eog 7:26:f8730a024765c3e3 | skd 7:26:7452c271a336215e | wide 7:24:62339240108cd348 | nq 7:21:e39fc4ef5ac18f66 | meet 18:c9a89153b71b7253 | ops 157:d10c16bb63e2475e | ro 143:aafc4580b180b337
 912 st 9:41:c9359d5c279ac5a5 | eog - | skd - | wide 9:28:93f51617f73c6f4e | nq 9:41:c9359d5c279ac5a5 | meet 24:899ef7407cd8aa5d | ops 940:b9607ddb33c35d58 | ro 268:eb398a5b3dfe5dd6
 913 st 12:10:a7e39216be077c8d | eog - | skd - | wide 12:20:d364d6e4e099c932 | nq 12:10:a7e39216be077c8d | meet 28:9b05a1de3479490d | ops 75:440d9bcede62c2cd | ro 40:90f69fdbf4ccc6d8
 914 st 3:4:5a9b74dfc27a4e75 | eog - | skd - | wide 3:4:5a9b74dfc27a4e75 | nq 3:4:5a9b74dfc27a4e75 | meet 4:16957ff0fdd03939 | ops 76:b1958a09c73acbc3 | ro 51:9517058cc9cff653
@@ -917,7 +917,7 @@
 916 st 1:1:6030fca3f3c57fc2 | eog - | skd - | wide 1:1:6030fca3f3c57fc2 | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
 917 st 5:7:9f9e812a5b80ffbe | eog - | skd - | wide 5:10:41e7e2a82bbfe3a2 | nq 5:7:9f9e812a5b80ffbe | meet 8:28bdeeeadbb7f15f | ops 45:667551d79b6e6fda | ro 24:79bd286d7f355649
 918 st 3:3:7a3424db683c2ccf | eog - | skd - | wide 3:3:7a3424db683c2ccf | nq - | meet 0:cbf29ce484222325 | ops 25:e67a73c7a3bc2c26 | ro 17:d87cf117a03f9042
-919 st 6:20:85edf33c44bb6aeb | eog - | skd - | wide 6:16:bdd768886506450 | nq 6:20:85edf33c44bb6aeb | meet 11:cea2706a93e99494 | ops 174:8c29d3960dfa6ece | ro 134:5af655e2d40969e3
+919 st 6:20:f8e831559e4ebdf9 | eog - | skd - | wide 6:16:cd18b719e9d551ea | nq 6:20:f8e831559e4ebdf9 | meet 11:cea2706a93e99494 | ops 174:8c29d3960dfa6ece | ro 134:5af655e2d40969e3
 920 st 5:10:d9af2f9fc4b67eea | eog - | skd 5:7:3de98ed5642fea0f | wide 5:10:f6ccf5ca25b43891 | nq - | meet 8:731c27e9a47d0bb3 | ops 66:2a3cd513332f7a2b | ro 31:7098da6e19dcb421
 921 st 9:75:98912ac2daf8c6a6 | eog - | skd - | wide 9:61:3e91b32d9c39ddfa | nq 9:102:7fb6ae40cbeecaac | meet 27:bf79c71dd5d2c8da | ops 832:547a8581e11128bf | ro 434:e006d4ef1a431678
 922 st 4:17:a8ee2c79b5c8321e | eog - | skd - | wide 4:15:3cc6a1a6a47814db | nq 4:20:98e20772afeb3ff0 | meet 11:d7b88b6a992dc1ff | ops 127:692798473b1c2c82 | ro 72:484caea1cb956850
@@ -975,7 +975,7 @@
 974 st 7:17:9e2bd5c3856f87fd | eog - | skd - | wide 7:23:67eea3433daf6f99 | nq - | meet 14:d2926e3f81f631a6 | ops 238:55aa67e46f939272 | ro 181:eeb4ab3e164dc58b
 975 st 3:5:8da4e7e94559df9b | eog - | skd - | wide 3:5:8da4e7e94559df9b | nq - | meet 4:16957ff0fdd03939 | ops 52:7c3cad28eb88af6c | ro 29:67fe55fcd7789c3d
 976 st 1:9:cbacff7315756677 | eog - | skd - | wide 1:9:cbacff7315756677 | nq - | meet 2:7fc1707b4bd207a | ops 5:fd1636c471e1b5d6 | ro 39:89e67bfc84f77026
-977 st 8:30:5fa0b2664475d7c8 | eog - | skd - | wide 8:26:689cefcc976ea8d0 | nq 8:30:f97540568d0aa5ea | meet 19:30558d3b1929efb7 | ops 397:d03a99e3d9faff40 | ro 141:bdb5faa5058f332f
+977 st 8:30:c693128955422b95 | eog - | skd - | wide 8:26:5fca3b4cce5a07da | nq 8:30:f3ac268684e1a619 | meet 19:30558d3b1929efb7 | ops 397:d03a99e3d9faff40 | ro 141:bdb5faa5058f332f
 978 st 1:0:6fde77f81fd44c75 | eog - | skd - | wide 1:0:6fde77f81fd44c75 | nq - | meet 1:af63ad4c86019caf | ops 5:fd1636c471e1b5d6 | ro 6:a80b3d0273657194
 979 st 6:48:fe32abc2b5bdc560 | eog 6:46:4613c0d3d328067 | skd 6:46:4613c0d3d328067 | wide 6:45:418ad01d1432dcb8 | nq 6:48:fe32abc2b5bdc560 | meet 18:7bd2c7b9c298a2b9 | ops 163:e3a4ec585ef0d975 | ro 155:7aad57c624f7e81e
 980 st 4:26:7e50f09008b2b564 | eog - | skd - | wide 4:26:51b119d91df87350 | nq 4:26:7e50f09008b2b564 | meet 12:b4f6ff2244f09b48 | ops 66:22b8622602c1ef4c | ro 132:83b533ca7a3d5cb2
@@ -994,7 +994,7 @@
 993 st 10:31:9af22deb4d7cbd67 | eog - | skd - | wide 10:39:b8efb166307768f0 | nq 10:31:9af22deb4d7cbd67 | meet 23:f2afdd706762ac02 | ops 361:4a3e52e773b2af25 | ro 254:31dc2049a915072e
 994 st 2:0:e619b93f3ad3797b | eog - | skd - | wide 2:0:e619b93f3ad3797b | nq - | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
 995 st 2:3:c6e2ce7257b4ecef | eog - | skd - | wide 2:3:eb51cb8581e91c83 | nq - | meet 4:16957ff0fdd03939 | ops 15:e38de87a3766d44d | ro 27:585b710a7b9014a6
-996 st 14:59:a53709edacda14b2 | eog - | skd - | wide 14:73:1674e2fb83204c75 | nq 14:59:a53709edacda14b2 | meet 32:1e24ac3f0858072 | ops 289:971a38935354c977 | ro 214:30c2434b8bbf9ef1
+996 st 14:59:91b384532f40a9d2 | eog - | skd - | wide 14:73:b05bfbe953278be7 | nq 14:59:91b384532f40a9d2 | meet 32:1e24ac3f0858072 | ops 289:971a38935354c977 | ro 214:30c2434b8bbf9ef1
 997 st 4:6:dae7d94931a6c2e0 | eog - | skd - | wide 4:6:799d7d0b2c3f8b06 | nq - | meet 4:c2a950f9ebc1675f | ops 35:b2f7c561b1478649 | ro 10:5fa2a1c3757468ac
 998 st 3:2:360af9460abe2136 | eog - | skd - | wide 3:2:360af9460abe2136 | nq - | meet 4:16957ff0fdd03939 | ops 46:449e72ffe71e3696 | ro 27:9b2c76088eb3717
 999 st 6:36:dadfa4311e12b68b | eog - | skd - | wide 6:36:d2602fdca410ed4b | nq 6:36:dadfa4311e12b68b | meet 14:267e9d3694050380 | ops 220:8e3e0fabea6cd8d6 | ro 216:414abfcd65fbd78b
@@ -1024,7 +1024,7 @@
 1023 st 6:45:c2edb99b1310d179 | eog - | skd - | wide 6:41:1ef35e5280e7f8e1 | nq - | meet 19:19587f75feedb8b | ops 306:f603d52e88862710 | ro 180:f3a739dcc31ad39e
 1024 st 9:7:6acb36cf8894e61d | eog - | skd - | wide 9:11:94fd0eaa0713c111 | nq - | meet 16:42eaa6e2483aee83 | ops 102:fb2a89b87fb341fb | ro 47:4771232b9d50825
 1025 st 5:21:fd96a21c415fcdbd | eog - | skd - | wide 5:18:752a4558bf2d025a | nq 5:21:fd96a21c415fcdbd | meet 9:4073ed4246998fc7 | ops 143:1f8aad11b2213c1c | ro 111:a0440fe507c02cc7
-1026 st 7:38:9b7d64d1ce52c7fc | eog - | skd - | wide 7:29:b8f6715c6eddf1ea | nq 7:32:4635bd517a657787 | meet 21:8c5621122838c849 | ops 521:a65276cd531c345b | ro 226:cd9a89729b8d05e8
+1026 st 7:38:6360fb958e08a953 | eog - | skd - | wide 7:29:96af7b3ff94cb9d3 | nq 7:32:f54c63c7458c4f5d | meet 21:8c5621122838c849 | ops 521:a65276cd531c345b | ro 226:cd9a89729b8d05e8
 1027 st 4:7:4b4d794833a33944 | eog - | skd - | wide 4:7:c849eddef9cd8ca2 | nq 4:7:4b4d794833a33944 | meet 8:18756f697eb0e7ad | ops 59:93441edccbd46845 | ro 42:170759e526557de2
 1028 st 6:25:7d0a0a025dbcd4a2 | eog 6:25:8c56dee816addde0 | skd 6:25:8c56dee816addde0 | wide 6:24:5d9ca8f5ca4db9fb | nq 6:24:45b37119c589fc37 | meet 12:41bfa9f2c3c44687 | ops 172:f6b530c0317286fc | ro 82:fa4479eff5425297
 1029 st 5:17:1f981e7167f44fb9 | eog - | skd - | wide 5:16:d8b3e07f34e7771c | nq - | meet 10:9893c10c3c47c482 | ops 69:a34d5a971fc2f0dd | ro 60:c42b06300c43e11b
@@ -1056,7 +1056,7 @@
 1055 st 2:3:140bfb1fba6a4fd3 | eog - | skd - | wide 2:3:140bfb1fba6a4fd3 | nq - | meet 1:af63ad4c86019caf | ops 15:e38de87a3766d44d | ro 18:3d51fb8b0db74209
 1056 st 2:1:9c1e622ffc4960fd | eog - | skd - | wide 2:1:9c1e622ffc4960fd | nq 2:1:9c1e622ffc4960fd | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
 1057 st 6:21:381fa36c1e9976b3 | eog - | skd - | wide 6:15:c8a705d327f118ee | nq 6:21:381fa36c1e9976b3 | meet 12:10ac5f195b28dea1 | ops 375:388d244858b26382 | ro 193:f6a162c9b0e52c34
-1058 st 8:25:4f88684d28a28616 | eog - | skd - | wide 8:25:a423acd7958ff845 | nq 8:25:4f88684d28a28616 | meet 16:d051c66037f08a01 | ops 211:367481ba513f8694 | ro 136:faf301dbcf8d9633
+1058 st 8:25:20c4d5fd07eee131 | eog - | skd - | wide 8:25:4a5ccfcbd63d0f2e | nq 8:25:20c4d5fd07eee131 | meet 16:d051c66037f08a01 | ops 211:367481ba513f8694 | ro 136:faf301dbcf8d9633
 1059 st 13:40:9af068f29ecc5c16 | eog - | skd - | wide 13:32:8a180acafcb50b6e | nq - | meet 29:ea545ec66fa87161 | ops 390:b779a6d9f2fb3927 | ro 323:82d8889d1f14e07d
 1060 st 8:35:805ad873fa5c74 | eog - | skd - | wide 8:28:adf465e0074ac27a | nq 8:34:dc0431e3a835701a | meet 20:96281c62cf0fc05d | ops 474:712cd066b3bb8bf4 | ro 229:80357be25253b205
 1061 st 12:40:711acde28984d164 | eog - | skd - | wide 12:26:32d46ae669689b65 | nq - | meet 28:a29eb6fd7497fa7b | ops 311:6ab2ae0174e86717 | ro 317:8a5baa6c084f27fc
@@ -1088,7 +1088,7 @@
 1087 st 7:13:5d149253b2986883 | eog - | skd - | wide 7:17:af7fa0008ec24bd9 | nq - | meet 13:7c1c3f6de7b03f72 | ops 140:71c2305148a30af6 | ro 83:dd6dad5b95af930d
 1088 st 5:12:704f1774ea38ae00 | eog - | skd - | wide 5:12:ae16c3b0dab05b44 | nq - | meet 8:1878d4697eb3c923 | ops 72:f96c4e6b93c0a1d5 | ro 35:2eb016711bd5484
 1089 st 3:6:a066a66782465f35 | eog - | skd - | wide 3:6:a066a66782465f35 | nq - | meet 0:cbf29ce484222325 | ops 25:e67a73c7a3bc2c26 | ro 18:5719b44114b88581
-1090 st 8:45:eac517696cd7df78 | eog - | skd - | wide 8:34:690e006b0ce178e1 | nq 8:35:99d63ddec160b860 | meet 27:86a27a80064ed9fd | ops 591:263e6321238f12d3 | ro 277:7a5fac3a52cd5b5f
+1090 st 8:45:5f88f4f05fe7ef5f | eog - | skd - | wide 8:34:d213444f69c7b75f | nq 8:35:41e3f8958e091f1b | meet 27:86a27a80064ed9fd | ops 591:263e6321238f12d3 | ro 277:7a5fac3a52cd5b5f
 1091 st 5:13:c6068a6cf573c03b | eog - | skd - | wide 5:10:ca207a19d0bd87fe | nq 5:13:c6068a6cf573c03b | meet 11:cea2706a93e99494 | ops 171:68ff568c496e692f | ro 97:4be60224fc77613a
 1092 st 22:30:4b239c7a9ad9555 | eog - | skd - | wide 22:25:6558dba08a3a81fe | nq - | meet 43:7ee5115679830c81 | ops 293:606c1ed451278091 | ro 204:dad283f51c3e4b43
 1093 st 2:5:92f267b645d2ab0e | eog - | skd - | wide 2:5:92f267b645d2ab0e | nq - | meet 1:af63ad4c86019caf | ops 15:e38de87a3766d44d | ro 17:bfbad62fe8a2d7fa
@@ -1108,7 +1108,7 @@
 1107 st 5:52:8721475e8b93f6d | eog - | skd - | wide 5:48:633ca7679006eb | nq 5:57:dfebe073bea72c64 | meet 12:b4f6ff2244f09b48 | ops 322:322959353223c1ec | ro 274:1003579c14a6559a
 1108 st 3:5:7482b1f5470b8557 | eog - | skd - | wide 3:4:9c9ac08b95e5fb8e | nq 3:5:7482b1f5470b8557 | meet 4:16957ff0fdd03939 | ops 49:e30e5835e6d3b9ce | ro 38:96f2bf3fc6862cc2
 1109 st 5:8:b893c0907a0ec774 | eog - | skd - | wide 5:6:dc7621bd3639da58 | nq - | meet 8:18756f697eb0e7ad | ops 133:912cbd02772a8e92 | ro 59:cf332555ad324bfb
-1110 st 8:27:a24d1690990d271 | eog - | skd - | wide 8:23:7f4e1a1e840db500 | nq - | meet 21:b80bf7396d62eca1 | ops 277:9d80c4563435faca | ro 183:73fa69e987e89081
+1110 st 8:27:ef3bb5ae8c3f79e1 | eog - | skd - | wide 8:23:b6296c8d73057657 | nq - | meet 21:b80bf7396d62eca1 | ops 277:9d80c4563435faca | ro 183:73fa69e987e89081
 1111 st 2:7:7434293073175300 | eog - | skd - | wide 2:7:7434293073175300 | nq 2:7:7434293073175300 | meet 0:cbf29ce484222325 | ops 15:e38de87a3766d44d | ro 4:2fbf0bf10bd4de09
 1112 st 4:25:a3c8f7ebe7f7dbd2 | eog - | skd - | wide 4:25:a3c8f7ebe7f7dbd2 | nq - | meet 14:2ee398c01ec42658 | ops 62:1428d667ed34d9b8 | ro 126:342e9cb2de2e23d2
 1113 st 7:24:9316279d84702999 | eog - | skd - | wide 7:21:5e1b814e8ac27234 | nq 7:24:9316279d84702999 | meet 18:2cc3726ee076a7a3 | ops 309:61faec1050ca5064 | ro 186:3931bd3d266d2bdd
@@ -1127,7 +1127,7 @@
 1126 st 4:3:971883182c7b59eb | eog - | skd - | wide 4:2:19c7b5ec539ac981 | nq - | meet 4:16957ff0fdd03939 | ops 56:ee1eef519a358661 | ro 27:acdf671b68d3ec2
 1127 st 5:4:56d1ef4cc9b51eed | eog - | skd - | wide 5:4:e696c112e1a45dfd | nq - | meet 8:28bdeeeadbb7f15f | ops 45:db76c59f68760999 | ro 14:f981fd1bce252364
 1128 st 8:37:65ba2e4ea4fe1c24 | eog - | skd - | wide 8:25:f6ae52d7a7e62748 | nq 8:33:92fe1c1024424ebc | meet 18:80ac3c65f2829807 | ops 586:c6fcd19429efed6d | ro 254:71737b5883106085
-1129 st 5:10:3061b3cb4bc8f281 | eog - | skd - | wide 5:7:44a10171989ebf74 | nq 5:10:3061b3cb4bc8f281 | meet 8:18756f697eb0e7ad | ops 149:1dcce15612c9aa92 | ro 63:7ba9c54170c99734
+1129 st 5:10:7e7c4f2fd8c582aa | eog - | skd - | wide 5:7:e5ee93f99c0e1a0d | nq 5:10:7e7c4f2fd8c582aa | meet 8:18756f697eb0e7ad | ops 149:1dcce15612c9aa92 | ro 63:7ba9c54170c99734
 1130 st 2:8:ffd6ca9a7f812bd9 | eog - | skd - | wide 2:8:ffd6ca9a7f812bd9 | nq 2:8:ffd6ca9a7f812bd9 | meet 1:af63ac4c86019afc | ops 15:e38de87a3766d44d | ro 27:dd3af61337f6e541
 1131 st 1:30:327774fd8ad9705f | eog - | skd - | wide 1:30:327774fd8ad9705f | nq 1:30:327774fd8ad9705f | meet 8:7b04ce80d426d748 | ops 5:fd1636c471e1b5d6 | ro 98:c8362f3324b1c22c
 1132 st 3:4:33384dcddf7b1f76 | eog - | skd - | wide 3:4:33384dcddf7b1f76 | nq - | meet 4:16957ff0fdd03939 | ops 58:14bc9f833c8c1e7b | ro 33:d541af18ff7d3145
@@ -1204,7 +1204,7 @@
 1203 st 6:33:e3559cf19a1cdde4 | eog 6:30:899257b5a4e9cbe5 | skd 6:30:899257b5a4e9cbe5 | wide 6:33:9a3dd9fe1838e10a | nq 6:33:e3559cf19a1cdde4 | meet 15:6e5cf1c748ef9cd4 | ops 296:3f327362ef77c1bf | ro 132:27d4fe995fb1909c
 1204 st 6:19:301e6b363c803d97 | eog - | skd - | wide 6:19:ee6d9a4cc9c08ae7 | nq - | meet 17:7d40c487904bf445 | ops 87:caebb30e5ebd00b4 | ro 79:2d817356b8096df5
 1205 st 5:11:f7c384260084ec1 | eog - | skd 5:11:3315a193b086ec49 | wide 5:10:f15de5f37f36ea55 | nq 5:11:f7c384260084ec1 | meet 11:d7b88b6a992dc1ff | ops 91:bf6a570b76497b6e | ro 106:1402b564016d80e3
-1206 st 9:16:acd625cdb2083a3f | eog - | skd - | wide 9:15:db0181564f4e80cc | nq - | meet 14:d66597b5211fbf9f | ops 128:4da280e6ebb729b | ro 82:e8a024179d43f98c
+1206 st 9:16:b2576233daee2d41 | eog - | skd - | wide 9:15:cf64db0e68d0d663 | nq - | meet 14:d66597b5211fbf9f | ops 128:4da280e6ebb729b | ro 82:e8a024179d43f98c
 1207 st 15:39:d2b0deb58d592f09 | eog - | skd - | wide 15:35:4f28de0a9756f68b | nq 15:39:d2b0deb58d592f09 | meet 27:923d248e9f997d6d | ops 368:aef0ccab2b889e31 | ro 366:fc788e35b66d45f6
 1208 st 6:14:f5d5f48a7db351d2 | eog - | skd - | wide 6:9:17c89aa2baa9e0ed | nq 6:14:f5d5f48a7db351d2 | meet 14:2682233694081d09 | ops 341:6514048656195921 | ro 166:17677ff766eb5e8f
 1209 st 12:17:918faaf6d5ad6502 | eog - | skd - | wide 12:17:3610980f489969cb | nq 12:17:241995a30f4238a9 | meet 24:980501bc88c76d79 | ops 75:6327858fc9aafa62 | ro 36:45d19ed172f4e181
@@ -1238,7 +1238,7 @@
 1237 st 5:10:f7f82ae263df2802 | eog - | skd - | wide 5:9:885c60930f98ac23 | nq 5:10:f7f82ae263df2802 | meet 12:bc53b02248be1467 | ops 135:295f82cad465d165 | ro 57:11fe755253ef7f17
 1238 st 3:19:a3ccaea4c39f304e | eog - | skd - | wide 3:19:a3ccaea4c39f304e | nq - | meet 8:f62ba69796f9d6b | ops 86:ff02c2c9cc1e560 | ro 80:e8705b01d0a2e5b6
 1239 st 5:45:ca9a253c74e1741f | eog - | skd - | wide 5:42:71a6863ead3913f9 | nq 5:49:848a4fdde6dd7e8d | meet 12:bc53b02248be1467 | ops 141:74af04359c9656f4 | ro 141:a15a44dd3baf7ac7
-1240 st 3:80:52614d2c8dc6729b | eog - | skd - | wide 3:79:9cd6ae4df525faa | nq 3:80:52614d2c8dc6729b | meet 11:1a01a6ee52aa9487 | ops 49:152468b7bf30ce27 | ro 281:3ba34077e75dae21
+1240 st 3:80:a0c712ca1933aa14 | eog - | skd - | wide 3:79:9898d8ed9f99ddb3 | nq 3:80:a0c712ca1933aa14 | meet 11:1a01a6ee52aa9487 | ops 49:152468b7bf30ce27 | ro 281:3ba34077e75dae21
 1241 st 5:11:7c97b130a419c40d | eog - | skd - | wide 5:9:17386d2f5398fd96 | nq - | meet 10:1e8c1e9df6efa0b5 | ops 131:b966921b41c4fc27 | ro 71:2db62f3a1f84356b
 1242 st 4:2:f43e2993ec85695b | eog - | skd - | wide 4:2:f43e2993ec85695b | nq 4:2:f43e2993ec85695b | meet 4:16957ff0fdd03939 | ops 62:5ac9550365f1caf0 | ro 31:5a86408abdb189e8
 1243 st 3:22:71faa5d1671bf66 | eog - | skd - | wide 3:22:71faa5d1671bf66 | nq - | meet 12:36b0571b7e5d928c | ops 25:e67a73c7a3bc2c26 | ro 83:3c6d49956fe91c62
@@ -1247,7 +1247,7 @@
 1246 st 6:25:1e4d975a1d5495e8 | eog - | skd - | wide 6:26:8b23580d117a1554 | nq 6:25:1e4d975a1d5495e8 | meet 17:686eeaaccae4795e | ops 89:e543f4fd3ff81d5b | ro 139:110a8ea553645797
 1247 st 4:5:5a536f408255ef2a | eog - | skd - | wide 4:5:f8300b390a633745 | nq - | meet 4:c2a950f9ebc1675f | ops 35:b2f7c561b1478649 | ro 10:5fa2a1c3757468ac
 1248 st 5:20:8b91b3d751987ea2 | eog - | skd - | wide 5:17:629a4fd63b106937 | nq 5:20:8b91b3d751987ea2 | meet 9:4073ed4246998fc7 | ops 144:c8c93b6d117703a8 | ro 83:eda1c5e7beeeb3d2
-1249 st 8:26:bd821d510c510cf1 | eog - | skd 8:26:dec01c2701d55971 | wide 8:19:2e2c4e76b7857c48 | nq 8:26:bd821d510c510cf1 | meet 20:6bd4cb11cbb41bff | ops 434:b0704ba038a734b6 | ro 182:e98dfc0e669da8c4
+1249 st 8:26:57072baad1bf2488 | eog - | skd 8:26:966635eac6de067f | wide 8:19:9d09255a19ed9025 | nq 8:26:57072baad1bf2488 | meet 20:6bd4cb11cbb41bff | ops 434:b0704ba038a734b6 | ro 182:e98dfc0e669da8c4
 1250 st 7:17:98e0cbcb21cf0f11 | eog - | skd - | wide 7:16:d307b06c2d61aabb | nq 7:17:98e0cbcb21cf0f11 | meet 10:1e8c1d9df6ef9f02 | ops 245:498e3a85921df7a8 | ro 142:75189b3a90ab9f30
 1251 st 9:35:6655944d790722b1 | eog - | skd - | wide 9:38:801387ae0f925af1 | nq - | meet 20:1123fbe920e0b12b | ops 199:8e66adf0451f6b36 | ro 143:2dbefd73bf5c246e
 1252 st 1:33:9e6f9370b5944b11 | eog - | skd - | wide 1:33:9e6f9370b5944b11 | nq - | meet 8:493eb2d6b9d6f16 | ops 5:fd1636c471e1b5d6 | ro 74:d14bd29700213836
@@ -1280,7 +1280,7 @@
 1279 st 9:63:35c73f50da880473 | eog - | skd - | wide 9:54:b528e001723fdd5e | nq 9:64:5ec96fef1bc03c55 | meet 23:1df2daea5f9ce57b | ops 629:d9ea8dd20756ce08 | ro 270:8bfdba957f876a19
 1280 st 5:12:d53327ace8ca925f | eog - | skd - | wide 5:5:bb099e653c994f73 | nq 5:12:d53327ace8ca925f | meet 12:3475e033b58dfc37 | ops 210:9dafca54fe9eaca3 | ro 147:2866a856fcfdf702
 1281 st 10:6:a62839bfea276b1f | eog - | skd - | wide 10:6:7709fdc0726c7781 | nq 10:6:a62839bfea276b1f | meet 16:845601c434c1247f | ops 75:d3c331e4a5c7bac6 | ro 28:1dbeb46e66bf8930
-1282 st 3:33:a456806e386b7975 | eog - | skd - | wide 3:32:7953bc0328e00680 | nq 3:33:a456806e386b7975 | meet 10:cee085f2fdddc434 | ops 49:2f2a8560ee3a4674 | ro 111:6c70dec9f2247679
+1282 st 3:33:2c8a2dd791d5eb3f | eog - | skd - | wide 3:32:d2531770f4b6656a | nq 3:33:2c8a2dd791d5eb3f | meet 10:cee085f2fdddc434 | ops 49:2f2a8560ee3a4674 | ro 111:6c70dec9f2247679
 1283 st 9:37:99be8a5796770e8f | eog - | skd - | wide 9:23:d70a103ab6468a4e | nq 9:18:51dbccfe99da3837 | meet 19:2742d83b13e8a575 | ops 605:ea5082038ebff5b3 | ro 208:312e44e1b1983167
 1284 st 4:25:624e1a4aabfebc58 | eog - | skd - | wide 4:24:4b997aeceb72833e | nq 4:25:624e1a4aabfebc58 | meet 4:16957ff0fdd03939 | ops 56:2947d8e04050794b | ro 62:fd8baa369e040d50
 1285 st 9:45:51d6ead7a7a326cd | eog - | skd - | wide 9:39:2e6b09c6a2c276d2 | nq 9:45:51d6ead7a7a326cd | meet 19:30558c3b1929ee04 | ops 464:b746f68c718691fd | ro 209:dd85c3caee774d46
@@ -1306,7 +1306,7 @@
 1305 st 3:2:f69e7cdc776059f9 | eog - | skd - | wide 3:1:51e108e6682bd9b9 | nq - | meet 4:16957ff0fdd03939 | ops 46:d797e56e5420c50 | ro 25:82d25aa0876e7ab
 1306 st 6:5:f5032c94eafe69fd | eog - | skd - | wide 6:5:a9e9df6f8b8cde8b | nq - | meet 14:ca7dfff09f03b12b | ops 55:aaa238315538272d | ro 24:c66c95a966b078f9
 1307 st 12:72:f6d3eb69a453b6e5 | eog - | skd - | wide 12:52:38be0bea7ca37176 | nq - | meet 28:25a38cb24fea1b5c | ops 1078:68f66bcdbee2f84c | ro 354:e21133349efa6357
-1308 st 5:34:3e15cb548486dd4f | eog - | skd - | wide 5:31:979f06467ffd6820 | nq 5:34:3e15cb548486dd4f | meet 16:46a993e606441b8e | ops 166:adc597f206c78c92 | ro 120:db90ac119ae62cd0
+1308 st 5:34:69bb232aeb68629e | eog - | skd - | wide 5:31:621a4f8f181da60b | nq 5:34:69bb232aeb68629e | meet 16:46a993e606441b8e | ops 166:adc597f206c78c92 | ro 120:db90ac119ae62cd0
 1309 st 8:25:27103a9987e989dd | eog - | skd - | wide 8:24:5f82d803565f12dc | nq 8:25:27103a9987e989dd | meet 19:581f2c35b583541b | ops 124:49fde322f8ccce6b | ro 92:f47f0a5c89da94c0
 1310 st 4:17:932ce1df8781689 | eog - | skd - | wide 4:18:47875a928ed7568b | nq 4:17:932ce1df8781689 | meet 8:6a7997e99f9b0807 | ops 35:1b3ce05f691fd7d | ro 39:24bb79d3861f428f
 1311 st 8:24:87d153d3e018afaa | eog - | skd - | wide 8:20:7421dc7148d19c24 | nq - | meet 15:6e28d3bd84854410 | ops 341:c260f19532cb2c23 | ro 137:bc9b3ddf5539d20
@@ -1323,7 +1323,7 @@
 1322 st 8:4:65817cfb0a1262c7 | eog - | skd - | wide 8:4:2006f4d44c671af4 | nq - | meet 9:4073ed4246998fc7 | ops 187:be66c0f556e6933 | ro 63:806a95655afd5b4f
 1323 st 10:14:bc936843cbf333b | eog - | skd - | wide 10:14:b6db3aa8424f4dc7 | nq 10:14:bc936843cbf333b | meet 16:e9ddf0dbccd49fe7 | ops 207:881dfc747a72fdae | ro 91:afb1c64c26b04540
 1324 st 2:25:57173ae128d5e239 | eog - | skd - | wide 2:25:57173ae128d5e239 | nq - | meet 4:c2acd4f9ebc47d82 | ops 15:e38de87a3766d44d | ro 45:b7acc938465849a6
-1325 st 5:5:1190430e26c59e4f | eog - | skd - | wide 5:6:4b74e783a45aaf75 | nq 5:5:1190430e26c59e4f | meet 8:731c27e9a47d0bb3 | ops 69:e5f7a01838caa485 | ro 33:7bf0224ea9f9e72a
+1325 st 5:5:112b36c694ac2ed6 | eog - | skd - | wide 5:6:2254551242bdb550 | nq 5:5:112b36c694ac2ed6 | meet 8:731c27e9a47d0bb3 | ops 69:e5f7a01838caa485 | ro 33:7bf0224ea9f9e72a
 1326 st 7:35:26aae7f4d769f82e | eog - | skd - | wide 7:31:dfe7d8ad759b9465 | nq 7:35:26aae7f4d769f82e | meet 17:ff2db47f537b8ce5 | ops 248:c3a87c618a2a3da | ro 173:be4146f76f442624
 1327 st 8:3:c0cb32ddc5c63378 | eog - | skd - | wide 8:13:5ad948027bbf86bb | nq - | meet 14:3b8a8cb83b45643b | ops 75:6d0bbab2cb713a69 | ro 28:488d618b9d25e859
 1328 st 6:36:d4962df9b8a1bc86 | eog - | skd - | wide 6:26:8fec592323661f50 | nq 6:36:d4962df9b8a1bc86 | meet 17:683c1d1c2bc571be | ops 418:d9736c798ca0333a | ro 240:fdc255f97ae3c4c4
@@ -1428,7 +1428,7 @@
 1427 st 5:18:f8d474d16136c25d | eog - | skd - | wide 5:16:cd21a7d8420d324f | nq 5:15:2db491ca559d4026 | meet 11:cea5f56a93ecac6a | ops 145:682e44fa9f5c8690 | ro 118:b7097bd29bf7c859
 1428 st 3:8:c754b4bdfc92e12a | eog - | skd - | wide 3:8:c754b4bdfc92e12a | nq - | meet 4:16957ff0fdd03939 | ops 76:7238f1078b1f1c91 | ro 49:19296f2e2a32d98e
 1429 st 9:26:d96196e1da6e2446 | eog - | skd - | wide 9:26:41819a33f6726c8e | nq 9:26:d96196e1da6e2446 | meet 19:6a538fc937652699 | ops 285:3d26aca7bf8b0bb3 | ro 97:6cdd0a737658eeb4
-1430 st 10:23:49cd7c89ae9be437 | eog 10:23:56553b4095b3cf79 | skd 10:23:56553b4095b3cf79 | wide 10:19:e829a3c3dc484e74 | nq 10:23:49cd7c89ae9be437 | meet 19:cdf0844028e190a5 | ops 233:67daadb5d0e1e325 | ro 159:bb51dd1047ab309b
+1430 st 10:23:a9024af128f6317e | eog 10:23:fb88e3a45963c880 | skd 10:23:fb88e3a45963c880 | wide 10:19:ebf1202aab5c3913 | nq 10:23:a9024af128f6317e | meet 19:cdf0844028e190a5 | ops 233:67daadb5d0e1e325 | ro 159:bb51dd1047ab309b
 1431 st 11:44:785c19b702562caf | eog - | skd - | wide 11:42:42b96cc08702fd4c | nq 11:45:10cadef2154eff63 | meet 32:dca5ab5b4ac16d77 | ops 284:38c8dc1ff741d6db | ro 217:692b8f9a7343e765
 1432 st 6:11:9b36d0282f9f984 | eog - | skd - | wide 6:19:5c12b620fa9eddff | nq 6:11:9b36d0282f9f984 | meet 8:28bdeeeadbb7f15f | ops 55:42ffa0111053c989 | ro 16:7c033181c486c569
 1433 st 7:35:6526ed1a6f1ebc06 | eog - | skd - | wide 7:35:cf4b5e1cd7daa993 | nq 7:35:6526ed1a6f1ebc06 | meet 18:b0a1c40d87d13879 | ops 187:f0eef778c79642e3 | ro 154:850478efcc72d2f9
@@ -1466,7 +1466,7 @@
 1465 st 8:11:27c61cb08ae417e8 | eog - | skd - | wide 8:15:604c7a48c1f70d05 | nq - | meet 12:e100c021cc27d5f7 | ops 124:b47140e583ff6b1c | ro 67:9e6b2be0fc4d72da
 1466 st 6:17:e60260d2722f0bde | eog 6:17:73798148458d3db6 | skd 6:17:73798148458d3db6 | wide 6:13:735fd8df685276e | nq 6:12:b3474306fd4b3e66 | meet 17:eb7e457f0dbacf90 | ops 259:c3085b859c23aadc | ro 137:99d98729d5ca8eee
 1467 st 14:109:58648df3dcfb9afc | eog - | skd - | wide 14:61:a537989993db06f4 | nq 14:40:5ff1b32b157461c2 | meet 31:2a7222f1098d1777 | ops 538:a02fccc69de0031b | ro 736:18dd0c5bd00541f7
-1468 st 3:5:51d3cbe5f5c14c4 | eog - | skd panic | wide 3:5:4e48ed7a9d33d57d | nq - | meet 4:16957ff0fdd03939 | ops 49:d826e81a591270ee | ro 27:e5f1988e81f62bc5
+1468 st 3:5:51d3cbe5f5c14c4 | eog - | skd - | wide 3:5:4e48ed7a9d33d57d | nq - | meet 4:16957ff0fdd03939 | ops 49:d826e81a591270ee | ro 27:e5f1988e81f62bc5
 1469 st 4:18:ad7acecbf238ad4b | eog - | skd - | wide 4:18:b6c31a4d8c411a93 | nq 4:18:ad7acecbf238ad4b | meet 13:251c64d1f31fa478 | ops 90:a7ec61a16b4f299d | ro 65:fd3bc3c5c2464b24
 1470 st 2:7:7ab2ea024d238bac | eog - | skd - | wide 2:7:7ab2ea024d238bac | nq 2:7:7ab2ea024d238bac | meet 1:af63ad4c86019caf | ops 15:e38de87a3766d44d | ro 27:b9e0f4978d55bba9
 1471 st 8:37:90bc1244c50f4f05 | eog - | skd - | wide 8:37:e3b553ea98b98345 | nq - | meet 28:57aca299cac85a20 | ops 294:6752a15cd0539e3a | ro 170:9a0a23f275004340
@@ -1477,7 +1477,7 @@
 1476 st 1:2:bc088210c094529 | eog - | skd - | wide 1:2:bc088210c094529 | nq - | meet 0:cbf29ce484222325 | ops 5:fd1636c471e1b5d6 | ro 2:7f8a207b4ba23d4
 1477 st 4:1:dd5de09b34c5758 | eog - | skd - | wide 4:1:aa317f32ee040188 | nq - | meet 8:1878d4697eb3c923 | ops 35:7913b36ae9b25edd | ro 22:181db3c60f839faa
 1478 st 8:47:a4f5b0113ee9c25a | eog - | skd - | wide 8:29:d1949bfe2a891de | nq 8:47:a4f5b0113ee9c25a | meet 24:77054beb2fdb2426 | ops 936:312cbf4a950c21f6 | ro 277:eab3ac1f4003866b
-1479 st 10:29:fc1464b1bfbd23ad | eog - | skd - | wide 10:26:4acfeab2bd0750a4 | nq 10:29:fc1464b1bfbd23ad | meet 20:b9526dccd3fb4ad5 | ops 303:180ad1603ed4d9f8 | ro 149:38e869a7b7582c8e
+1479 st 10:29:be8336e0df163a89 | eog - | skd - | wide 10:26:232c46abff8ef706 | nq 10:29:be8336e0df163a89 | meet 20:b9526dccd3fb4ad5 | ops 303:180ad1603ed4d9f8 | ro 149:38e869a7b7582c8e
 1480 st 5:31:88dfb37d2ca019ac | eog - | skd - | wide 5:26:adaed050e6af0cf | nq 5:31:88dfb37d2ca019ac | meet 12:b4f37a2244ed8372 | ops 194:85ac0a02603ab532 | ro 128:6657ba9f3d8e22b4
 1481 st 4:5:140d77891444a5ce | eog - | skd - | wide 4:4:249aa7bcf209f383 | nq 4:5:140d77891444a5ce | meet 4:16957ff0fdd03939 | ops 59:149ef71b6e8d06d0 | ro 29:f2e30174e0b91fbd
 1482 st 3:6:b3f4677d6385800b | eog - | skd - | wide 3:5:5767ac393fffd2c5 | nq 3:6:b3f4677d6385800b | meet 4:16957ff0fdd03939 | ops 49:c8e6cdd084f9c9cb | ro 27:3d1511ae281c6733

@@ -107,6 +107,7 @@ dependencies = [
 name = "larp-gpu-ffi"
 version = "0.1.0"
 dependencies = [
+ "larp-core",
  "larp-gpu",
  "opus-pure",
  "tracing",

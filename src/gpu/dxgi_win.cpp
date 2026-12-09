@@ -74,22 +74,12 @@ Hresult output_parent(This, const Iid* iid, This* out) {
   return query(object::kOutput, iid, kAdapterIids, &kAdapter, out);
 }
 
-// The size of the display the console reports: 3840x2160 (a console reports
-// the television it is plugged into).
-// shortcut: not yet the host display's own size.
-std::pair<u32, u32> display_size() {
-  static const std::pair<u32, u32> size = [] {
-    const std::pair<u32, u32> s{3840, 2160};
-    LARP_LOG(Info, "gpu", "display: the mode reported to the title", log_arg("width", s.first),
-             log_arg("height", s.second));
-    return s;
-  }();
-  return size;
-}
+// larp_core::NATIVE_OUTPUT: width in the low half, height in the high; 0 is
+// not set. Set once.
+std::atomic<u64> g_native_output{0};
 
-// The console's mode list: one 4K mode at 60 Hz (the title looks for a
-// 120 Hz one to allow 120 Hz frame intervals).
-// shortcut: fixed mode, not the host display's.
+// The native mode selected at startup; other profiles keep the console's
+// default 4K display. The title enumerates one mode at 60 Hz.
 Hresult modes(This, u32, u32, u32* count, Mode* out) {
   if (count == nullptr) return object::kInvalidArg;
   if (out == nullptr) {
@@ -98,7 +88,7 @@ Hresult modes(This, u32, u32, u32* count, Mode* out) {
   }
   if (*count < 1) return object::kMoreData;
   *count = 1;
-  const auto [w, h] = display_size();
+  const auto [w, h] = native_output().value_or(std::pair<u32, u32>{3840, 2160});
   *out = Mode{w, h, {60, 1}, 0, 1 /* progressive */, 0, 0};
   return object::kOk;
 }
@@ -151,6 +141,18 @@ Object kFactory(kFactoryFunctions.data());
 Object kOutput(kOutputFunctions.data());
 
 }  // namespace
+
+bool set_native_output(u32 width, u32 height) noexcept {
+  u64 none = 0;
+  return (width != 0 || height != 0) &&
+         g_native_output.compare_exchange_strong(none, u64{width} | u64{height} << 32, std::memory_order_acq_rel);
+}
+
+std::optional<std::pair<u32, u32>> native_output() noexcept {
+  const u64 v = g_native_output.load(std::memory_order_acquire);
+  if (v == 0) return std::nullopt;
+  return std::pair<u32, u32>{static_cast<u32>(v), static_cast<u32>(v >> 32)};
+}
 
 This device() noexcept { return &kDevice; }
 

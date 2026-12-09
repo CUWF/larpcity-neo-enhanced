@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstring>
 #include <format>
@@ -29,6 +30,7 @@ namespace {
 
 using game::hooks::Function;
 using game::hooks::HeapEvents;
+using game::hooks::ViewItems;
 
 constexpr const char* kModule = "larp::heap_events";
 
@@ -1079,14 +1081,160 @@ uptr view_item(const HeapEvents& t, uptr entity, u32 view) noexcept {
   return 0;
 }
 
+template <class... A>
+void say(Level level, std::format_string<A...> fmt, A&&... a);
+
+// The key of `object` in the frame's instance map as the finish job forms
+// it, with the pool index `pool` (the object's own, or another for the test
+// below); none when the pool has no descriptor (the job would fault there,
+// it does not turn).
+//
+// `object` is 0 or an object the view's list names, laid out as `v` says, in
+// an image at `image`.
+std::optional<u32> instance_key(const ViewItems& v, uptr image, uptr object, usize pool) noexcept {
+  if (object == 0) return 0x1FFFFu;
+  // The pools' table is the title's, each descriptor's fields read only when
+  // it is not 0.
+  const uptr descriptor = global<uptr>(image + v.pools + sizeof(u64) * (pool & 0x1F));
+  if (descriptor == 0) return std::nullopt;
+  const uptr base = load<uptr>(descriptor);
+  const usize stride = load<u32>(descriptor + v.pool_stride_at);
+  const uptr generations = load<uptr>(descriptor + v.pool_generations_at);
+  if (stride == 0 || generations == 0 || object < base) return std::nullopt;
+  const u32 index = static_cast<u32>((object - base) / stride) & 0x1FFFF;
+  const u32 generation = load<u32>(generations + sizeof(u32) * index);
+  return index | ((static_cast<u32>(pool) & 0x1F) << 17) | ((generation << 5) & 0xFFC0'0000u);
+}
+
+// Whether the frame's instance map holds `key`, probed as its inserter
+// probes it (a group with an empty control byte ends the search).
+bool map_holds(const ViewItems& v, uptr image, u32 key) noexcept {
+  // The map's count and groups, each group read only inside the count.
+  const u32 groups_n = global<u32>(image + v.map);
+  const uptr groups = global<uptr>(image + v.map + sizeof(u64));
+  if (groups_n == 0 || groups == 0 || !std::has_single_bit(groups_n)) return false;
+  u32 h = key ^ (key >> 16);
+  h *= 0x85EB'CA6Bu;
+  h ^= h >> 13;
+  h *= 0xC2B2'AE35u;
+  h ^= h >> 16;
+  const u8 tag = static_cast<u8>(h & 0x7F);
+  u32 group = (h >> 7) & (groups_n - 1);
+  for (u32 n = 0; n < groups_n; ++n) {
+    const uptr at = groups + v.map_group * group;
+    bool empty = false;
+    for (usize i = 0; i < 16; ++i) {
+      const u8 control = load<u8>(at + i);
+      if (control == tag && load<u32>(at + 16 + 8 * i) == key) return true;
+      empty |= control == 0x80;
+    }
+    if (empty) return false;
+    group = (group + 1) & (groups_n - 1);
+  }
+  return false;
+}
+
+// How often the finish job was spared an object its map does not hold.
+constinit std::atomic<u64> g_unheld{0};
+
+// Calls the finish job `fn` for `vis`, but first asks the frame's instance
+// map for every object of the view's list as the job will: the job's own
+// probe has no end, so one object the map does not hold keeps it turning and
+// the frame never begins (the stall reporter's "no frame begun", then the
+// title's watchdog). Such entries are left out of the list the job reads (a
+// list of our own, the title's put back at the return), so their objects are
+// not drawn in this view this frame, and each case is told with what the map
+// and the object say. Costs a hash probe per entry; the list is untouched
+// when every object is held.
+//
+// `vis` is the view the title passed to its finish job, at the job's entry.
+u64 without_unheld(uptr vis, u64 (*fn)(uptr)) {
+  const HeapEvents* t = g_table;
+  if (t == nullptr) return fn(vis);
+  const uptr image = g_image;
+  const ViewItems& v = t->view_items;
+  if (vis == 0 || v.map == 0) return fn(vis);
+  // The view the title passed and its list, which only its job reads while
+  // it runs; each entry, object and entity as the job reads them; the list's
+  // globals written back before the return.
+  const i32 view = load<i32>(vis + v.view_at);
+  if (view < 0) return fn(vis);
+  const uptr list = image + v.lists + v.list_stride * static_cast<usize>(view);
+  const usize count = global<u32>(list + v.count_at);
+  const uptr entries = global<uptr>(list + v.entries_at);
+  if (entries == 0 || count == 0 || count > kWalkGuard) return fn(vis);
+  struct Unheld {
+    uptr object;
+    u32 key;
+    usize pool;
+  };
+  const auto unheld = [&](usize i) -> std::optional<Unheld> {
+    const uptr entry = entries + v.entry * i;
+    const uptr entity = load<uptr>(entry + v.entry_entity_at);
+    if (entity != 0 && (load<u8>(entity + v.skip_at) & v.skip_bit) != 0) return std::nullopt;
+    const uptr object = load<uptr>(entry + v.entry_object_at);
+    const usize pool = object == 0 ? 0 : load<u8>(object + v.pool_at);
+    const std::optional<u32> key = instance_key(v, image, object, pool);
+    if (!key || map_holds(v, image, *key)) return std::nullopt;
+    return Unheld{object, *key, pool};
+  };
+  usize first = count;
+  for (usize i = 0; i < count; ++i)
+    if (unheld(i)) {
+      first = i;
+      break;
+    }
+  if (first == count) return fn(vis);
+  // Eight-byte words, as aligned as the title's entries.
+  const usize words = v.entry / sizeof(u64);
+  std::vector<u64> kept;
+  kept.reserve(count * words);
+  usize left = 0;
+  for (usize i = 0; i < count; ++i) {
+    const uptr entry = entries + v.entry * i;
+    if (i >= first) {
+      if (const std::optional<Unheld> u = unheld(i)) {
+        ++left;
+        const u64 n = g_unheld.fetch_add(1, std::memory_order_relaxed);
+        if (n < 32 || std::has_single_bit(n)) {
+          const uptr entity = load<uptr>(entry + v.entry_entity_at);
+          // The test of the bulk inserter, which takes the pool's index from
+          // a 4-bit field: does the map hold the object under the index's
+          // low four bits?
+          const std::optional<u32> low_key = instance_key(v, image, u->object, u->pool & 0xF);
+          const bool low = low_key && map_holds(v, image, *low_key);
+          say(Level::Warn,
+              "view finish: the frame's instance map does not hold the object of entry {} of view {}'s {} (object "
+              "{:#x}, pool {}, key {:#010x}, entity {:#x}, has an item: {}); held under pool {}: {}; map {} groups, "
+              "{} entries; left out so the finish job does not turn for ever (case {})",
+              i, view, count, u->object, u->pool, u->key, entity,
+              entity != 0 && view_item(*t, entity, static_cast<u32>(view)) != 0, u->pool & 0xF, low,
+              global<u32>(image + v.map), global<u32>(image + v.map + 4), n + 1);
+        }
+        continue;
+      }
+    }
+    for (usize w = 0; w < words; ++w) kept.push_back(load<u64>(entry + sizeof(u64) * w));
+  }
+  volatile uptr* const entries_at = reinterpret_cast<volatile uptr*>(list + v.entries_at);
+  volatile u32* const count_at = reinterpret_cast<volatile u32*>(list + v.count_at);
+  *entries_at = reinterpret_cast<uptr>(kept.data());
+  *count_at = static_cast<u32>(count - left);
+  const u64 result = fn(vis);
+  *entries_at = entries;
+  *count_at = static_cast<u32>(count);
+  return result;
+}
+
 // In place of `frameheap_view_finish_fill_items(vis)`: the function, then the
 // per-LOD instance lists of the items it filled, final now: the items of the
 // view's CPU-path entities, each list whole (as many entries as the item's
 // draw record says; the function fills a part).
 u64 view_finished(uptr vis) {
   const auto fn = original<u64 (*)(uptr)>(kViewFinish);
-  if (!feed_on()) return fn(vis);
-  const u64 result = fn(vis);
+  // The view the title passed, at the entry of its finish job.
+  const u64 result = without_unheld(vis, fn);
+  if (!feed_on()) return result;
   const HeapEvents* t = g_table;
   if (t == nullptr || vis == 0) return result;
   const auto& v = t->view_items;
@@ -1135,6 +1283,14 @@ uptr address_of(R (*f)(A...)) noexcept {
 }  // namespace
 
 namespace detail {
+
+std::optional<u32> instance_key(const game::hooks::ViewItems& v, uptr image, uptr object, usize pool) noexcept {
+  return heap_events::instance_key(v, image, object, pool);
+}
+bool map_holds(const game::hooks::ViewItems& v, uptr image, u32 key) noexcept {
+  return heap_events::map_holds(v, image, key);
+}
+u64 without_unheld(uptr vis, u64 (*finish)(uptr)) { return heap_events::without_unheld(vis, finish); }
 
 u64 seen_count(usize what) noexcept { return what < g_seen.size() ? g_seen[what].load(std::memory_order_relaxed) : 0; }
 

@@ -117,6 +117,9 @@ Lowering lowering_of(u64 h) noexcept {
   }
   l.ordered_views = contains(kOrderedViews, h);
   l.exchanged_adds = contains(kExchangedAdds, h);
+  // The shadow and raster classifiers access packed tile flags through R32_UINT.
+  if (h == 0x9991'e29f'eaa2'6e3eull || h == 0x6735'3810'417f'6c19ull || h == 0x4e9b'58cc'637d'9272ull)
+    l.uint_buffer = std::pair<u8, u32>{u8{4}, 480u};
   return l;
 }
 Lowering lowering(const Container& c) { return lowering_of(hash(c)); }
@@ -212,6 +215,11 @@ std::array<u8, 32> rules_for_keyed(const NativeProgram* program, std::optional<u
     }
     f.bool_(l.ordered_views);
     f.bool_(l.exchanged_adds);
+    if (l.uint_buffer) {
+      f.u64_(8);
+      f.u64_(u64{l.uint_buffer->first});
+      f.u32_(l.uint_buffer->second);
+    }
     any = true;
   }
   if (idle_lds_reads_of(h)) {

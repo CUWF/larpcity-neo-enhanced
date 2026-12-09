@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include "larp/core/perf_log.h"
 #include "larp/core/log.h"
 #include "larp/ffi/gpu_rust.h"
 #include "larp/gpu/console.h"
@@ -82,6 +83,9 @@ hle::d3d12x::GpuEntry entry() {
   e.feed_watchdog_at = &larp_rs_feed_watchdog_at;
   e.stacks_at_stall = &larp_rs_stacks_at_stall;
   e.cardmem_ask = &larp_rs_cardmem_ask;
+  e.configure_graphics_pipeline_residency = &larp_rs_configure_graphics_pipeline_residency;
+  e.set_default_present_cap = &larp_rs_set_default_present_cap;
+  e.set_native_output = &larp_rs_set_native_output;
   return e;
 }
 
@@ -129,6 +133,7 @@ hle::GpuHooks hooks() {
   h.title_memory_remapped = &larp_rs_title_memory_remapped;
   h.title_memory_view_again = &larp_rs_title_memory_view_again;
   h.title_memory_view = &larp_rs_title_memory_view;
+  h.hdr_display_info = &larp_rs_hdr_display_info;
   return h;
 }
 
@@ -154,9 +159,11 @@ bool window_input(void* hwnd, uint32_t message, uintptr_t wparam, intptr_t lpara
   return true;
 }
 void every_report() {
+  perf::report();
   if (auto f = hle::registered_every_report()) f();
 }
 void present() {
+  perf::frame();
   if (auto f = hle::registered_present()) f();
 }
 
@@ -174,6 +181,7 @@ const char* install() {
   static std::once_flag once;
   std::call_once(once, [] {
     larp_rs_log_init(&log_sink, static_cast<uint8_t>(log_cap()));
+    perf::start();
     sync_console();
     hle::d3d12x::set_gpu_entry(entry());
     // Hands over what the runtime registered before now (frame thread, reports).

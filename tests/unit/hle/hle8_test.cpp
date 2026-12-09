@@ -240,7 +240,8 @@ TEST(app_cli) {
   auto cli = parse_of({"run", "G:\\title\\game.exe", "--execute", "--", "-skipIntro", "--strict"});
   REQUIRE(cli.has_value());
   CHECK(cli->command == Command::Run && cli->run.exe == "G:\\title\\game.exe" && cli->run.execute && !cli->run.strict);
-  CHECK(cli->run.unimplemented == Unimplemented::Trap && cli->run.console == ConsoleArg::SeriesX);
+  // No console named: the menu's choice, else Series X (run.cpp).
+  CHECK(cli->run.unimplemented == Unimplemented::Trap && !cli->run.console && !cli->lang);
   CHECK(cli->run.title_args == std::vector<std::string>({"-skipIntro", "--strict"}));
   CHECK(!cli->run.stream_budget && !cli->run.card_budget);
 
@@ -266,4 +267,23 @@ TEST(app_cli) {
   CHECK(!parse_of({"run", "a.exe", "--execute=1"}).has_value());
   CHECK(!parse_of({"config", "x"}).has_value());
   CHECK(!parse_of({"play"}).has_value());
+
+  // main.rs at 06c7b857: the global `--lang`, the budgets' range, the commands' names.
+  cli = parse_of({"--lang", "de", "config"});
+  CHECK(cli.has_value() && cli->command == Command::Config && cli->lang == "de");
+  cli = parse_of({"run", "a.exe", "--lang=pt-BR", "--", "--lang", "fr"});
+  REQUIRE(cli.has_value());
+  CHECK(cli->lang == "pt-BR" && cli->run.title_args == std::vector<std::string>({"--lang", "fr"}));
+  CHECK(!parse_of({"config", "--lang"}).has_value());
+  CHECK(parse_budget_mb("1") == 1u && parse_budget_mb("1048576") == 1'048'576u);
+  CHECK(!parse_budget_mb("0") && !parse_budget_mb("1048577") && !parse_budget_mb("18446744073709551615"));
+  CHECK(!parse_budget_mb("") && !parse_budget_mb("-1") && !parse_budget_mb("12MB") && !parse_budget_mb(" 12"));
+  for (const char* option : {"--stream-budget", "--card-budget"})
+    for (const char* value : {"0", "1048577"}) CHECK(!parse_of({"run", "game.exe", option, value}).has_value());
+  CHECK(parse_of({"run", "game.exe", "--stream-budget", "1048576", "--card-budget", "1"}).has_value());
+  for (const char* name : {"zip-logs", "nv-profile"}) {
+    cli = parse_of({name});
+    CHECK(cli.has_value() && cli->command == Command::NotPorted && cli->name == name);
+  }
+  CHECK(!parse_of({"nvprofile"}).has_value());
 }

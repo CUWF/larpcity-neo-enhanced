@@ -4,7 +4,8 @@
 // under GPL-3.0-or-later) restricted to what XMA needs: at most two
 // channels, four subframe sizes (512 down to 128), no LFE channel.
 //
-// This is a 1:1 port of the Rust decoder. The floating point code keeps the
+// This is a 1:1 port of the Rust decoder (xma.rs as released, commit
+// 06c7b857). The floating point code keeps the
 // exact operation order and operand types (float = f32, double = f64) of the
 // original; do not "simplify" it. Every error is Errc::Malformed; the Rust
 // message is kept as a comment at each return.
@@ -115,6 +116,17 @@ struct Cursor {
   }
 
   std::optional<u32> bits(u32 n) noexcept {
+    if (n == 0) return 0;
+    // Inside one packet's payload the bits are read at once.
+    const usize in_packet = pos % kPacketBits;
+    if (n <= 24 && in_packet > 0 && in_packet + n <= kPacketBits && (pos >> 3) <= data.size() &&
+        data.size() - (pos >> 3) >= 4) {
+      const u8* c = data.data() + (pos >> 3);
+      const u32 raw = (u32{c[0]} << 24) | (u32{c[1]} << 16) | (u32{c[2]} << 8) | u32{c[3]};
+      const u32 shift = static_cast<u32>(pos & 7);
+      pos += n;
+      return (raw << shift) >> (32 - n);
+    }
     u32 v = 0;
     for (u32 i = 0; i < n; ++i) {
       const std::optional<u32> b = bit();
@@ -134,27 +146,59 @@ std::optional<usize> next_frame(std::span<const u8> data, usize start, usize end
   if (!header) return std::nullopt;
   usize at = index * kPacketBits + kHeaderBits + static_cast<usize>(header->first_frame_bit);
   u32 number = 0;
+  const usize packet_end = (index + 1) * kPacketBits;
   while (at < start) {
-    Cursor cursor{data, at};
-    const std::optional<u32> len = cursor.bits(kLengthBits);
-    if (!len) return std::nullopt;
-    const usize bits = *len;
-    // The same rule as `read_frame`: a length that does not cover its own
-    // field is not a frame. A zero length would never move `at`, so a
-    // damaged packet would loop here for good.
-    if (bits <= kLengthBits) return std::nullopt;
+    usize bits;
+    if (at + kLengthBits <= packet_end && (at >> 3) <= data.size() && data.size() - (at >> 3) >= 4) {
+      const u8* c = data.data() + (at >> 3);
+      const u32 raw = (u32{c[0]} << 24) | (u32{c[1]} << 16) | (u32{c[2]} << 8) | u32{c[3]};
+      bits = (raw << static_cast<u32>(at & 7)) >> (32 - kLengthBits);
+    } else {
+      Cursor cursor{data, at};
+      const std::optional<u32> len = cursor.bits(kLengthBits);
+      if (!len) return std::nullopt;
+      bits = *len;
+    }
+    // The same rule as `read_frame_into`: a length that does not cover its
+    // own field is not a frame, and `0x7fff` is the end-of-packet sentinel.
+    // A zero length would never move `at`, so a damaged packet would loop
+    // here for good.
+    if (bits <= kLengthBits || bits == 0x7fff) return std::nullopt;
     at += bits;
     number += 1;
   }
   const bool last = number + 1 >= header->frames;
-  if (end % kPacketBits == 0 || (last && end / kPacketBits == index)) {
-    // The next frame begins in the next packet of this stream.
-    const usize current = (end - 1) / kPacketBits;
-    const std::optional<Packet> cur_header = packet(data, current);
-    if (!cur_header) return std::nullopt;
-    const usize next = current + 1 + static_cast<usize>(cur_header->skip);
-    const std::optional<Packet> next_header = packet(data, next);
+  const usize end_packet = end / kPacketBits;
+  // A frame that ends in a packet where no frame begins (the tail of a
+  // frame that crossed packets, then padding) is the last one before the
+  // next packet that has frames.
+  bool ends_in_packet_without_frames = false;
+  if (end_packet != index && end % kPacketBits != 0) {
+    const std::optional<Packet> p = packet(data, end_packet);
+    if (!p) return std::nullopt;
+    ends_in_packet_without_frames = p->frames == 0;
+  }
+  if (end % kPacketBits == 0 || (last && end_packet == index) || ends_in_packet_without_frames) {
+    // The next frame begins in the next packet of this stream that has one;
+    // a packet with none (a frame spans all of it) holds no start.
+    // `end` is past the frame's length field, so `end - 1` does not wrap.
+    const usize last_packet = (end - 1) / kPacketBits;
+    usize skip;
+    if (last_packet == index) {
+      skip = header->skip;
+    } else {
+      const std::optional<Packet> p = packet(data, last_packet);
+      if (!p) return std::nullopt;
+      skip = p->skip;
+    }
+    usize next = last_packet + 1 + skip;
+    std::optional<Packet> next_header = packet(data, next);
     if (!next_header) return std::nullopt;
+    while (next_header->frames == 0) {
+      next += 1 + static_cast<usize>(next_header->skip);
+      next_header = packet(data, next);
+      if (!next_header) return std::nullopt;
+    }
     end = next * kPacketBits + kHeaderBits + static_cast<usize>(next_header->first_frame_bit);
   }
   if (end / 8 < data.size()) return end;
@@ -173,25 +217,72 @@ std::optional<Packet> packet(std::span<const u8> data, usize index) noexcept {
   return Packet{h >> 26, (h >> 11) & 0x7fffu, h & 0xffu};
 }
 
-std::optional<Frame> read_frame(std::span<const u8> data, usize start) {
+std::optional<FrameMeta> read_frame_into(std::span<const u8> data, usize start, std::vector<u8>& out) {
+  out.clear();
   Cursor cursor{data, start};
   const std::optional<u32> len = cursor.bits(kLengthBits);
   if (!len) return std::nullopt;
   const usize bits = *len;
   if (bits <= kLengthBits || bits == 0x7fff) return std::nullopt;
-  std::vector<u8> out((bits + 7) / 8, u8{0});
+  out.reserve((bits + 7) / 8);
   cursor = Cursor{data, start};
-  for (usize i = 0; i < bits; ++i) {
-    const std::optional<u32> bit = cursor.bit();
-    if (!bit) return std::nullopt;
-    out[i / 8] = static_cast<u8>(out[i / 8] | static_cast<u8>(*bit << static_cast<u32>(7 - i % 8)));
+  // Whole bytes, a packet's payload at a time.
+  usize rem_bytes = bits / 8;
+  while (rem_bytes > 0) {
+    if (cursor.pos % kPacketBits == 0) {
+      const usize previous = cursor.pos / kPacketBits;
+      if (previous > 0) {
+        const std::optional<Packet> p = packet(data, previous - 1);
+        if (!p) return std::nullopt;
+        cursor.pos = (previous + static_cast<usize>(p->skip)) * kPacketBits;
+      }
+      cursor.pos += kHeaderBits;
+    }
+    const usize in_packet = cursor.pos % kPacketBits;
+    const usize avail_bytes = (kPacketBits - in_packet) / 8;
+    if (avail_bytes == 0) {
+      const std::optional<u32> byte = cursor.bits(8);
+      if (!byte) return std::nullopt;
+      out.push_back(static_cast<u8>(*byte));
+      rem_bytes -= 1;
+      continue;
+    }
+    const usize n = std::min(rem_bytes, avail_bytes);
+    const usize at = cursor.pos / 8;
+    const u32 shift = static_cast<u32>(cursor.pos & 7);
+    const usize span = shift == 0 ? n : n + 1;
+    if (at > data.size() || span > data.size() - at) return std::nullopt;
+    const u8* src = data.data() + at;
+    if (shift == 0) {
+      out.insert(out.end(), src, src + n);
+    } else {
+      const u32 rshift = 8 - shift;
+      for (usize i = 0; i < n; ++i) {
+        out.push_back(static_cast<u8>((u32{src[i]} << shift) | (u32{src[i + 1]} >> rshift)));
+      }
+    }
+    cursor.pos += n * 8;
+    rem_bytes -= n;
+  }
+  const u32 tail = static_cast<u32>(bits % 8);
+  if (tail != 0) {
+    const std::optional<u32> v = cursor.bits(tail);
+    if (!v) return std::nullopt;
+    out.push_back(static_cast<u8>(*v << (8 - tail)));
   }
   const usize end = cursor.pos;
+  return FrameMeta{bits, start, next_frame(data, start, end)};
+}
+
+std::optional<Frame> read_frame(std::span<const u8> data, usize start) {
+  std::vector<u8> out;
+  const std::optional<FrameMeta> meta = read_frame_into(data, start, out);
+  if (!meta) return std::nullopt;
   Frame frame;
   frame.data = std::move(out);
-  frame.bits = bits;
-  frame.start = start;
-  frame.next = next_frame(data, start, end);
+  frame.bits = meta->bits;
+  frame.start = meta->start;
+  frame.next = meta->next;
   return frame;
 }
 
@@ -340,81 +431,176 @@ u32 log2u(usize v) noexcept {
 
 // The inverse transform.
 
-// In-place radix-2 forward DFT (`exp(-2 pi i nk/N)`).
-void fft(std::span<double> re, std::span<double> im) noexcept {
-  const usize n = re.size();
-  usize j = 0;
-  for (usize i = 1; i < n; ++i) {
-    usize bit = n >> 1;
-    while ((j & bit) != 0) {
-      j ^= bit;
-      bit >>= 1;
+// Everything imdct_half() needs for one size `n` that does not depend on
+// the coefficients: the pre-rotation `exp(-i pi k/n)` and post-rotation
+// `exp(-i pi (4k+1)/4n)` of each of the n/2 FFT points, the FFT's
+// bit-reversed order and its butterfly rotations. Each value is computed
+// with the same expression (for the butterflies the same running product)
+// the transform used to work out on every call, so it gives the same bits.
+struct Rotations {
+  std::vector<double> pre_re;
+  std::vector<double> pre_im;
+  std::vector<double> post_re;
+  std::vector<double> post_im;
+  // Where the bit-reversal permutation puts each point.
+  std::vector<u16> reversed;
+  // The butterfly rotations of every stage, the stage of length `len`
+  // starting at `len / 2 - 1`.
+  std::vector<double> twiddle_re;
+  std::vector<double> twiddle_im;
+
+  explicit Rotations(usize n) {
+    const usize m = n / 2;
+    for (usize k = 0; k < m; ++k) {
+      const double angle = (-std::numbers::pi * static_cast<double>(k)) / static_cast<double>(n);
+      pre_im.push_back(std::sin(angle));
+      pre_re.push_back(std::cos(angle));
     }
-    j |= bit;
-    if (i < j) {
-      std::swap(re[i], re[j]);
-      std::swap(im[i], im[j]);
+    for (usize k = 0; k < m; ++k) {
+      const double angle = (-std::numbers::pi * static_cast<double>(4 * k + 1)) / static_cast<double>(4 * n);
+      post_im.push_back(std::sin(angle));
+      post_re.push_back(std::cos(angle));
     }
-  }
-  usize len = 2;
-  while (len <= n) {
-    const double angle = (-2.0 * std::numbers::pi) / static_cast<double>(len);
-    const double ws = std::sin(angle);
-    const double wc = std::cos(angle);
-    for (usize start = 0; start < n; start += len) {
+    // The swaps of the in-place bit-reversal, applied to the identity.
+    reversed.resize(m);
+    for (usize i = 0; i < m; ++i) reversed[i] = static_cast<u16>(i);
+    usize j = 0;
+    for (usize i = 1; i < m; ++i) {
+      usize bit = m >> 1;
+      while ((j & bit) != 0) {
+        j ^= bit;
+        bit >>= 1;
+      }
+      j |= bit;
+      if (i < j) std::swap(reversed[i], reversed[j]);
+    }
+    usize len = 2;
+    while (len <= m) {
+      const double angle = (-2.0 * std::numbers::pi) / static_cast<double>(len);
+      const double ws = std::sin(angle);
+      const double wc = std::cos(angle);
       double cr = 1.0;
       double ci = 0.0;
       for (usize k = 0; k < len / 2; ++k) {
-        const usize a = start + k;
-        const usize b = start + k + len / 2;
-        const double tr = re[b] * cr - im[b] * ci;
-        const double ti = re[b] * ci + im[b] * cr;
-        re[b] = re[a] - tr;
-        im[b] = im[a] - ti;
-        re[a] = re[a] + tr;
-        im[a] = im[a] + ti;
+        twiddle_re.push_back(cr);
+        twiddle_im.push_back(ci);
         const double next_cr = cr * wc - ci * ws;
         const double next_ci = cr * ws + ci * wc;
         cr = next_cr;
         ci = next_ci;
       }
+      len <<= 1;
     }
-    len <<= 1;
   }
+
+  // The butterfly stages of an in-place radix-2 forward DFT
+  // (`exp(-2 pi i nk/N)`) on points already in bit-reversed order.
+  void butterflies(std::span<double> re, std::span<double> im) const noexcept {
+    const usize m = std::min(re.size(), im.size());
+    if (m < 2) return;
+    // Stage len = 2 (half = 1): the rotation is (1.0, 0.0), not multiplied.
+    for (usize at = 0; at + 2 <= m; at += 2) {
+      const double ar = re[at];
+      const double br = re[at + 1];
+      const double ai = im[at];
+      const double bi = im[at + 1];
+      re[at] = ar + br;
+      re[at + 1] = ar - br;
+      im[at] = ai + bi;
+      im[at + 1] = ai - bi;
+    }
+    for (usize len = 4; len <= m; len <<= 1) {
+      const usize half = len / 2;
+      const double* wr = twiddle_re.data() + (half - 1);
+      const double* wi = twiddle_im.data() + (half - 1);
+      for (usize start = 0; start + len <= m; start += len) {
+        for (usize k = 0; k < half; ++k) {
+          const usize a = start + k;
+          const usize b = start + k + half;
+          const double ar = re[a];
+          const double ai = im[a];
+          const double br = re[b];
+          const double bi = im[b];
+          const double cr = wr[k];
+          const double ci = wi[k];
+          const double tr = br * cr - bi * ci;
+          const double ti = br * ci + bi * cr;
+          re[b] = ar - tr;
+          im[b] = ai - ti;
+          re[a] = ar + tr;
+          im[a] = ai + ti;
+        }
+      }
+    }
+  }
+};
+
+// Rotations for subframes of 128, 256 and 512 samples.
+const std::array<Rotations, 3>& rotations() {
+  static const std::array<Rotations, 3> kRotations{Rotations(128), Rotations(256), Rotations(512)};
+  return kRotations;
 }
 
 // Half-length inverse MDCT as FFmpeg defines it (`av_tx` MDCT, inverse):
 // `n` coefficients to the middle `n` samples of the 2n-sample window,
 // negated and scaled by `scale`. Computed as a DCT-IV through an
 // n/2-point complex FFT. `n` is at most kFrameSamples.
-void imdct_half(std::span<const float> input, std::span<float> out, float scale) noexcept {
+//
+// The rotations come from Rotations, built once per subframe size, so a
+// subframe costs no sines or cosines.
+void imdct_half(std::span<const float> input, std::span<float> out, float scale) {
   const usize n = input.size();
+  if (n < 2) return;
   const usize m = n / 2;
+  std::optional<Rotations> built;
+  const Rotations* r = nullptr;
+  const usize index = static_cast<usize>(log2u(n)) - 7;  // wraps for small n, as the Rust's wrapping_sub
+  if (index < 3 && rotations()[index].pre_re.size() == m) {
+    r = &rotations()[index];
+  } else {
+    built.emplace(n);
+    r = &*built;
+  }
   std::array<double, kFrameSamples / 2> re_buf{};
   std::array<double, kFrameSamples / 2> im_buf{};
   const std::span<double> re = std::span<double>(re_buf).first(m);
   const std::span<double> im = std::span<double>(im_buf).first(m);
+  // Pre-rotation, each point stored at its bit-reversed place, which is
+  // where the FFT's input permutation would move it.
   for (usize k = 0; k < m; ++k) {
     const double a = static_cast<double>(input[2 * k]);
     const double b = static_cast<double>(input[n - 1 - 2 * k]);
-    const double angle = (-std::numbers::pi * static_cast<double>(k)) / static_cast<double>(n);
-    const double s = std::sin(angle);
-    const double c = std::cos(angle);
-    re[k] = a * c - b * s;
-    im[k] = a * s + b * c;
+    const double c = r->pre_re[k];
+    const double s = r->pre_im[k];
+    const usize to = r->reversed[k];
+    re[to] = a * c - b * s;
+    im[to] = a * s + b * c;
   }
-  fft(re, im);
+  r->butterflies(re, im);
   for (usize k = 0; k < m; ++k) {
-    const double angle =
-        (-std::numbers::pi * static_cast<double>(4 * k + 1)) / static_cast<double>(4 * n);
-    const double s = std::sin(angle);
-    const double c = std::cos(angle);
+    const double c = r->post_re[k];
+    const double s = r->post_im[k];
     const double wr = re[k] * c - im[k] * s;
     const double wi = re[k] * s + im[k] * c;
     // DCT-IV: c[2k] = Re, c[n-1-2k] = -Im; output j is c[n-1-j].
     out[n - 1 - 2 * k] = f64_to_f32(wr) * scale;
     out[2 * k] = (-f64_to_f32(wi)) * scale;
   }
+}
+
+// 10^(exp / 20) for the quantizer steps -64..255, computed as a subframe
+// used to on every band.
+inline constexpr i32 kQuantMin = -64;
+inline constexpr usize kQuantLen = 320;
+const std::array<float, kQuantLen>& quant_table() noexcept {
+  static const std::array<float, kQuantLen> kQuant = [] {
+    std::array<float, kQuantLen> q{};
+    for (usize i = 0; i < kQuantLen; ++i) {
+      q[i] = std::powf(10.0f, static_cast<float>(static_cast<i32>(i) + kQuantMin) / 20.0f);
+    }
+    return q;
+  }();
+  return kQuant;
 }
 
 // `ff_sine_windows`: the rising half of a sine window of length N.
@@ -524,7 +710,12 @@ void Decoder::reset() {
 }
 
 Result<void> Decoder::decode(std::span<const u8> data, usize bits, std::vector<i16>& out) {
-  detail::Bits b{data, 0, bits};
+  // Past the data there are only zeros to read. A count beyond it would
+  // never let a stereo tile header overread, and its loop takes no subframe
+  // on zero bits, so it would spin for good.
+  const usize data_bits =
+      data.size() > std::numeric_limits<usize>::max() / 8 ? std::numeric_limits<usize>::max() : data.size() * 8;
+  detail::Bits b{data, 0, std::min(bits, data_bits)};
   const usize len = b.read(kLengthBits);
   const Result<void> result = frame(b, len);
   if (!result) {
@@ -544,6 +735,34 @@ Result<void> Decoder::decode(std::span<const u8> data, usize bits, std::vector<i
     std::copy(o.begin() + static_cast<std::ptrdiff_t>(kFrameSamples), o.end(), o.begin());
   }
   return result;
+}
+
+Carry Decoder::carry() const {
+  Carry c;
+  c.samples.reserve(kFrameSamples / 2 * channels_);
+  for (usize i = 0; i < kFrameSamples / 2; ++i) {
+    for (usize ch = 0; ch < channels_; ++ch) {
+      c.samples.push_back(to_i16(ch_[ch].out[i]));
+    }
+  }
+  c.block_len = {static_cast<u16>(ch_[0].prev_block_len), static_cast<u16>(ch_[1].prev_block_len)};
+  return c;
+}
+
+bool Decoder::resume(const Carry& carry) {
+  if (carry.samples.size() != kFrameSamples / 2 * channels_) return false;
+  for (usize c = 0; c < channels_; ++c) {
+    const usize len = carry.block_len[c];
+    if (len < kMinSubframe || len > kFrameSamples || !std::has_single_bit(len)) return false;
+  }
+  reset();
+  for (usize c = 0; c < channels_; ++c) {
+    ch_[c].prev_block_len = carry.block_len[c];
+    for (usize i = 0; i < kFrameSamples / 2; ++i) {
+      ch_[c].out[i] = static_cast<float>(carry.samples[i * channels_ + c]) / 32768.0f;
+    }
+  }
+  return true;
 }
 
 void Decoder::flush(std::vector<i16>& out) {
@@ -979,6 +1198,7 @@ Result<void> Decoder::subframe(detail::Bits& b) {
     const float scale = 2.0f / static_cast<float>(subframe_len) / 32768.0f;
     const std::array<usize, kMaxBands + 1>& sfb = sfb_offsets_[table_idx_];
     std::array<float, kFrameSamples> tmp{};
+    const std::array<float, kQuantLen>& quants = quant_table();
     for (usize i = 0; i < channels_for_cur_subframe_; ++i) {
       detail::Channel& ch = ch_[channel_indexes_[i]];
       const std::array<i32, kMaxBands> sf = ch.saved_scale_factors[ch.scale_factors];
@@ -986,7 +1206,8 @@ Result<void> Decoder::subframe(detail::Bits& b) {
         const usize end = std::min(sfb[band + 1], subframe_len);
         const i32 e = wsub(ch.quant_step,
                            wmul(wsub(ch.max_scale_factor, sf[band]), ch.scale_factor_step));
-        const float quant = std::powf(10.0f, static_cast<float>(e) / 20.0f);
+        const usize qi = static_cast<usize>(static_cast<i64>(wsub(e, kQuantMin)));
+        const float quant = qi < kQuantLen ? quants[qi] : std::powf(10.0f, static_cast<float>(e) / 20.0f);
         for (usize y = sfb[band]; y < end; ++y) {
           tmp[y] = ch.coeffs[y] * quant;
         }

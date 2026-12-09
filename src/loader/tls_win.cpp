@@ -21,7 +21,7 @@ std::optional<u32> title_tls_index() noexcept {
   return i;
 }
 
-usize patch(std::span<u8> code, uptr at, uptr thunks) noexcept {
+Result<usize> patch(std::span<u8> code, uptr at, uptr thunks) noexcept {
   usize count = 0;
   usize i = 0;
   while (i + kLoadLen <= code.size()) {
@@ -31,6 +31,7 @@ usize patch(std::span<u8> code, uptr at, uptr thunks) noexcept {
     if (c[0] == 0x65 && (rex == 0x48 || rex == 0x4C) && c[2] == 0x8B && (c[3] & 0xC7) == 0x04 && c[4] == 0x25 &&
         c[5] == 0x58 && c[6] == 0 && c[7] == 0 && c[8] == 0 && reg != 4) {
       const i64 rel = static_cast<i64>(thunks + reg * kThunkSize) - static_cast<i64>(at + i + 5);
+      if (rel < INT32_MIN || rel > INT32_MAX) return err(Errc::OutOfRange);  // "TLS thunk out of rel32 reach"
       const i32 rel32 = static_cast<i32>(rel);
       code[i] = 0xE8;
       std::memcpy(code.data() + i + 1, &rel32, 4);
@@ -102,6 +103,8 @@ Result<usize> redirect(uptr base, const pe::ImageInfo& info) noexcept {
   DWORD old = 0;
   if (VirtualProtect(block, 4096, PAGE_EXECUTE_READ, &old) == 0)
     return err(Errc::Platform, static_cast<i32>(GetLastError()));
+  // The block now holds executable code; flush it before the first call.
+  FlushInstructionCache(GetCurrentProcess(), block, 4096);
   const uptr thunks = reinterpret_cast<uptr>(block);
   usize patched = 0;
   for (const auto& s : info.sections) {
@@ -110,9 +113,11 @@ Result<usize> redirect(uptr base, const pe::ImageInfo& info) noexcept {
     const usize len = s.virtual_size;
     if (VirtualProtect(start, len, PAGE_EXECUTE_READWRITE, &old) == 0)
       return err(Errc::Platform, static_cast<i32>(GetLastError()));
-    patched += patch(std::span<u8>(static_cast<u8*>(start), len), base + s.rva, thunks);
+    const Result<usize> here = patch(std::span<u8>(static_cast<u8*>(start), len), base + s.rva, thunks);
     VirtualProtect(start, len, old, &old);
     FlushInstructionCache(GetCurrentProcess(), start, len);
+    if (!here) return std::unexpected(here.error());
+    patched += *here;
   }
   *index_at = 0;  // .data is writable
   return patched;

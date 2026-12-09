@@ -28,7 +28,9 @@
 //
 // What it tells unported parts (hostmem's sums, made's line) goes through
 // HeapsHooks; host objects are named where object::ObjectHooks's names_on
-// says so (host::name).
+// says so (host::name). A heap made is given its residency priority
+// (gpu/residency.h): Critical for card buffers, Low for the kinds in system
+// memory.
 #pragma once
 
 #include <array>

@@ -30,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -87,13 +88,58 @@ struct AllocationInfo {
 };
 static_assert(sizeof(HeapProperties) == 20 && sizeof(HeapDesc) == 48 && sizeof(AllocationInfo) == 16);
 
-// The newer description: the plain one, then a sampler feedback mip region
-// (width, height, depth).
+// The newer description (D3D12_RESOURCE_DESC1, 64 bytes; its layout is
+// checked against d3d12.h's in resource_win.cpp): the plain description's
+// fields, then the sampler feedback mip region (width, height, depth) where
+// the plain one has its 4 bytes of tail padding. The title's pointers to one
+// need not be aligned: the entry points read them byte by byte.
+//
+// Sampler feedback resources (the two DXGI_FORMAT_SAMPLER_FEEDBACK_* formats)
+// are refused at every entry point that takes one (u64 max from
+// allocation_info2, E_NOTIMPL from create_committed3 and create_at_address),
+// so the mip region is never dropped from a resource that needs it.
 struct ResourceDesc1 {
-  ResourceDesc desc;
+  u32 dimension;
+  u64 alignment;
+  u64 width;
+  u32 height;
+  u16 depth_or_array_size;
+  u16 mip_levels;
+  u32 format;
+  u32 sample_count;
+  u32 sample_quality;
+  u32 layout;
+  u32 flags;
   u32 mip_region[3];
+
+  [[nodiscard]] constexpr bool is_sampler_feedback() const noexcept {
+    // DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE, _MIP_REGION_USED_OPAQUE.
+    return format == 189 || format == 190;
+  }
+  // The plain description of one that is not a sampler feedback resource.
+  [[nodiscard]] constexpr ResourceDesc as_desc() const noexcept {
+    ResourceDesc d{};
+    d.dimension = dimension;
+    d.alignment = alignment;
+    d.width = width;
+    d.height = height;
+    d.depth_or_array_size = depth_or_array_size;
+    d.mip_levels = mip_levels;
+    d.format = format;
+    d.sample_count = sample_count;
+    d.sample_quality = sample_quality;
+    d.layout = layout;
+    d.flags = flags;
+    return d;
+  }
+  // With no mip region.
+  [[nodiscard]] static constexpr ResourceDesc1 from_desc(const ResourceDesc& d) noexcept {
+    return {d.dimension, d.alignment, d.width, d.height, d.depth_or_array_size, d.mip_levels,
+            d.format,    d.sample_count, d.sample_quality, d.layout, d.flags, {0, 0, 0}};
+  }
 };
-static_assert(sizeof(ResourceDesc1) == 72);
+static_assert(sizeof(ResourceDesc1) == 64 && alignof(ResourceDesc1) == 8 && offsetof(ResourceDesc1, flags) == 48 &&
+              offsetof(ResourceDesc1, mip_region) == 52);
 
 // Where one resource goes in allocation_info2's placement.
 struct AllocationInfo1 {
@@ -166,7 +212,7 @@ Hresult create_committed(This device, const HeapProperties* heap, u32 heap_flags
 // 0x3f8: the committed resource creation of the enhanced-barrier
 // interfaces, (heap, heap flags, desc1, initial layout, clear value,
 // protected session, castable format count, castable formats, iid, out).
-Hresult create_committed3(This device, const HeapProperties* heap, u32 heap_flags, const ResourceDesc* desc,
+Hresult create_committed3(This device, const HeapProperties* heap, u32 heap_flags, const ResourceDesc1* desc,
                           u32 layout, const void* clear, This protected_session, u32 castable_count,
                           const u32* castable, const Iid* iid, This* out);
 // 0xe8.
@@ -177,7 +223,7 @@ Hresult create_placed(This device, This heap, u64 offset, const ResourceDesc* de
 // addresses are CPU addresses, so the resource is a view of that memory. At
 // a handle (`mips`), an object whose texture is the handle's. A null
 // `device` is the layer's own call (texture_at).
-Hresult create_at_address(This device, u64 address, const ResourceDesc* desc, u32 layout, const void* clear,
+Hresult create_at_address(This device, u64 address, const ResourceDesc1* desc, u32 layout, const void* clear,
                           const Iid* iid, This* out);
 
 // ---- Memory ----
@@ -296,6 +342,10 @@ struct Twin {
   // plane (8 bits a texel) and this the buffer the two are copied through
   // (a reference of this object's; else null).
   ID3D12Resource* through = nullptr;
+  // The copyable footprints of the stencil plane's mips and slices in
+  // `through` (D3D12_PLACED_SUBRESOURCE_FOOTPRINT's layout), asked of the
+  // host once, when the twin is made. Empty with no stencil plane.
+  std::vector<PlacedFootprint> through_rows;
   // For a depth texture with a stencil plane: the twin of its depth plane.
   std::shared_ptr<HostTexture> plane;
 
@@ -451,14 +501,61 @@ enum class ObjectAt : u8 { HostWritten, Created };
 [[nodiscard]] std::optional<ObjectAt> object_at(u64 address);
 
 // The resource for a texture placed at `address` with the resource
-// description `desc`, made on first use and kept for the run. Null: a
-// buffer's description, or not made.
+// description `desc` (whatever its filler words: placed_desc_key), made on
+// first use and kept for the run. Null: a buffer's description, or not made.
+//
+// With LARP_TEXTURE_AT_CACHE=1 (or on / true / yes; off by default) each
+// recording thread keeps what it found by address and key, so that a draw
+// repeated neither takes the table's lock nor walks it: the table only
+// grows, so what a thread found stays good for the run.
 [[nodiscard]] This texture_at(u64 address, const Words& desc);
-// How many textures placed in title memory have a resource of ours.
+// How many textures placed in title memory have a resource of ours (never
+// released), for the memory lines.
 [[nodiscard]] u64 placed_textures();
-// Placed textures asked for a second time with other filler words in their
-// description.
-[[nodiscard]] u64 placed_filler_twins() noexcept;
+
+namespace detail {
+// Whether LARP_TEXTURE_AT_CACHE's value (none: not set) turns the per-thread
+// cache on: 1, on, true or yes (any case, blanks around ignored).
+[[nodiscard]] bool parse_texture_at_cache(std::optional<std::string_view> raw) noexcept;
+// The most entries a thread keeps before it starts over.
+inline constexpr usize kTextureAtTlsMax = 16'384;
+// A thread's bounded cache of texture_at's answers by address and key
+// (placed_desc_key's). What is not found is not kept.
+class TextureAtCache {
+ public:
+  explicit TextureAtCache(usize max) : max_(max) {}
+  // The entry for (address, key), from `lookup(address, key)` (a This, null
+  // for none) where the cache has none.
+  template <class Lookup>
+  [[nodiscard]] This get_or_insert_with(u64 address, const Words& key, Lookup&& lookup) {
+    const Key k{address, key};
+    if (const auto it = entries_.find(k); it != entries_.end()) return it->second;
+    const This r = lookup(address, key);
+    if (r == nullptr) return nullptr;
+    if (entries_.size() >= max_) entries_.clear();
+    entries_.emplace(k, r);
+    return r;
+  }
+  [[nodiscard]] usize size() const noexcept { return entries_.size(); }
+
+ private:
+  using Key = std::pair<u64, Words>;
+  struct Hash {
+    [[nodiscard]] usize operator()(const Key& k) const noexcept {
+      u64 h = k.first * 0x9e37'79b9'7f4a'7c15u;
+      for (const u32 w : k.second) h = (h ^ w) * 0x0000'0100'0000'01b3u;
+      return static_cast<usize>(h ^ (h >> 32));
+    }
+  };
+  std::unordered_map<Key, This, Hash> entries_;
+  usize max_;
+};
+// The 14 words of the plain description in the 64 bytes at `desc` (which
+// need not be aligned): word 1 (the padding after the dimension) and word 13
+// (the mip region's width, the plain description's tail padding) are 0, so
+// nothing the caller left in them reaches a key.
+[[nodiscard]] Words desc1_words(const ResourceDesc1* desc) noexcept;
+}  // namespace detail
 
 // ---- Placed descriptions ----
 

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -283,12 +284,49 @@ LARP_GAME_STRUCT(Viewports, LARP_GAME_HOOKS_VIEWPORTS_FIELDS);
   F(alias_page_table, usize)                                                  \
   /* The four instructions that address that table, each `lea reg,         */ \
   /* [rip + disp32]` of seven bytes: its offset and its first three bytes. */ \
-  F(alias_page_table_uses, std::array<Tuple2<usize, std::array<u8, 3>>, 4>)   \
-  /* The budget of the block the back buffers are carved from, Series S    */ \
-  /* then Series X: the `mov eax/ecx, imm32` that loads it, its opcode     */ \
-  /* byte and the stock value.                                             */ \
-  F(backbuffer_budget, std::array<Tuple3<usize, u8, u32>, 2>)
+  F(alias_page_table_uses, std::array<Tuple2<usize, std::array<u8, 3>>, 4>)
 LARP_GAME_STRUCT(Capacities, LARP_GAME_HOOKS_CAPACITIES_FIELDS);
+
+/// The title's 16-bit range allocator, whose two defects are issue #395's:
+/// the slot ensure reads a slot's two sizes outside the allocator's lock and
+/// only then runs helpers that each lock around themselves, so two workers
+/// can both pass the size test on one slot and overwrite a live node (the
+/// lists take a cycle: a walker spins, or a link becomes -1); and
+/// `is_free_node` accepts -1 as an index, which the merge then scales by the
+/// node's 20 bytes into a write far outside the array. Both fixes are ported
+/// from Victory-xmem (`crates/victory-loader/src/range_allocator.rs`,
+/// upstream PR #466, by vMohammad24, GPL-3.0-or-later; ported 2026-12-06):
+/// same sites, same mechanism, with the detour's relay and copy of the
+/// displaced instructions built by `loader::detour` (apps/larp hooks.cpp
+/// `range_allocator`).
+#define LARP_GAME_HOOKS_RANGE_ALLOCATOR_FIELDS(F)                             \
+  /* slot_ensure(this, size, slot) -> usize (+0xBC0380, one caller at      */ \
+  /* +0x82CD41): reads slot A's and slot B's sizes, then frees and         */ \
+  /* allocates on whichever is short, and ends in a tail call that reads   */ \
+  /* the slot again. Wrapped whole so the read, the four helper calls and  */ \
+  /* the tail call are one step under the allocator's lock.                */ \
+  F(slot_ensure, Function)                                                    \
+  /* Offset in the image of the allocator's recursive critical section:    */ \
+  /* the lock object, its lock entry (which counts its owner's re-entries) */ \
+  /* and its unlock entry. The helpers the slot ensure calls take the same */ \
+  /* object, so the wrapper's lock nests.                                  */ \
+  F(lock_object, usize)                                                       \
+  F(lock, usize)                                                              \
+  F(unlock, usize)                                                            \
+  /* is_free_node's head check (+0xAD52DB), je -> jbe: the two list heads  */ \
+  /* are the array's last two nodes (capacity-2, capacity-1), so "from the */ \
+  /* lower head up" is exactly the out-of-range half, -1 included, and     */ \
+  /* every legal node index means what it did.                             */ \
+  F(is_free_node_head, Load)                                                  \
+  /* Offsets in the image of the allocator's globals: the node array's     */ \
+  /* capacity (u32), the free-range watermark (u16) and the two reserved   */ \
+  /* list heads (u16), which the init sets to the capacity's last two      */ \
+  /* nodes. Logged once at the first slot ensure.                          */ \
+  F(capacity, usize)                                                          \
+  F(watermark, usize)                                                         \
+  F(head_a, usize)                                                            \
+  F(head_b, usize)
+LARP_GAME_STRUCT(RangeAllocator, LARP_GAME_HOOKS_RANGE_ALLOCATOR_FIELDS);
 
 /// The title's pick of its upscaler (LARP_UPSCALER).
 #define LARP_GAME_HOOKS_UPSCALER_MODE_FIELDS(F)                               \
@@ -541,6 +579,23 @@ LARP_GAME_STRUCT(MipCounts, LARP_GAME_HOOKS_MIP_COUNTS_FIELDS);
   F(set_slot, usize)
 LARP_GAME_STRUCT(SettingsManager, LARP_GAME_HOOKS_SETTINGS_MANAGER_FIELDS);
 
+/// The title's own globals for the world LOD scale and the distance made of
+/// it (hle settings `lod_scale_once`): the scale is a f32 at +0xa15e200,
+/// reset to 1.0 by the LOD start-up (+0x1df504d) and to 0.0 by a subsystem
+/// init (+0x5c7c855), while the layer's `lod_scale` option wanted another
+/// value for the whole session. The hold puts that value back where the
+/// title's per-frame consumer divides by it. The metres global at +0x6b520b0
+/// is written only by the title's settings apply and never clobbered, so the
+/// hold never writes it.
+///
+/// The places and globals are ToLIManl/VIctory-Hydra's (ecbd78be7, "Stage 14"); the code here is ours.
+#define LARP_GAME_HOOKS_LOD_SCALE_FIELDS(F)                                   \
+  /* Offset in the image of the world LOD scale (a f32). */                   \
+  F(scale, usize)                                                             \
+  /* Offset in the image of the distance made of it (a f32). */               \
+  F(metres, usize)
+LARP_GAME_STRUCT(LodScale, LARP_GAME_HOOKS_LOD_SCALE_FIELDS);
+
 /// Title functions xmem_readback_item_alloc_dest_q calls, by offset.
 #define LARP_GAME_HOOKS_READBACK_CALLS_FIELDS(F)                              \
   /* fn(format) -> format, for formats 20, 40, 55 and 118. */                 \
@@ -687,7 +742,32 @@ LARP_GAME_STRUCT(RenderPhases, LARP_GAME_HOOKS_RENDER_PHASES_FIELDS);
   F(lod_lists_at, usize)                                                      \
   F(lods, usize)                                                              \
   F(list_entry, usize)                                                        \
-  F(record_count_at, usize)
+  F(record_count_at, usize)                                                   \
+  /* The frame's instance map, which the finish job asks for the slot of   */ \
+  /* each listed object whose entity has an item, and asks without an end: */ \
+  /* its probe goes on to the next group until it finds the key, so an     */ \
+  /* object the map does not hold keeps the job (and with it the frame)    */ \
+  /* turning for ever. Offset in the image of the map's u32 count of       */ \
+  /* groups (a power of two); its u32 count of entries follows, its        */ \
+  /* groups' address at map + 8. A group is map_group bytes: 16 control    */ \
+  /* bytes (the hash's low 7 bits, 0x80 empty), then 16 slots of 8 bytes   */ \
+  /* whose u32 key comes first.                                            */ \
+  F(map, usize)                                                               \
+  F(map_group, usize)                                                         \
+  /* Where an entry holds the object whose key the job asks for (the       */ \
+  /* entity is at entry_entity_at).                                        */ \
+  F(entry_object_at, usize)                                                   \
+  /* The object's key: its pool's index is the byte at pool_at; the pools' */ \
+  /* descriptors are eight bytes apart from `pools` (offset in the image), */ \
+  /* each with the pool's base at 0, its u32 stride at pool_stride_at and  */ \
+  /* the address of its u32 generations at pool_generations_at. The key is */ \
+  /* the object's index in the pool (17 bits), the pool's index (5 bits)   */ \
+  /* above it and the index's generation shifted left by five in the top   */ \
+  /* ten bits; an entry without an object has key 0x1FFFF.                 */ \
+  F(pool_at, usize)                                                           \
+  F(pools, usize)                                                             \
+  F(pool_stride_at, usize)                                                    \
+  F(pool_generations_at, usize)
 LARP_GAME_STRUCT(ViewItems, LARP_GAME_HOOKS_VIEW_ITEMS_FIELDS);
 
 /// The frame heaps as the title's globals hold them (offsets in the image),
@@ -890,6 +970,81 @@ LARP_GAME_STRUCT(HeapEvents, LARP_GAME_HOOKS_HEAP_EVENTS_FIELDS);
   F(prepare_with_dsp, Function)
 LARP_GAME_STRUCT(Speech, LARP_GAME_HOOKS_SPEECH_FIELDS);
 
+/// The audio mixer's lock leak, and the title's mode without an audio output
+/// (apps/larp hooks.cpp `audio_mix_unlock`).
+///
+/// `aud_mix_output_streams_q(manager, params)` (title+0x526_7720) takes the
+/// stream manager's lock and, when the manager has no output stream
+/// (`manager+0x52C` is 0), returns at once without giving it back. Every
+/// engine update (on a job worker) calls it last. The manager has no stream
+/// when the title's setup of the default playback device failed: the engine
+/// then runs in its mode without an output. Its first update leaves the lock
+/// held by the job worker, the audio thread waits for it forever, nothing
+/// empties the effect command buffers the game thread fills each tick, and
+/// the title breaks once one is full, about 15 s in. On the console the setup
+/// does not fail, so the path is not taken. The early return is pointed at
+/// the function's own unlocking exit, which ends the same way otherwise: the
+/// title then runs, without sound, and the layer says so when it enters that
+/// mode. SpatialAudioInit (hle spatial_fallback in the Rust) diagnoses the
+/// failing COM call and recovers; AudioMixUnlock remains the last-resort
+/// deadlock guard if no endpoint supports spatial audio.
+#define LARP_GAME_HOOKS_AUDIO_MIX_UNLOCK_FIELDS(F)                            \
+  /* Offset in the image of the early return's `je rel32` (after the lock  */ \
+  /* and `cmp dword [rdi+52Ch], 0`), with its bytes.                       */ \
+  F(rva, usize)                                                               \
+  F(bytes, std::array<u8, 6>)                                                 \
+  /* Offset in the image of the function's unlocking exit (`mov rcx, rdi`, */ \
+  /* the epilogue, `vzeroupper` and a jump to the unlock), with all its    */ \
+  /* bytes. The early return's epilogue is the same but for the unlock, so */ \
+  /* the frame is as the exit expects it.                                  */ \
+  F(tail, usize)                                                              \
+  F(tail_bytes, std::array<u8, 30>)                                           \
+  /* aud_engine_set_no_output_q(engine, on): `on` (dl) 1 when the title    */ \
+  /* gives up on an output, 0 when it has one again; hooked to say so,     */ \
+  /* every register kept.                                                  */ \
+  F(no_output, Function)
+struct AudioMixUnlock {
+  LARP_GAME_STRUCT_BODY(AudioMixUnlock, LARP_GAME_HOOKS_AUDIO_MIX_UNLOCK_FIELDS)
+
+  /// The `je rel32` that goes to `tail` in place of `bytes`; nullopt if the
+  /// distance does not fit.
+  [[nodiscard]] constexpr std::optional<std::array<u8, 6>> patched() const noexcept {
+    const i64 d = static_cast<i64>(tail) - (static_cast<i64>(rva) + 6);
+    if (d < INT32_MIN || d > INT32_MAX) return std::nullopt;
+    const u32 rel = static_cast<u32>(static_cast<i32>(d));
+    return std::array<u8, 6>{0x0F, 0x84, static_cast<u8>(rel), static_cast<u8>(rel >> 8),
+                             static_cast<u8>(rel >> 16), static_cast<u8>(rel >> 24)};
+  }
+};
+
+/// The title's spatial audio endpoint initializer (title+0x1E7_F580), called
+/// from the engine's device setup with the selected `IMMDevice*`. When the
+/// byte at `force_stereo_rva` is non-zero, the initializer forces stereo
+/// format selection. Detoured by the Rust's hle `spatial_fallback` to
+/// diagnose COM failures and fall back to a working endpoint.
+#define LARP_GAME_HOOKS_SPATIAL_AUDIO_INIT_FIELDS(F)                          \
+  /* aud_spatial_init_q(this, device, headphones, device_changed, config)  */ \
+  /* -> u32 (rcx, rdx, r8d, r9d, [rsp+0x28]; 1 on success, 0 on failure).  */ \
+  F(init, Function)                                                           \
+  /* Offset in the image of the title's u8 force-stereo flag. */              \
+  F(force_stereo_rva, usize)
+LARP_GAME_STRUCT(SpatialAudioInit, LARP_GAME_HOOKS_SPATIAL_AUDIO_INIT_FIELDS);
+
+/// The title's first-person view, which no control of its reaches (the
+/// Rust's hle `firstperson`). Its field of view stays the title's (issue
+/// #490): the hook holds a view mode and reaches nothing of the camera
+/// picked.
+#define LARP_GAME_HOOKS_FIRST_PERSON_FIELDS(F)                                \
+  /* The camera selector, on the title's camera thread: it picks the       */ \
+  /* first-person camera when the title's own test finds the view mode 2.  */ \
+  /* Its arguments are not known: the hook keeps every register.           */ \
+  F(select, Function)                                                         \
+  /* Offset in the image of the accessor (no arguments) of the object that */ \
+  /* holds the view mode, a u32 at view_mode_at in it.                     */ \
+  F(view_state, usize)                                                        \
+  F(view_mode_at, usize)
+LARP_GAME_STRUCT(FirstPerson, LARP_GAME_HOOKS_FIRST_PERSON_FIELDS);
+
 /// The hooks of one build. A part the build has none of is nullopt/nullptr.
 #define LARP_GAME_HOOKS_HOOKS_FIELDS(F)                                       \
   /* BLAKE3 of the original executable, hex. */                               \
@@ -914,6 +1069,10 @@ LARP_GAME_STRUCT(Speech, LARP_GAME_HOOKS_SPEECH_FIELDS);
   F(wcheap, std::optional<WcHeapWrites>)                                      \
   F(upscaler_mode, std::optional<UpscalerMode>)                               \
   F(capacities, std::optional<Capacities>)                                    \
+  /* The title's 16-bit range allocator: its slot ensure wrapped in the    */ \
+  /* allocator's own lock, and its free-node check made to reject the -1   */ \
+  /* link (issue #395, apps/larp hooks.cpp `range_allocator`).             */ \
+  F(range_allocator, std::optional<RangeAllocator>)                           \
   /* More recording threads than the build's five (subrender.h). */           \
   F(subrender, const ::larp::game::subrender::Subrender*)                     \
   F(viewports, std::optional<Viewports>)                                      \
@@ -941,12 +1100,19 @@ LARP_GAME_STRUCT(Speech, LARP_GAME_HOOKS_SPEECH_FIELDS);
   /* texture's band is chosen. Replaced whole.                             */ \
   F(stream_band, std::optional<Function>)                                     \
   F(settings, std::optional<SettingsManager>)                                 \
+  /* The title's world LOD scale and the metres global beside it, which    */ \
+  /* the layer's `lod_scale` option holds (apps/larp hooks.cpp             */ \
+  /* `lod_scale`).                                                         */ \
+  F(lod_scale, std::optional<LodScale>)                                       \
   F(copy_back, std::optional<CopyBack>)                                       \
   F(mip_counts, std::optional<MipCounts>)                                     \
   F(video_planes, std::optional<VideoPlanes>)                                 \
   F(heap_events, std::optional<HeapEvents>)                                   \
   F(rain_height_range, std::optional<RainHeightRange>)                        \
   F(speech, std::optional<Speech>)                                            \
+  F(audio_mix_unlock, std::optional<AudioMixUnlock>)                          \
+  F(spatial_audio_init, std::optional<SpatialAudioInit>)                      \
+  F(first_person, std::optional<FirstPerson>)                                 \
   /* Offsets in the image of `mov r8d, 10h` (41 B8 10 00 00 00), the       */ \
   /* alignment each function that uploads a constant buffer passes to the  */ \
   /* transient pool's allocator. With 100h the constants lie on 256 bytes, */ \

@@ -44,6 +44,17 @@ struct HleModule {
 namespace modules {
 // Every module, in resolution order (src/hle/modules/all.cpp).
 [[nodiscard]] std::vector<HleModule> all();
+// The modules; the title's `VirtualFree` is hooked (xmem's release module,
+// last) only when the title is told its own memory (`title_memory`:
+// `LARP_TITLE_MEMORY=title`, which all() reads).
+[[nodiscard]] std::vector<HleModule> all_with(bool title_memory);
+// `LARP_TRAINER=1` (off by default): a shared controller page is mapped for
+// mod menus, so that moving inside the menu with the pad is held back from
+// the title. Read once.
+[[nodiscard]] bool trainer();
+// Whether a value of `LARP_TRAINER` turns it on: `1`, white space around it
+// ignored (cmd keeps the space in `set LARP_TRAINER=1 && larp ...`).
+[[nodiscard]] bool trainer_said(std::optional<std::string_view> value) noexcept;
 }  // namespace modules
 
 namespace detail {

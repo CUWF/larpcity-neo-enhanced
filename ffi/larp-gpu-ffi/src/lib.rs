@@ -13,10 +13,13 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod log;
+mod overlay;
 mod opus;
 mod upscale;
 mod heap_events;
 mod title_mips;
+#[cfg(feature = "amd-src")]
+mod amd;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -161,6 +164,17 @@ pub extern "C" fn larp_rs_set_present_size(width: u32, height: u32) {
     let _ = (width, height);
 }
 
+/// `larp_core::NATIVE_OUTPUT`: the native ultrawide output the start chose and hooked the title for
+/// (run.rs, after `ultrawide_output`); set once, before the device is made. The layer's DXGI output,
+/// its planes and its HUD layout read it.
+#[unsafe(no_mangle)]
+pub extern "C" fn larp_rs_set_native_output(width: u32, height: u32) {
+    #[cfg(feature = "native-output")]
+    let _ = larp_core::NATIVE_OUTPUT.set((width, height));
+    #[cfg(not(feature = "native-output"))]
+    let _ = (width, height);
+}
+
 /// `set_default_present_cap`: the largest picture shown where the run names
 /// no size (the Rust start gives 1920x1080 for the smaller console).
 #[unsafe(no_mangle)]
@@ -169,6 +183,23 @@ pub extern "C" fn larp_rs_set_default_present_cap(width: u32, height: u32) {
     larp_gpu::set_default_present_cap(width, height);
     #[cfg(not(feature = "release-src"))]
     let _ = (width, height);
+}
+
+/// `hdr::display_info`: the host display's HDR luminance (min, max, max full
+/// frame, in nits) into `out` when `LARP_HDR=1` and the display is in HDR
+/// mode; false otherwise, and always with the pinned source (no HDR output).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn larp_rs_hdr_display_info(out: *mut f32) -> bool {
+    #[cfg(feature = "release-src")]
+    if let Some(info) = larp_gpu::hdr::display_info() {
+        if !out.is_null() {
+            unsafe { out.cast::<[f32; 3]>().write(info) };
+        }
+        return true;
+    }
+    #[cfg(not(feature = "release-src"))]
+    let _ = out;
+    false
 }
 
 /// `pipeline::configure_graphics_pipeline_residency`: the settings'
@@ -443,14 +474,17 @@ fn presenter_message(hwnd: *mut c_void, message: u32, wparam: usize, lparam: isi
     window_input(hwnd, message, wparam, lparam).is_some()
 }
 /// `on_window_input` (pinned source) / `on_presenter_message` (release):
-/// the layer's own window asks `f` first. First call wins.
+/// the layer's own window asks `f` first. First call wins. The AMD line has
+/// neither: its window is given the release's procedure (amd.rs).
 #[unsafe(no_mangle)]
 pub extern "C" fn larp_rs_on_window_input(f: WindowInput) {
     if WINDOW_INPUT.set(f).is_ok() {
         #[cfg(not(feature = "release-src"))]
         larp_gpu::on_window_input(window_input);
-        #[cfg(feature = "release-src")]
+        #[cfg(all(feature = "release-src", not(feature = "amd-src")))]
         let _ = larp_gpu::on_presenter_message(Some(presenter_message));
+        #[cfg(feature = "amd-src")]
+        amd::window_class(presenter_message);
     }
 }
 

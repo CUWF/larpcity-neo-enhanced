@@ -75,7 +75,7 @@ struct ComputeHead {
   Bytecode stage;
 };
 // A pipeline described as a stream: its size and the subobjects, each a type
-// then its data, padded to 8 bytes.
+// then its data, padded to 8 bytes before the next subobject.
 struct StreamDesc {
   usize size;
   const u8* stream;
@@ -317,9 +317,14 @@ struct HostPipeline {
 };
 
 // The progress shown across the top of the picture while pipelines are being
-// made (make.rs's progress_panel: the count, and a bar under it).
+// made (make.rs's progress_panel: the count, and a bar under it). The title is
+// the text of `title_key` (larp_core::i18n; here the English one), and the
+// overlay widens the panel for a longer one (overlay::Panel::fit).
 struct ProgressPanel {
   u16 columns = 40;
+  // "overlay.compiling_pipelines", or "overlay.loading_pipelines" while most
+  // of the batch is created from its blobs.
+  std::string_view title_key = "overlay.compiling_pipelines";
   std::string_view title = "Compiling pipelines";  // at column 0
   std::string count;                               // "<made> / <of>", ending at the last column
   u16 count_column = 0;
@@ -345,6 +350,10 @@ struct PipelineHooks {
   void (*host_name)(ID3D12PipelineState* pso, std::string_view name) = nullptr;
   void (*host_trail)(std::string what) = nullptr;  // host::trail
   u64 (*host_private_resident)() = nullptr;        // host::private_resident
+  bool (*host_is_amd)() = nullptr;                 // Host::is_amd
+  // Host::nvidia_driver_version, Host::is_nvidia_blackwell (the warm manifest's identity).
+  std::optional<u32> (*host_nvidia_driver_version)() = nullptr;
+  bool (*host_is_nvidia_blackwell)() = nullptr;
   // --- descriptor.rs ---
   void (*descriptor_probe_view_limit)() = nullptr;  // descriptor::host::probe_view_limit
   // --- shader_replace.rs ---
@@ -354,6 +363,7 @@ struct PipelineHooks {
   std::optional<HostShader> (*replace_without_translation)(std::string_view hash, std::string_view stage,
                                                            const shader::NativeProgram& native) = nullptr;
   bool (*replace_heap_structures)(std::string_view hash) = nullptr;
+  std::array<u8, 32> (*replace_identity)() = nullptr;  // shader_replace::identity
   // --- the rest ---
   void (*halves_translated)(std::string_view hash, std::string_view stage, const HostShader& host) = nullptr;
   bool (*rt_is_positions_slot)(u8 slot) = nullptr;
@@ -388,6 +398,13 @@ struct Subobject {
   std::string_view stage;  // empty: not a shader
 };
 [[nodiscard]] std::optional<Subobject> subobject(u32 kind) noexcept;
+// Bytes of a subobject the reader uses, excluding its trailing alignment.
+// Blend and sample-description subobjects are padded to 8 bytes for the next
+// subobject, but the final subobject need not include that padding.
+[[nodiscard]] usize subobject_data_size(u32 kind, usize padded_size) noexcept;
+// The exclusive end of a subobject. A missing alignment tail is allowed only
+// when the subobject's data ends exactly at the end of the stream.
+[[nodiscard]] std::optional<usize> subobject_end(usize at, usize padded_size, usize data_size, usize total) noexcept;
 
 // List method: logs each pipeline's shaders the first time a list binds it.
 void bound(This pipeline);
@@ -428,6 +445,12 @@ void feed_watchdog_at(usize at);
 [[nodiscard]] bool holding_input() noexcept;
 // Holds the calling title thread until every queued pipeline is made.
 void wait_until_all_made();
+// The detour that calls `wait_until_all_made` is placed.
+void render_phases_hooked();
+// Sets the startup policy before any host pipelines are created: whether
+// graphics pipelines made with nothing asking for them are kept
+// (`keep_graphics_pipelines = on`, LARP_KEEP_GRAPHICS_PIPELINES=1).
+void configure_graphics_pipeline_residency(bool keep);
 // Before the host device is made.
 void prepare_host();
 // At the end of a run: the pipelines' blobs still queued are written, and the

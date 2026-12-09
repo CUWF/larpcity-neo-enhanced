@@ -61,6 +61,15 @@ TEST(gpu_dxgi_walk_device_adapter_factory_output) {
   CHECK(mode.width == 3840 && mode.height == 2160 && mode.refresh[0] == 60 && mode.refresh[1] == 1 &&
         mode.scanlines == 1);
   CHECK(at<Modes>(output, 21)(output, 0, 0, nullptr, &mode) == ob::kInvalidArg);
+  // The native output selected at startup (larp_core::NATIVE_OUTPUT) is the
+  // mode's size from then on; it is set once. (Last in this test: it stays set.)
+  CHECK(!dx::native_output());
+  CHECK(dx::set_native_output(3440, 1440) && !dx::set_native_output(5120, 1440));
+  const auto native = dx::native_output();
+  CHECK(native && native->first == 3440 && native->second == 1440);
+  count = 1;
+  CHECK(at<Modes>(output, 21)(output, 0, 0, &count, &mode) == ob::kOk && count == 1);
+  CHECK(mode.width == 3440 && mode.height == 1440 && mode.refresh[0] == 60 && mode.refresh[1] == 1);
 }
 
 TEST(gpu_dxgi_device_answers_for_the_d3d12_device) {

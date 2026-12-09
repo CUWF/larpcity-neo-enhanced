@@ -13,7 +13,10 @@
 
 #include "larp/core/log.h"
 #include "larp/core/prof.h"
+#include "larp/gpu/descriptor_host.h"
 #include "larp/gpu/device.h"
+#include "larp/gpu/perf_flags.h"
+#include "larp/gpu/pix.h"
 #include "larp/gpu/signature.h"
 
 namespace larp::gpu::list {
@@ -131,6 +134,18 @@ u64 scratch_kept(const HostList* l) {
 }
 void end_at_write(const HostList* l) {
   if (const auto f = hooks().host_list_end_at_write) f(l);
+}
+void noted_barrier(const HostList* l) {
+  if (const auto f = hooks().host_list_noted_barrier) f(l);
+}
+void pix_set_marker(const HostList* l, std::string_view name) {
+  if (const auto f = hooks().host_list_pix_set_marker) f(l, name);
+}
+void pix_begin_event(const HostList* l, std::string_view name) {
+  if (const auto f = hooks().host_list_pix_begin_event) f(l, name);
+}
+void pix_end_event(const HostList* l) {
+  if (const auto f = hooks().host_list_pix_end_event) f(l);
 }
 bool ends_at_write(const HostList* l) {
   const auto f = hooks().host_list_ends_at_write;
@@ -281,10 +296,18 @@ struct List {
   // The title's waits for earlier work (pipeline sync 0x420) recorded since
   // its last reset (sync_wait).
   std::atomic<u32> syncs{0};
+  // The names of the PIX BeginEvents open on this title list and how many
+  // more were over the limit (pix::kMaxListEventDepth), kept where markers
+  // are forwarded: the host list after a cut (cut, end_at_write) is given
+  // the open events again, and an EndEvent first takes one that was over.
+  std::mutex open_events_mu;
+  std::vector<std::string> open_events;
+  u32 open_overflow = 0;
 
   List(const object::Fn* table, u32 kind_) noexcept : header(table), kind(kind_) {}
   // In the order the Rust drops its fields.
   ~List() {
+    if (const auto f = hooks().dlssfg_discard_recording) f(&header);
     uploads.clear();
     host.reset();
     state.reset();
@@ -361,8 +384,6 @@ Pools& pools() {
 }
 
 std::atomic<u64> g_indirect{0};
-std::atomic<u64> g_draws{0};
-std::atomic<u64> g_dispatches{0};
 
 // A cleared draw state (the spare ones), or a new one.
 State spare_state() {
@@ -395,8 +416,9 @@ Host new_list(std::string* error) {
   if (!host_there()) return Host();
   const ListHooks& h = hooks();
   std::string none;
-  return Host(h.host_new_list != nullptr ? h.host_new_list(error != nullptr ? error : &none) : nullptr,
-              h.host_list_drop);
+  HostList* const made = h.host_new_list != nullptr ? h.host_new_list(error != nullptr ? error : &none) : nullptr;
+  if (made != nullptr && h.host_list_mark_title != nullptr) h.host_list_mark_title(made);
+  return Host(made, h.host_list_drop);
 }
 
 // A host list open for recording on one of this thread's allocators (for the
@@ -417,11 +439,57 @@ Host spare_list() {
   if (Host list = idle_list()) return list;
   if (!host_there()) return Host();
   const ListHooks& h = hooks();
-  return Host(h.host_new_closed_list != nullptr ? h.host_new_closed_list() : nullptr, h.host_list_drop);
+  HostList* const made = h.host_new_closed_list != nullptr ? h.host_new_closed_list() : nullptr;
+  if (made != nullptr && h.host_list_mark_title != nullptr) h.host_list_mark_title(made);
+  return Host(made, h.host_list_drop);
 }
 
 void recycle_lists(std::vector<Detached> lists, std::span<const usize> ran) {
   Pools& p = pools();
+  if (perf_flags::opt_list_reuse()) {
+    // The two pools' locks are taken once each for the whole submission, not
+    // once or twice a list.
+    std::vector<State> states;
+    std::vector<std::pair<Host, u64>> to_idle;
+    states.reserve(lists.size());
+    to_idle.reserve(lists.size());
+    usize projected;
+    {
+      std::lock_guard idle_lock(p.idle_mu);
+      projected = p.idle.size();
+    }
+    for (usize i = 0; i < lists.size(); ++i) {
+      Detached d = std::move(lists[i]);
+      if (d.state) {
+        draw(hooks().draw_clear, d.state.get());
+        states.push_back(std::move(d.state));
+      }
+      d.uploads.clear();
+      if (std::find(ran.begin(), ran.end(), i) == ran.end()) continue;
+      if (projected >= detail::kIdleMostLists) continue;
+      hl::release(d.host.get());
+      const u64 bytes = hl::scratch_kept(d.host.get());
+      to_idle.emplace_back(std::move(d.host), bytes);
+      ++projected;
+    }
+    if (!states.empty()) {
+      std::lock_guard spare_lock(p.spare_mu);
+      for (State& state : states) {
+        if (p.spare.size() >= detail::kIdleMostLists) break;
+        p.spare.push_back(std::move(state));
+      }
+    }
+    if (!to_idle.empty()) {
+      std::lock_guard idle_lock(p.idle_mu);
+      for (auto& [host, bytes] : to_idle) {
+        if (p.idle.size() < detail::kIdleMostLists && p.idle_bytes + bytes <= detail::kIdleMostBytes) {
+          p.idle.emplace_back(std::move(host), bytes);
+          p.idle_bytes += bytes;
+        }
+      }
+    }
+    return;
+  }
   for (usize i = 0; i < lists.size(); ++i) {
     Detached d = std::move(lists[i]);
     // The descriptor slots and the upload memory its commands named (the
@@ -516,6 +584,14 @@ void continue_on(List& list, void* opened) {
   if (const auto f = hooks().query_take_over) f(list.host.get(), opened);
 }
 
+// The PIX events open on the title list, begun again on the host list that
+// continues it, where markers are forwarded.
+void replay_open_pix(List& list, bool forward) {
+  if (!forward || !list.host) return;
+  std::lock_guard lock(list.open_events_mu);
+  for (const std::string& name : list.open_events) hl::pix_begin_event(list.host.get(), name);
+}
+
 // A wait for a memory value recorded into list `self`: the list is cut there
 // (queue.rs). On the console the queue runs the list up to the wait, stands
 // there until the value is in memory, and runs on; the list's bottom-of-pipe
@@ -538,6 +614,7 @@ void continue_on(List& list, void* opened) {
 // too (end_at_write), so that a waiter goes behind what was recorded before
 // the write and nothing after it.
 void cut(This self, ValueWait wait) {
+  const bool forward_pix = pix::forward_enabled();
   waited_at(wait);
   if (self == nullptr) return;
   // The title passes one of our lists; a list is recorded by one thread at a
@@ -570,6 +647,7 @@ void cut(This self, ValueWait wait) {
   std::vector<ValueWait> waits = std::exchange(list.gate, std::vector<ValueWait>{wait});
   list.earlier.push_back(Part{std::move(waits), std::move(done)});
   continue_on(list, opened);
+  replay_open_pix(list, forward_pix);
 }
 
 // A bottom-of-pipe value write into memory a value wait has named, recorded
@@ -588,6 +666,7 @@ void cut(This self, ValueWait wait) {
 // Without a new host list the write stays in the host list it was recorded
 // in and counts when that one has run (said once).
 void end_at_write(This self, u64 address, Written what, usize bytes) {
+  const bool forward_pix = pix::forward_enabled();
   List& list = list_of(self);
   const HostList* const current = list.host.get();
   if (current == nullptr) return;
@@ -617,6 +696,7 @@ void end_at_write(This self, u64 address, Written what, usize bytes) {
   std::vector<ValueWait> waits = std::exchange(list.gate, {});
   list.earlier.push_back(Part{std::move(waits), std::move(done)});
   continue_on(list, opened);
+  replay_open_pix(list, forward_pix);
 }
 
 // Whether title list `list` recorded a wait for a memory value: then a
@@ -737,13 +817,17 @@ u32 list_type(This self) { return list_of(self).kind; }
 
 Hresult close(This self) {
   LARP_ZONE("list: close");
-  if (const HostList* host = host_list(self)) hl::close(host);
+  if (const HostList* host = host_list(self)) {
+    descriptor::host::clear_list_memo(reinterpret_cast<usize>(host));
+    hl::close(host);
+  }
   return object::kOk;
 }
 
 Hresult reset(This self, This allocator, This pipeline) {
   if (allocator == nullptr) return object::kInvalidArg;
   LARP_ZONE("list: reset");
+  if (const auto f = hooks().dlssfg_discard_recording) f(self);
   // Every submission of the list has run (submissions are waited for).
   List& list = list_of(self);
   {
@@ -758,7 +842,13 @@ Hresult reset(This self, This allocator, This pipeline) {
   list.taken.store(false, std::memory_order_relaxed);
   list.worked.store(false, std::memory_order_relaxed);
   list.syncs.store(0, std::memory_order_relaxed);
+  {
+    std::lock_guard lock(list.open_events_mu);
+    list.open_events.clear();
+    list.open_overflow = 0;
+  }
   with_state(self, [&](const HostList* host, RecordState* state) {
+    descriptor::host::clear_list_memo(reinterpret_cast<usize>(host));
     hl::reset(host);
     if (const auto f = hooks().cardzones_own_start) f(host);
     draw(hooks().draw_reset, state, pipeline);
@@ -840,6 +930,7 @@ u32 barrier(This self, u32 count, const Barrier* barriers) {
     });
     if (buffers) host.push_back(kUavBarrier);
     if (!host.empty()) {
+      hl::noted_barrier(list);
       // The same layout; borrowed resource pointers, never released through
       // this array.
       if (ID3D12GraphicsCommandList* const commands = hl::commands(list))
@@ -1319,11 +1410,12 @@ void copy_memory(This self, u64 dst, u64 src, u64 len, u32) {
 // DriverHintX(feature, value): no hints for the host.
 u64 driver_hint(This, u64, u64) { return 0; }
 
+// (The counts of draws and dispatches asked for, which only the diagnostics
+// build's line at a present reads, are not kept.)
 void count_draw() {
-  g_draws.fetch_add(1, std::memory_order_relaxed);
   if (const auto f = hooks().framewaits_happened_draw) f();
 }
-void count_dispatch() { g_dispatches.fetch_add(1, std::memory_order_relaxed); }
+void count_dispatch() {}
 
 // COMPUTE_DISPATCH_INITIATOR.USE_THREAD_DIMENSIONS in DispatchX's flags: x,
 // y and z count threads, not thread groups; such a dispatch runs the groups
@@ -1701,23 +1793,85 @@ void execute_indirect(This self, This signature, u32 max, This arguments, u64 of
                 log_arg("counted", count != nullptr));
 }
 
-void wait_for(This self, u64 address, u32 comparison, u64 reference, bool wide) {
+void wait_for(This self, u64 address, u32 comparison, u64 reference, std::optional<u32> mask) {
   LARP_ZONE_FINE("list: wait for a memory value");
-  const ValueWait wait{.address = address, .comparison = comparison, .reference = reference, .wide = wide};
+  const ValueWait wait{.address = address, .comparison = comparison, .reference = reference, .mask = mask};
   static std::atomic<u64> seen{0};
   if (seen.fetch_add(1, std::memory_order_relaxed) < 12)
     LARP_LOG(Debug, "gpu", "command lists: a list waits for a memory value",
              log_arg("address", reinterpret_cast<const void*>(static_cast<uptr>(address))),
-             log_arg("comparison", comparison), log_arg("reference", reference), log_arg("wide", wide),
+             log_arg("comparison", comparison), log_arg("reference", reference),
+             log_arg("mask", mask ? std::format("Some({})", *mask) : std::string("None")),
              log_arg("met", wait.met()));
   // The list is cut here, and the wait stands before what follows.
   cut(self, wait);
 }
-void wait_value(This self, u64 address, u32 comparison, u64 reference) {
-  wait_for(self, address, comparison, reference, false);
+// The 32-bit wait `(address, comparison, reference, mask, flags)`: the word
+// read is masked, the reference is not.
+void wait_value(This self, u64 address, u32 comparison, u32 reference, u32 mask, u32) {
+  wait_for(self, address, comparison, u64{reference}, mask);
 }
-void wait_value64(This self, u64 address, u32 comparison, u64 reference) {
-  wait_for(self, address, comparison, reference, true);
+// The 64-bit wait `(address, comparison, reference, flags)`.
+void wait_value64(This self, u64 address, u32 comparison, u64 reference, u32) {
+  wait_for(self, address, comparison, reference, std::nullopt);
+}
+
+// ---- PIX markers and events ----
+
+// A decoded marker: logged; where markers are forwarded, recorded on the
+// list's host list, the events open on the title list kept (replay_open_pix).
+void apply_pix_marker(This self, pix::DecodedMarker marker) {
+  pix::log_marker("list", marker);
+  if (!pix::forward_enabled() || self == nullptr) return;
+  List& list = list_of(self);
+  const HostList* const host = list.host.get();
+  if (host == nullptr) return;
+  switch (marker.kind) {
+    case pix::EventKind::SetMarker: hl::pix_set_marker(host, marker.name); break;
+    case pix::EventKind::BeginEvent: {
+      std::lock_guard lock(list.open_events_mu);
+      if (list.open_events.size() >= pix::kMaxListEventDepth) {
+        if (list.open_overflow != std::numeric_limits<u32>::max()) ++list.open_overflow;
+        return;
+      }
+      hl::pix_begin_event(host, marker.name);
+      list.open_events.push_back(std::move(marker.name));
+      break;
+    }
+    case pix::EventKind::EndEvent: {
+      std::lock_guard lock(list.open_events_mu);
+      if (list.open_overflow > 0) {
+        --list.open_overflow;
+        return;
+      }
+      if (!list.open_events.empty()) {
+        list.open_events.pop_back();
+        hl::pix_end_event(host);
+      }
+      break;
+    }
+  }
+}
+
+// The caller passes `data` readable for `size` bytes (or null and 0).
+void set_marker(This self, u32 metadata, const void* data, u32 size) {
+  if (auto decoded = pix::decode_marker_ptr(pix::EventKind::SetMarker, metadata, data, size))
+    apply_pix_marker(self, std::move(*decoded));
+}
+void begin_event(This self, u32 metadata, const void* data, u32 size) {
+  if (auto decoded = pix::decode_marker_ptr(pix::EventKind::BeginEvent, metadata, data, size))
+    apply_pix_marker(self, std::move(*decoded));
+}
+void end_event(This self) {
+  if (pix::enabled()) apply_pix_marker(self, pix::DecodedMarker::end_event());
+}
+// The console's InsertGpuMarker(opcode, data, size), in newer lists.
+void insert_gpu_marker(This self, u8 opcode, const void* data, u32 size) {
+  if (auto decoded = pix::decode_gpu_marker_ptr(opcode, data, size)) apply_pix_marker(self, std::move(*decoded));
+}
+// The console's InsertTimingMarker(opcode), in newer lists.
+void insert_timing_marker(This, u8 opcode) {
+  if (pix::enabled()) pix::log_timing_marker("list", opcode);
 }
 
 // The enhanced barriers `(group count, groups)`: the title's barrier groups,
@@ -1781,10 +1935,11 @@ struct Method {
   object::Fn method;
 };
 
-// Newer titles' lists have two more methods in the console part of the base
-// list, after the clears (0x198/0x1a0 as before) and before ExecuteIndirect,
-// which moved from 0x1d8 to 0x1e8: every slot from 0x1d8 on is two later
-// (taken here as starting exactly at 0x1d8). Inferred from the title's call
+// Newer titles' lists have two more methods right after SetMarker (56 /
+// 0x1c0), BeginEvent (57 / 0x1c8) and EndEvent (58 / 0x1d0) and before
+// ExecuteIndirect: slot 59 (0x1d8) InsertGpuMarker and slot 60 (0x1e0)
+// InsertTimingMarker. That moves ExecuteIndirect from 0x1d8 to 0x1e8 and
+// every slot from 0x1d8 on two later, as inferred from the title's call
 // shapes: ExecuteIndirect 0x1e8, bottom-of-pipe writes 0x238/0x240, waits
 // 0x248/0x250, depth bounds 0x230, shading rate 0x3f0/0x400, syncs
 // 0x418/0x420, ResetX 0x458 (asserts on failure).
@@ -1838,6 +1993,9 @@ std::array<object::Fn, 160> list_table(bool newer) {
       {50, fn(&targets)},               // 0x190
       {51, fn(&clear_dsv)},             // 0x198
       {52, fn(&clear_rtv)},             // 0x1a0
+      {56, fn(&set_marker)},            // 0x1c0 PIX SetMarker
+      {57, fn(&begin_event)},           // 0x1c8 PIX BeginEvent
+      {58, fn(&end_event)},             // 0x1d0 PIX EndEvent
       {59, fn(&execute_indirect)},      // 0x1d8 indirect
       {60, fn(&copy_memory)},           // 0x1e0
       {68, fn(&depth_bounds)},          // 0x220 depth bounds
@@ -1861,7 +2019,8 @@ std::array<object::Fn, 160> list_table(bool newer) {
   };
   for (const Method& m : methods) f[newer ? newer_slot(m.slot) : m.slot] = m.method;
   if (newer) {
-    // Methods only newer titles' lists have. 0x490: the enhanced barrier
+    // Methods only newer titles' lists have. Slots 59 and 60 (0x1d8, 0x1e0)
+    // are the console's InsertGpuMarker and InsertTimingMarker. 0x490: the enhanced barrier
     // `(group count, groups)`, with 16-byte groups `(type, count, barriers)`
     // and 40-byte buffer barriers. 0x470 `(u64)`: the quad sample mask,
     // sixteen bits of sample enables for each pixel of a 2 x 2 quad, in
@@ -1870,6 +2029,8 @@ std::array<object::Fn, 160> list_table(bool newer) {
     // and cross-fades levels of detail with it. Kept by the draw state
     // (State::set_quad_mask), which draws with a pipeline's variant that
     // kills the pixels it leaves out.
+    f[59] = fn(&insert_gpu_marker);
+    f[60] = fn(&insert_timing_marker);
     f[142] = fn(&quad_mask);
     f[146] = fn(&barrier_groups);
     f[148] = fn(&allocate_upload);
@@ -1966,11 +2127,6 @@ bool copy_into_block(This self, This resource, u32 subresource, ID3D12Resource* 
 }
 
 u64 take_indirect() noexcept { return g_indirect.exchange(0, std::memory_order_relaxed); }
-
-std::pair<u64, u64> take_counts() noexcept {
-  const u64 draws = g_draws.exchange(0, std::memory_order_relaxed);
-  return {draws, g_dispatches.exchange(0, std::memory_order_relaxed)};
-}
 
 void tables_done(std::span<const This> lists) {
   for (const This self : lists) {
@@ -2111,7 +2267,6 @@ void install() noexcept {
   h.list_detach_parts = &detach_parts;
   h.list_tables_done = &tables_done;
   h.list_recycle = &recycle;
-  h.list_take_counts = &take_counts;
   queue::set_queue_hooks(h);
 }
 
@@ -2144,8 +2299,6 @@ void reset() noexcept {
     p.waited.clear();
   }
   g_indirect.store(0);
-  g_draws.store(0);
-  g_dispatches.store(0);
 }
 }  // namespace detail
 

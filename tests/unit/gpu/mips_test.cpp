@@ -1,0 +1,453 @@
+// mips.rs on the host's device: handles and their changes, reads landing in
+// transient buffers, the detiling, the card copies of the levels kept, the
+// store of kept textures, loaded handles; and its helpers with no host (the
+// Rust's own tests of the kept side's ceiling among them).
+#include <windows.h>
+#include <d3d12.h>
+
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "check.h"
+#include "larp/gpu/descriptor.h"
+#include "larp/gpu/formats.h"
+#include "larp/gpu/frame.h"
+#include "larp/gpu/mips.h"
+#include "larp/gpu/texevents.h"
+
+using namespace larp;
+namespace mp = larp::gpu::mips;
+namespace md = larp::gpu::mips::detail;
+namespace tx = larp::gpu::texevents;
+namespace rs = larp::gpu::resource;
+namespace ds = larp::gpu::descriptor;
+namespace fr = larp::gpu::frame;
+
+#define CK(...) CHECK((__VA_ARGS__))
+
+namespace {
+
+ID3D12Device* g_device = nullptr;
+std::map<ID3D12Resource*, u8*> g_uploads;
+
+bool host_device() {
+  if (g_device != nullptr) return true;
+  const HMODULE module = LoadLibraryExW(L"d3d12.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (module == nullptr) return false;
+  using Create = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+  const auto create = reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(module, "D3D12CreateDevice")));
+  if (create == nullptr) return false;
+  return SUCCEEDED(create(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), reinterpret_cast<void**>(&g_device))) &&
+         g_device != nullptr;
+}
+
+bool upload_buffer(u64 bytes, ID3D12Resource** buffer, u8** data) {
+  D3D12_HEAP_PROPERTIES heap{};
+  heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+  D3D12_RESOURCE_DESC d{};
+  d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+  d.Width = bytes;
+  d.Height = 1;
+  d.DepthOrArraySize = 1;
+  d.MipLevels = 1;
+  d.SampleDesc.Count = 1;
+  d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  ID3D12Resource* made = nullptr;
+  if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                               __uuidof(ID3D12Resource), reinterpret_cast<void**>(&made))))
+    return false;
+  void* at = nullptr;
+  if (FAILED(made->Map(0, nullptr, &at))) {
+    made->Release();
+    return false;
+  }
+  g_uploads[made] = static_cast<u8*>(at);
+  *buffer = made;
+  *data = static_cast<u8*>(at);
+  return true;
+}
+
+// The hooks of a host with the device and a card with room; false: this
+// machine has none.
+bool with_host() {
+  if (!host_device()) return false;
+  rs::ResourceHooks resource;
+  resource.host_device = [] { return g_device; };
+  resource.texheap_texture = [](const rs::ResourceDesc* desc, u32 state) -> ID3D12Resource* {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    ID3D12Resource* made = nullptr;
+    const HRESULT hr = g_device->CreateCommittedResource(
+        &heap, D3D12_HEAP_FLAG_NONE, reinterpret_cast<const D3D12_RESOURCE_DESC*>(desc),
+        static_cast<D3D12_RESOURCE_STATES>(state), nullptr, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&made));
+    return SUCCEEDED(hr) ? made : nullptr;
+  };
+  rs::set_resource_hooks(resource);
+  tx::TexeventsHooks hooks;
+  hooks.host_device = [] { return g_device; };
+  hooks.host_retire = [](ID3D12Resource* texture) { texture->Release(); };
+  hooks.host_upload_buffer = &upload_buffer;
+  tx::set_texevents_hooks(hooks);
+  mp::MipsHooks card;
+  card.cardmem_figures = [](mp::CardFigures* out) {
+    *out = mp::CardFigures{u64{1} << 30, u64{7680} << 20, u64{512} << 20};
+    return true;
+  };
+  mp::set_mips_hooks(card);
+  md::reset();
+  tx::detail::reset();
+  return true;
+}
+
+void without_host() {
+  md::reset();
+  tx::detail::reset();
+  mp::set_mips_hooks({});
+  tx::set_texevents_hooks({});
+  rs::set_resource_hooks({});
+}
+
+rs::Words tex2d(u64 width, u32 height, u32 format, u16 mips) {
+  rs::ResourceDesc d{};
+  d.dimension = gpu::formats::kTexture2d;
+  d.width = width;
+  d.height = height;
+  d.depth_or_array_size = 1;
+  d.mip_levels = mips;
+  d.format = format;
+  d.sample_count = 1;
+  rs::Words w;
+  std::memcpy(w.data(), &d, sizeof d);
+  return w;
+}
+
+// A 2D shader view of the texture `key` at `address`, from level `first`.
+ds::View view_at(const rs::Words& key, u64 address, u32 first = 0) {
+  ds::Placed p;
+  p.resource = key;
+  p.desc[0] = key[8];
+  p.desc[1] = 4;
+  p.desc[4] = first;
+  p.desc[5] = ~u32{0};
+  p.desc[10] = static_cast<u32>(address);
+  p.desc[11] = static_cast<u32>(address >> 32);
+  return ds::View{p};
+}
+
+std::vector<u8> pattern(usize n, u8 salt) {
+  std::vector<u8> bytes(n);
+  for (usize i = 0; i < n; ++i) bytes[i] = static_cast<u8>((i * 31) ^ (i >> 8) ^ salt);
+  return bytes;
+}
+
+// Level `level` of slice 0 of `tiled` as plain rows of RGBA8.
+std::vector<u8> plain(const tex::Layout& layout, const std::vector<u8>& tiled, u32 level) {
+  const tex::Mip& m = layout.mips[level];
+  const usize row_bytes = usize{m.width} * layout.desc.element_bytes;
+  std::vector<u8> out(row_bytes * m.height);
+  if (!layout.detile(tiled, level, 0, out, row_bytes, out.size()).has_value()) out.clear();
+  return out;
+}
+
+// Whether the upload `op` holds `expected` (tight rows of `row_bytes`) for
+// subresource `sub`.
+bool uploaded(const mp::Op& op, u32 sub, const std::vector<u8>& expected, usize row_bytes) {
+  const auto mapped = g_uploads.find(op.buffer.get());
+  if (mapped == g_uploads.end() || expected.empty()) return false;
+  for (const auto& [s, f] : op.copies) {
+    if (s != sub) continue;
+    for (usize row = 0; row * row_bytes < expected.size(); ++row)
+      if (std::memcmp(mapped->second + f.offset + row * f.row_pitch, expected.data() + row * row_bytes, row_bytes) != 0)
+        return false;
+    return true;
+  }
+  return false;
+}
+
+// One read of `handle` for [offset, offset + len) of `memory`, landed whole.
+void read_whole(u64 handle, const std::vector<u8>& memory, u64 offset, u64 len) {
+  u8* const at = mp::read_into(handle, offset, len);
+  mp::Destination d = mp::destination(reinterpret_cast<usize>(at), static_cast<usize>(len));
+  if (d.kind != mp::Destination::Kind::Buffer) return;
+  std::memcpy(d.hold.data(), memory.data() + offset, static_cast<usize>(len));
+  mp::landed(std::move(d), true);
+}
+
+void frames(u32 n) {
+  u64 token = 0;
+  for (u32 i = 0; i < n; ++i) (void)fr::wait(nullptr, fr::kOrigin, 1000, nullptr, 0, &token);
+}
+
+}  // namespace
+
+TEST(gpu_mips_the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits) {
+  constexpr u64 kMib = u64{1} << 20;
+  CK(md::kept_limit(0, std::nullopt) == 128 * kMib);
+  CK(md::kept_limit(7680 * kMib, std::nullopt) == 320 * kMib);
+  CK(md::kept_limit(~u64{0}, std::nullopt) == 512 * kMib);
+  CK(md::kept_limit(7680 * kMib, 0) == 0);
+  CK(md::kept_limit(7680 * kMib, 1024 * kMib) == 1024 * kMib);
+  // With no card budget only an explicit limit keeps anything.
+  CK(md::kept_limit(std::nullopt, std::nullopt) == 0);
+  CK(md::kept_limit(std::nullopt, 256 * kMib) == 256 * kMib);
+  CK(md::kept_limit(std::nullopt, 0) == 0);
+}
+
+TEST(gpu_mips_the_cap_is_megabytes_and_unset_or_unreadable_is_no_cap) {
+  CK(!md::parse_kept_cap(std::nullopt));
+  CK(!md::parse_kept_cap("") && !md::parse_kept_cap("lots") && !md::parse_kept_cap("-1"));
+  CK(md::parse_kept_cap(" 512 ") == u64{512} << 20);
+  CK(md::parse_kept_cap("0") == u64{0});
+  // Never overflows.
+  CK(md::parse_kept_cap("18446744073709551615") == u64{1} << 40);
+}
+
+TEST(gpu_mips_bytes_landing_in_a_buffer_count_once) {
+  std::map<usize, usize> landed;
+  CK(md::cover(landed, 10, 20) == std::pair<usize, bool>(10, false));
+  CK(md::cover(landed, 30, 40) == std::pair<usize, bool>(10, false));
+  // Touching ranges join; bytes brought again are said and not counted.
+  CK(md::cover(landed, 20, 30) == std::pair<usize, bool>(10, false) && landed.size() == 1);
+  CK(md::cover(landed, 15, 45) == std::pair<usize, bool>(5, true));
+  CK(md::cover(landed, 0, 5) == std::pair<usize, bool>(5, false) && landed.size() == 2);
+  CK(landed == (std::map<usize, usize>{{0, 5}, {10, 45}}));
+}
+
+TEST(gpu_mips_a_whole_handle_is_read_detiled_and_shown) {
+  if (!with_host()) return;
+  const rs::Words desc = tex2d(64, 64, 28, 7);
+  const rs::Words key = rs::placed_desc_key(desc);
+  const auto layout = rs::placed_layout(key);
+  REQUIRE(layout.has_value());
+  const usize size = static_cast<usize>(layout->size);
+  const std::vector<u8> memory = pattern(size, 3);
+  // With no buffer a destination is title memory.
+  CK(mp::destination(0x1234, 16).kind == mp::Destination::Kind::Title);
+  mp::Range range;
+  range.texinfo = 0x1000;
+  range.desc = desc;
+  range.size = size;
+  range.cpu_read = true;
+  const u64 handle = mp::hand_out(range);
+  REQUIRE(mp::is_handle(handle) && handle != mp::kHandle);
+  CK(md::sizes().handles == 1 && mp::wants_reads(handle) && !mp::is_loaded(handle));
+  u8* const at = mp::read_into(handle, 0, size);
+  REQUIRE(at != nullptr);
+  CK(md::sizes().buffers == 1 && mp::reads_pending(handle));
+  const usize start = reinterpret_cast<usize>(at), half = size / 2;
+  CK(mp::destination(static_cast<usize>(handle), 8).kind == mp::Destination::Kind::Refused);
+  CK(mp::destination(start + size - 4, 8).kind == mp::Destination::Kind::Refused);
+  mp::Destination first = mp::destination(start, half);
+  mp::Destination second = mp::destination(start + half, size - half);
+  REQUIRE(first.kind == mp::Destination::Kind::Buffer && second.kind == mp::Destination::Kind::Buffer);
+  CK(first.hold.data() == at && second.hold.data() == at + half);
+  std::memcpy(first.hold.data(), memory.data(), half);
+  std::memcpy(second.hold.data(), memory.data() + half, size - half);
+  mp::issued(handle);
+  CK(mp::take().empty());
+  // The requests end in any order; the change is complete with the last byte.
+  mp::landed(std::move(second), true);
+  CK(mp::reads_pending(handle) && md::sizes().buffers == 1);
+  mp::landed(std::move(first), true);
+  CK(!mp::reads_pending(handle) && md::sizes().buffers == 0);
+  const std::vector<mp::Op> ops = mp::take();
+  REQUIRE(ops.size() == 2 && ops[0].kind == mp::Op::Kind::Upload && ops[1].kind == mp::Op::Kind::Shows);
+  CK(ops[0].copies.size() == 7 && ops[0].into == ops[1].into && ops[1].handle == handle);
+  for (u32 level = 0; level < 7; ++level) {
+    const std::vector<u8> expected = plain(*layout, memory, level);
+    CK(uploaded(ops[0], level, expected, usize{layout->mips[level].width} * 4));
+  }
+  // The registry shows the texture at the handle.
+  CK(tx::lookup(view_at(key, handle)).hosted == ops[1].into);
+  // The CPU reader's image of level 0.
+  const auto image = mp::cpu_image(handle);
+  REQUIRE(image.has_value());
+  CK(*image->bytes == plain(*layout, memory, 0) && image->width == 64 && image->height == 64 && image->row_bytes == 256 &&
+     image->rows == 64 && image->depth == 1);
+  CK(md::wrong(md::kPlace) == 0 && md::wrong(md::kOutside) == 2);
+  // Released: the handle names no record, and its entry is gone.
+  mp::release(handle);
+  CK(md::sizes().handles == 0 && md::wrong(md::kStale) == 0);
+  CK(!tx::lookup(view_at(key, handle)).ok());
+  mp::release(handle);
+  CK(md::wrong(md::kStale) == 1 && mp::wants_reads(handle));
+  // The next handle of the index has another generation.
+  const u64 next = mp::hand_out(range);
+  CK(next != handle && (next & 0xFF'FFFF) == (handle & 0xFF'FFFF));
+  without_host();
+}
+
+TEST(gpu_mips_an_in_place_handle_grows_by_a_card_copy_and_its_textures_are_kept) {
+  if (!with_host()) return;
+  const rs::Words desc = tex2d(64, 64, 28, 7);
+  const rs::Words key = rs::placed_desc_key(desc);
+  const auto layout = rs::placed_layout(key);
+  REQUIRE(layout.has_value());
+  const usize size = static_cast<usize>(layout->size);
+  const std::vector<u8> memory = pattern(size, 9);
+  mp::Range range;
+  range.kind = mp::Kind::InPlace;
+  range.texinfo = 0x2000;
+  range.desc = desc;
+  range.first = 3;
+  range.size = size;
+  range.content = mp::Content{0xABCD, 5};
+  const u64 handle = mp::hand_out(range);
+  // The levels from 3 on, where the full layout has them.
+  const u64 from3 = md::place(*layout, 3, 0).first;
+  read_whole(handle, memory, from3, size - from3);
+  mp::issued(handle);
+  std::vector<mp::Op> ops = mp::take();
+  REQUIRE(ops.size() == 2 && ops[0].kind == mp::Op::Kind::Upload && ops[1].kind == mp::Op::Kind::Shows);
+  CK(ops[0].copies.size() == 4 && md::wrong(md::kPlace) == 0);
+  CK(uploaded(ops[0], 0, plain(*layout, memory, 3), usize{layout->mips[3].width} * 4));
+  const std::shared_ptr<tx::Hosted> low = ops[1].into;
+  CK(md::sizes().stored == 1 && md::sizes().kept == 0);
+  // (Made, as a drain would: only a texture the host made is kept.)
+  REQUIRE(low->texture(tx::Maker::Drain) != nullptr);
+  // Grown to level 1: levels 1 and 2 are read, the rest copied on the card.
+  mp::set_levels(handle, 1);
+  CK(mp::wants_reads(handle));
+  // (One read over both, whichever the layout puts first.)
+  const auto p1 = md::place(*layout, 1, 0), p2 = md::place(*layout, 2, 0);
+  const u64 from1 = p1.first < p2.first ? p1.first : p2.first, to2 = p1.second > p2.second ? p1.second : p2.second;
+  REQUIRE(from1 < to2);
+  read_whole(handle, memory, from1, to2 - from1);
+  CK(mp::take().size() == 1);
+  mp::issued(handle);
+  ops = mp::take();
+  REQUIRE(ops.size() == 2 && ops[0].kind == mp::Op::Kind::Copy && ops[1].kind == mp::Op::Kind::Shows);
+  CK(ops[0].from == low && ops[0].into == ops[1].into && ops[0].into != low);
+  CK(ops[0].subresources == (std::vector<std::pair<u32, u32>>{{0, 2}, {1, 3}, {2, 4}, {3, 5}}));
+  CK(md::wrong(md::kPlace) == 0);
+  // The texture of levels 3 on has no user: kept.
+  CK(md::sizes().stored == 2 && md::sizes().kept == 1 && mp::kept_bytes() > 0);
+  // Another handle of the same content from level 3 takes it with no read.
+  range.texinfo = 0x3000;
+  const u64 other = mp::hand_out(range);
+  CK(!mp::wants_reads(other) && md::sizes().kept == 0 && mp::kept_bytes() == 0);
+  mp::issued(other);
+  ops = mp::take();
+  REQUIRE(ops.size() == 1 && ops[0].kind == mp::Op::Kind::Shows);
+  CK(ops[0].into == low && ops[0].handle == other);
+  CK(tx::lookup(view_at(key, other, 3)).hosted == low);
+  // A read made for such a change is a premise broken.
+  mp::set_levels(other, 3);
+  mp::issued(other);
+  CK(mp::take().empty());
+  mp::release(other);
+  CK(md::sizes().kept == 1);
+  // The grown handle's texture was never made by the host: not kept.
+  mp::release(handle);
+  CK(md::sizes().kept == 1 && md::sizes().stored == 1 && md::sizes().handles == 0);
+  // With no budget reported nothing is kept.
+  mp::set_mips_hooks({});
+  frames(1);
+  mp::submission();
+  CK(md::sizes().kept == 0 && md::sizes().stored == 0 && mp::kept_bytes() == 0 && md::wrong(md::kKeptNoBudget) == 1);
+  without_host();
+}
+
+TEST(gpu_mips_a_loaded_handle_is_complete_at_once) {
+  if (!with_host()) return;
+  const rs::Words desc = tex2d(64, 64, 28, 7);
+  const rs::Words key = rs::placed_desc_key(desc);
+  const auto layout = rs::placed_layout(key);
+  REQUIRE(layout.has_value());
+  const usize size = static_cast<usize>(layout->size);
+  const std::vector<u8> memory = pattern(size, 17);
+  mp::Loaded loaded;
+  loaded.texture = 0x4000;
+  loaded.desc = desc;
+  loaded.memory = reinterpret_cast<usize>(memory.data());
+  loaded.size = size;
+  loaded.row_prefix_len = 64;
+  const u64 handle = mp::hand_out_loaded(loaded);
+  REQUIRE(mp::is_handle(handle) && mp::is_loaded(handle));
+  const std::vector<mp::Op> ops = mp::take();
+  REQUIRE(ops.size() == 2 && ops[0].kind == mp::Op::Kind::Upload && ops[1].kind == mp::Op::Kind::Shows);
+  CK(ops[0].copies.size() == 7 && ops[1].handle == handle && ops[1].into->rest() == (tx::kShaderRead | 0x800));
+  CK(tx::lookup(view_at(key, handle)).hosted == ops[1].into && md::wrong(md::kPlace) == 0);
+  // The mip handles' calls refuse it.
+  mp::set_levels(handle, 1);
+  CK(md::wrong(md::kOtherKind) == 1);
+  // A level's image from the upload memory, and the placed bytes' start.
+  const auto image = mp::level_image(handle, 1);
+  REQUIRE(image.has_value());
+  CK(*image->bytes == plain(*layout, memory, 1) && image->width == 32 && image->rows == 32 && image->row_bytes == 128);
+  const auto prefix = mp::placed_row_prefix(handle, 64);
+  CK(prefix != nullptr && std::memcmp(prefix->data(), memory.data(), 64) == 0 && !mp::placed_row_prefix(handle, 65));
+  const auto begin = md::place(*layout, 0, 0);
+  if (begin.first == 0 && begin.second >= 256) {
+    const auto rebuilt = mp::memory_start(handle, 256);
+    CK(rebuilt.has_value() && rebuilt->size() == 256 && std::memcmp(rebuilt->data(), memory.data(), 256) == 0);
+  }
+  // Its pages are given up at the end of the place: whole 4 KiB pages inside it.
+  mp::MipsHooks hooks = mp::mips_hooks();
+  hooks.pager_in_arena = [](usize, usize) { return true; };
+  mp::set_mips_hooks(hooks);
+  const std::pair<usize, usize> chunk{loaded.memory, size};
+  const auto pages = mp::placed_pages({&chunk, 1});
+  REQUIRE(pages.size() == 1);
+  CK(pages[0].first % 4096 == 0 && pages[0].second % 4096 == 0 && pages[0].first >= loaded.memory &&
+     pages[0].second <= loaded.memory + size && pages[0].second - pages[0].first + 2 * 4096 > size);
+  CK(mp::placed_pages({&chunk, 1}).empty());
+  // Once the drain sent its upload the levels are read on the card (no host
+  // read-back here).
+  mp::sent(handle);
+  CK(!mp::level_image(handle, 1).has_value() && md::wrong(md::kNotRead) == 1);
+  // An object at the handle is of its texture, and names the handle.
+  mp::field_names(handle, true);
+  CK(mp::object_asked(handle, tex2d(32, 64, 28, 7), 0).kind == rs::AtHandle::Refused && md::wrong(md::kOtherDesc) == 1);
+  const rs::AtHandle object = mp::object_asked(handle, desc, 0);
+  REQUIRE(object.kind == rs::AtHandle::Loaded && object.texture != nullptr);
+  CK(object.texture == ops[1].into->made() && object.rest == (tx::kShaderRead | 0x800));
+  object.texture->Release();
+  CK(!mp::placed_row_prefix(handle, 64) && !mp::level_image(handle, 0).has_value() && md::wrong(md::kReadObject) == 1);
+  mp::field_names(handle, false);
+  CK(mp::is_loaded(handle));
+  mp::object_gone(handle);
+  CK(!mp::is_loaded(handle) && md::sizes().handles == 0);
+  // An object at a mip handle, or at none: success with no object.
+  CK(mp::object_asked(handle, desc, 0).kind == rs::AtHandle::Mip && md::wrong(md::kStale) == 1);
+  without_host();
+}
+
+TEST(gpu_mips_premises_are_counted) {
+  without_host();
+  // A view of a handle nobody handed out.
+  const rs::Words key = rs::placed_desc_key(tex2d(64, 64, 28, 7));
+  std::array<u32, 16> view{};
+  view[10] = 0x40;
+  view[11] = static_cast<u32>(mp::kHandle >> 32);
+  mp::view_of(key, view, 0, false);
+  mp::view(nullptr, &view, 0);
+  CK(md::wrong(md::kUnknown) == 2);
+  // A read of a handle not known still gets memory, dropped when it has landed.
+  u8* const at = mp::read_into(mp::kHandle | 0x40, 0, 32);
+  REQUIRE(at != nullptr);
+  mp::Destination d = mp::destination(reinterpret_cast<usize>(at) + 8, 8);
+  CK(d.kind == mp::Destination::Kind::Buffer && md::sizes().buffers == 1);
+  mp::landed(std::move(d), true);
+  mp::Destination all = mp::destination(reinterpret_cast<usize>(at), 32);
+  mp::landed(std::move(all), true);
+  CK(md::sizes().buffers == 0 && md::wrong(md::kOutside) == 1 && md::wrong(md::kUnknown) == 3);
+  CK(mp::read_into(mp::kHandle | 0x40, 0, 0) != nullptr && md::sizes().buffers == 0);
+  // An arena texture noted on this thread breaks the premise if a place's chunk holds it.
+  mp::arena_texture(0x5000, true, key);
+  mp::arena_texture(0x9000, false, key);
+  const std::pair<usize, usize> chunk{0x4000, 0x2000};
+  mp::placed_arena_textures({&chunk, 1});
+  mp::placed_arena_textures({&chunk, 1});
+  CK(md::wrong(md::kArena) == 1);
+  mp::given_up(10, 20, 0);
+  mp::given_up(1, 0, 4);
+  CK(mp::given_up_bytes() == 31 && md::wrong(md::kNotGiven) == 1);
+  mp::object_mapped(mp::kHandle | 0x40);
+  CK(md::wrong(md::kMapped) == 1);
+  mp::line(1.0);
+  md::reset();
+}

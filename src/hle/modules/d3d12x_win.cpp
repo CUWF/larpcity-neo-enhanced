@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include "larp/core/log.h"
+#include "larp/hle/modules/gameinput.h"
 #include "larp/hle/modules/xmem.h"
 #include "larp/loader/crash.h"
 
@@ -36,6 +37,7 @@ std::atomic<u64> g_missing{0};
 // A host GPU failure ends the run like a crash: reported to the crash log,
 // then the process ends as the console ends a title.
 void host_gpu_failed(const char* what, usize len) {
+  gameinput::shutdown();
   crash::log_crash("larp: host GPU failure: " + std::string(what, len));
   TerminateProcess(GetCurrentProcess(), kDeviceRemoved);
 }
@@ -45,10 +47,20 @@ void host_gpu_failed(const char* what, usize len) {
 void set_gpu_entry(const GpuEntry& e) noexcept { entry() = e; }
 const GpuEntry& gpu_entry() noexcept { return entry(); }
 
-void use_shader_cache(const Path& dir) {
+void use_shader_cache(const Path& dir, const Path& pipelines) {
   const GpuEntry& e = entry();
-  if (e.use_pipeline_cache) e.use_pipeline_cache((dir.parent_path() / "pipelines").c_str());
+  if (e.use_pipeline_cache) e.use_pipeline_cache(pipelines.c_str());
   if (e.use_shader_cache) e.use_shader_cache(dir.c_str());
+}
+
+void configure_graphics_pipeline_residency(bool keep) {
+  if (auto f = entry().configure_graphics_pipeline_residency) f(keep);
+}
+void set_default_present_cap(u32 width, u32 height) {
+  if (auto f = entry().set_default_present_cap) f(width, height);
+}
+void set_native_output(u32 width, u32 height) {
+  if (auto f = entry().set_native_output) f(width, height);
 }
 
 bool shader_replace_open(std::string* error) {

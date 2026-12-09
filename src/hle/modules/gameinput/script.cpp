@@ -230,6 +230,9 @@ std::string to_string(const What& w) {
 
 std::expected<std::vector<Step>, ParseError> parse(std::string_view text) {
   std::vector<Step> steps;
+  // A UTF-8 byte order mark before the first line is skipped (PowerShell 5's
+  // `-Encoding UTF8`, Notepad's "UTF-8 with BOM").
+  while (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3);
   usize line_number = 0;
   while (!text.empty()) {
     ++line_number;
@@ -276,12 +279,21 @@ void Script::advance(Instant now, u64 frame) {
                   log_arg("seconds", std::chrono::duration<double>(elapsed).count()), log_arg("step", name));
     const What& w = step.what;
     switch (w.kind) {
+      // A button's latest step decides when it goes up: a release an
+      // earlier press left pending is dropped.
       case What::Kind::Press:
         buttons |= w.button;
+        std::erase_if(releases, [&](const std::pair<Instant, u32>& r) { return r.second == w.button; });
         releases.emplace_back(now + w.held, w.button);
         break;
-      case What::Kind::Down: buttons |= w.button; break;
-      case What::Kind::Up: buttons &= ~w.button; break;
+      case What::Kind::Down:
+        buttons |= w.button;
+        std::erase_if(releases, [&](const std::pair<Instant, u32>& r) { return r.second == w.button; });
+        break;
+      case What::Kind::Up:
+        buttons &= ~w.button;
+        std::erase_if(releases, [&](const std::pair<Instant, u32>& r) { return r.second == w.button; });
+        break;
       case What::Kind::Stick:
         if (w.x != 0.0f || w.y != 0.0f) {
           sticks[w.side] = std::pair<float, float>{w.x, w.y};

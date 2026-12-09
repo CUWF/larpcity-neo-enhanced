@@ -74,6 +74,17 @@ class TitleThread {
   std::shared_ptr<detail::MainState> state_;
 };
 
+// Why an address in an image could not be used for a hook.
+struct SlotError {
+  enum class Kind : u8 { OutsideImage, Misaligned, NotData, NotCode, Unwritable };
+  Kind kind{};
+  u32 rva = 0;
+  u32 os = 0;  // Unwritable: the system's error code
+  // The Rust's text: "{rva:#x} is outside the image", ...
+  [[nodiscard]] std::string text() const;
+  friend bool operator==(const SlotError&, const SlotError&) = default;
+};
+
 // A title image mapped into this process. A copy names the same mapping (no
 // reference of its own): unload one copy only.
 class LoadedImage {
@@ -111,6 +122,16 @@ class LoadedImage {
   // image has no such import. The title must not run yet.
   [[nodiscard]] Result<std::optional<uptr>> hook_import(std::string_view dll, std::string_view symbol,
                                                         uptr hook) const noexcept;
+
+  // The address of the code at `rva`, in a code section.
+  [[nodiscard]] std::expected<uptr, SlotError> code_address(u32 rva) const noexcept;
+  // The pointer in the slot at `rva` (8-byte aligned, in a data section),
+  // read before a hook is placed there. No title thread may run yet, and
+  // the slot's page must be readable.
+  [[nodiscard]] std::expected<uptr, SlotError> read_pointer(u32 rva) const noexcept;
+  // Puts `pointer` in the slot at `rva`, for a hook placed before the title
+  // runs. No title thread may run yet.
+  [[nodiscard]] std::expected<void, SlotError> write_pointer(u32 rva, uptr pointer) const noexcept;
 
   // Calls the image's TLS callbacks with `reason` (e.g. kDllProcessAttach).
   // Runs title code. Imports must be bound first.
@@ -151,6 +172,10 @@ class LoadedImage {
  private:
   LoadedImage() noexcept = default;
   void tls_callbacks(u32 reason, void* reserved) const noexcept;
+  // Whether [rva, rva + len) lies in one section, and then whether that
+  // section is code.
+  [[nodiscard]] std::optional<bool> in_code(u32 rva, u32 len) const noexcept;
+  [[nodiscard]] std::expected<volatile u64*, SlotError> pointer_slot(u32 rva) const noexcept;
   // Protects and restores each slot on its own: import tables can sit in
   // sections with different protections (delay-load tables in `.didat`).
   [[nodiscard]] Result<void> write_slots(std::span<const std::pair<u32, uptr>> slots) const noexcept;

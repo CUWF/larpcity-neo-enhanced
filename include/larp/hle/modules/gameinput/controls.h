@@ -1,22 +1,30 @@
 // `controls.ini`: the mouse and keyboard file of the released Rust build
 // (larp-hle modules/gameinput/mouse.rs at 06c7b857), read the way that build
-// reads it, and turned into the bindings this build's mouse and keyboard
-// engine takes (mnk.h, which is the pinned reference's and read its own
-// `bindings.ini` only).
+// reads it. This is the settings half of that file's port; the engine half
+// (capture, the window's messages, the pad the keys and mouse make) is
+// gameinput/mouse.h, which holds what `resolve` gives.
 //
 // Ported: where the file is looked for, its encoding (UTF-16 by its byte
 // order mark, else UTF-8 with any other byte replaced), its `key = value`
 // lines, the key names, every binding key with its aliases and built-in
 // default, the Classic PC preset and how a file's profile is told, and the
-// options `sensitivity`, `invert_y`, `wheel_invert` and `enabled`.
+// options `sensitivity`, `invert_y`, `wheel_invert`, `enabled`,
+// `keyboard_driving`, `vehicle_auto_center`, `lmb_melee`, `ads_sensitivity`,
+// `walk_scale`, `flight_mouse` and `stick_drag_range` with their environment
+// variables.
 //
-// Not in this build's engine, so read and named in the log but without
-// effect: the walk key, keyboard driving (handbrake, horn, radio, headlights
-// at the wheel), the pilot-seat flight keys, the puzzle drag, the
-// right-stick-mouse hold, `lmb_melee`, `ads_sensitivity` and
-// `vehicle_auto_center`. They need the seat and weapon reads of the released
-// build. The file is never written (the released build saves a filled-in
-// profile; its menu's Controls tab is not ported).
+// Read, held and acted on by the engine, but without effect until the seat
+// and weapon reads of larp-hle vehicle.rs are ported (larp/hle/vehicle.h is
+// their stand-in; `not_applied` names them in the log): keyboard driving
+// (gas and brake on the move keys, handbrake, horn, radio, headlights), the
+// pilot-seat flight keys and `flight_mouse`, `lmb_melee`, `ads_sensitivity`
+// and `vehicle_auto_center`.
+//
+// Not ported: writing the file (the released build saves a filled-in
+// profile and the options its menu's Controls tab and the `[` / `]` keys
+// change: `upsert_ini_key`, `save_atomic`, `mutate_and_save`, `set_*`,
+// `rebind_control`, `clear_control`, `import_controls`, `set_profile`,
+// `reset_defaults`; the menu is not ported).
 #pragma once
 
 #include <map>
@@ -30,7 +38,7 @@
 #include "larp/core/base.h"
 #include "larp/core/platform.h"
 #include "larp/hle/modules/gameinput.h"
-#include "larp/hle/modules/gameinput/mnk.h"
+#include "larp/hle/vehicle.h"
 
 namespace larp::hle::gameinput::controls {
 
@@ -60,7 +68,10 @@ struct FlightBinds {
   std::vector<u8> throttle_up, throttle_down, yaw_left, yaw_right, pitch_down, pitch_up, roll_left, roll_right,
       fire, gear;
 
+  /// Any flight key is bound: only then is the pilot's seat read and flown.
   [[nodiscard]] bool any() const noexcept;
+  /// `vk` is bound to flying.
+  [[nodiscard]] bool claims(u8 vk) const noexcept;
   friend bool operator==(const FlightBinds&, const FlightBinds&) = default;
 };
 
@@ -120,7 +131,25 @@ struct Env {
   std::optional<std::string> wheel_invert;      // LARP_WHEEL_SCROLL_INVERT
   std::optional<std::string> walk_key;          // LARP_WALK_KEY
   std::optional<std::string> keyboard_driving;  // LARP_KEYBOARD_DRIVING
+  std::optional<std::string> vehicle_auto_center;  // LARP_VEHICLE_AUTO_CENTER
+  std::optional<std::string> lmb_melee;            // LARP_LMB_MELEE
+  std::optional<std::string> ads_sens;             // LARP_ADS_SENS
+  std::optional<std::string> walk_scale;           // LARP_WALK_SCALE
+  std::optional<std::string> flight_mouse;         // LARP_FLIGHT_MOUSE
+  std::optional<std::string> stick_drag_range;     // LARP_STICK_DRAG_RANGE
 };
+
+/// Vehicle camera auto-centre (`vehicle_auto_center`): "on" / "auto" / "off"
+/// for the log, "1" / "auto" / "0" in the file.
+using vehicle::AutoCenterMode;
+[[nodiscard]] std::string_view auto_center_name(AutoCenterMode mode) noexcept;
+[[nodiscard]] std::string_view auto_center_ini_value(AutoCenterMode mode) noexcept;
+/// `auto` | `delay` | `pc`; `0` | `off` | `false` | `no`; `1` | `on` |
+/// `true` | `yes` (trimmed, any case).
+[[nodiscard]] std::optional<AutoCenterMode> parse_auto_center(std::string_view text);
+
+inline constexpr float DEFAULT_WALK_SCALE = 0.4f;
+inline constexpr float DEFAULT_DRAG_RANGE = 400.0f;
 
 /// A file (or none) and the environment, resolved.
 struct Controls {
@@ -132,24 +161,29 @@ struct Controls {
   bool invert_y = false;
   bool wheel_invert = false;
   bool keyboard_driving = false;
-  /// What the file asks for that this build's engine does not do (see the
-  /// header's note), by name.
+  /// `LARP_CONTROLS`.
+  Mode mode = Mode::Auto;
+  AutoCenterMode vehicle_auto_center = AutoCenterMode::On;
+  /// On foot and unarmed, the left mouse button also presses X (melee).
+  bool lmb_melee = false;
+  /// The look sensitivity's multiplier while aiming a weapon on foot (0.1..2).
+  float ads_sensitivity = 1.0f;
+  /// The left stick's length while the walk key is held (0.1..0.95).
+  float walk_scale = DEFAULT_WALK_SCALE;
+  /// In the pilot's seat the mouse flies (pitch and roll on the left stick).
+  bool flight_mouse = false;
+  /// Mouse counts from the centre to a full stick in a puzzle drag (50..5000).
+  float drag_range = DEFAULT_DRAG_RANGE;
+  /// What the file asks for that has no effect yet (see the header's note),
+  /// by name.
   std::vector<std::string> not_applied;
 };
 [[nodiscard]] Controls resolve(Entries entries, const Env& env);
 
-/// What `controls.ini` (or, without one, the defaults) gave this run, read at
-/// the first call with the engine's bindings (mnk.h); nullptr where
-/// `LARP_MNK_BINDINGS` names a `bindings.ini` instead. Implemented with the
-/// engine (mnk_win.cpp).
+/// What `controls.ini` (or, without one, the defaults) and the environment
+/// gave this run, read at the first call (gameinput/mouse.h's store);
+/// never null. Implemented with the engine (mouse_win.cpp).
 [[nodiscard]] const Controls* active();
-
-/// The engine's bindings of `c`: the buttons, the focus keys on both stick
-/// clicks, the triggers with the left and right mouse buttons beside their
-/// keys, the middle and side buttons where nothing claims them (RS, LB, RB),
-/// the wheel on D-pad left and right, I/J/K/L on the right stick, and the
-/// look's sensitivity.
-[[nodiscard]] mnk::detail::Bindings to_bindings(const Controls& c);
 
 /// The places a `controls.ini` is looked for, in order: `explicit_path`
 /// (`LARP_CONTROLS_INI`), the folder above the executable's, its

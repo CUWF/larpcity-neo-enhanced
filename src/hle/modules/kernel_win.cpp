@@ -20,6 +20,7 @@
 #include "larp/core/log.h"
 #include "larp/hle/host.h"
 #include "larp/hle/runtime.h"
+#include "larp/hle/modules/gameinput.h"
 #include "larp/loader/crash.h"
 #include "larp/loader/threads.h"
 
@@ -374,6 +375,7 @@ void exit(i32 code) {
     const std::string from = callers_from(kAboveExport);
     emit_text(site, {log_arg("code", code)}, "from", from);
   }
+  gameinput::shutdown();
   ::exit(code);
 }
 
@@ -383,6 +385,7 @@ void abort() {
     const std::string from = callers_from(kAboveExport);
     emit_text(site, {}, "from", from);
   }
+  gameinput::shutdown();
   ::abort();
 }
 
@@ -392,6 +395,7 @@ void terminate() {
     const std::string from = callers_from(kAboveExport);
     emit_text(site, {}, "from", from);
   }
+  gameinput::shutdown();
   ::abort();
 }
 
@@ -409,6 +413,7 @@ i32 TerminateProcess(void* process, u32 code) {
     static LogSite site{"hle.kernel", "title: terminates the process", Level::Info, 20, 5};
     const std::string from = callers_from(kAboveExport);
     emit_text(site, {log_arg("code", code)}, "from", from);
+    gameinput::shutdown();
   }
   return ::TerminateProcess(static_cast<HANDLE>(process), code);
 }

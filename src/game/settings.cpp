@@ -45,6 +45,14 @@ constexpr Choice EXPOSURES[] = {
     c("+1.0", 1.0),   c("+1.5", 1.5),  c("+2.0", 2.0),
 };
 constexpr Choice FRAME_RATES[] = {c("30", 30.0), c("40", 40.0), c("60", 60.0)};
+// The frame-rate cap's own choices. The AMD flavor (core/flavor.h) has the AMD line's (settings.rs at
+// 15c6efcd): 120 and 240 too, which its layer's frame clock follows (frame::setting_rate).
+#if defined(LARP_FLAVOR_AMD)
+constexpr Choice FRAME_RATE_CAPS[] = {c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("240", 240.0)};
+constexpr Choice OFF_ON[] = {c("off", 0.0), c("on", 1.0)};
+#else
+constexpr auto& FRAME_RATE_CAPS = FRAME_RATES;
+#endif
 constexpr Choice UPSCALERS[] = {c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0)};
 constexpr Choice UPSCALER_MODES[] = {
     c("native", 1.0),
@@ -193,7 +201,7 @@ constexpr Setting ALL[] = {
         // target interval and the game timer's least step from it at every
         // apply.
         .target = field(0x660, Kind::U32),
-        .choices = FRAME_RATES,
+        .choices = FRAME_RATE_CAPS,
         .when = NOW,
         .env = std::string_view("LARP_FRAME_RATE"),
     },
@@ -287,6 +295,19 @@ constexpr Setting ALL[] = {
         .when = NOW,
         .env = std::string_view("LARP_REFLEX"),
     },
+#if defined(LARP_FLAVOR_AMD)
+    // The AMD line's option (settings.rs at 15c6efcd), after Reflex as there.
+    Setting{
+        .key = "antilag2",
+        .page = Page::Picture,
+        .label = "AMD Anti-Lag 2",
+        .about = "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        .target = Target::antilag2(),
+        .choices = OFF_ON,
+        .when = NOW,
+        .env = std::string_view("LARP_ANTILAG2"),
+    },
+#endif
     Setting{
         .key = "texture_detail",
         .page = Page::Picture,

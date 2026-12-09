@@ -37,6 +37,7 @@
 #include <cstdlib>
 
 #include "hooks.h"
+#include "larp/loader/crash.h"
 #include "title.h"
 
 namespace larp::app::title_hooks::copyback {
@@ -52,10 +53,13 @@ using title::put;
 using title::say;
 using title::why;
 
-// The layer could not give a texture or an item what the title reads: said,
-// then the process stops.
+// The layer could not give a texture or an item what the title reads: said
+// in the log and the crash log (`abort` runs no handler that writes it), then
+// the process stops.
 [[noreturn]] void stop(std::string_view what, std::string_view reason) {
-  say(Level::Error, "copies back: {}: {}; stopping", what, reason);
+  const std::string text = std::format("copies back: {}: {}; stopping", what, reason);
+  say(Level::Error, "{}", text);
+  crash::log_crash(std::format("larp: {}", text));
   log_flush();
   std::abort();
 }

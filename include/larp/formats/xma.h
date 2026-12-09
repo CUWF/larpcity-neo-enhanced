@@ -47,9 +47,32 @@ struct Frame {
   std::optional<usize> next;
 };
 
+// What read_frame_into() returns beside the frame's bytes.
+struct FrameMeta {
+  usize bits = 0;
+  // Bit offset in the buffer where it starts, and where the next frame
+  // starts (nullopt when the buffer has no further frame).
+  usize start = 0;
+  std::optional<usize> next;
+};
+
+// Reads the frame starting at bit `start` into `out` (cleared and reused),
+// returning its length and next-frame offset.
+[[nodiscard]] std::optional<FrameMeta> read_frame_into(std::span<const u8> data, usize start, std::vector<u8>& out);
+
 // Reads the frame starting at bit `start` (a frame start inside a packet's
 // payload) of `data`, a buffer of whole packets of one stream.
 [[nodiscard]] std::optional<Frame> read_frame(std::span<const u8> data, usize start);
+
+// What a Decoder carries from one frame into the next.
+struct Carry {
+  // Each channel's last block length (unused channels as new).
+  std::array<u16, 2> block_len{};
+  // Half a frame per channel, interleaved.
+  std::vector<i16> samples;
+
+  friend bool operator==(const Carry&, const Carry&) = default;
+};
 
 namespace detail {
 
@@ -99,6 +122,16 @@ class Decoder {
   // kFrameSamples interleaved samples per channel to `out` (also on error,
   // in which case they are silence).
   Result<void> decode(std::span<const u8> data, usize bits, std::vector<i16>& out);
+
+  // What this decoder carries into its next frame, for a stream that goes
+  // on in another decoder (the console's XMA contexts of one voice chain
+  // through an overlap buffer): each channel's last block length and the
+  // half frame of overlap still to be added to.
+  [[nodiscard]] Carry carry() const;
+
+  // Goes on from what another decoder of the same channels carried
+  // (carry()); one of other channels is not taken.
+  bool resume(const Carry& carry);
 
   // The overlap left after the last frame, then silence: half a frame of
   // samples per channel.

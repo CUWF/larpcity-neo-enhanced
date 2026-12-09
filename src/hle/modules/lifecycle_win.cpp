@@ -2,16 +2,19 @@
 // header.
 #include "larp/hle/modules/lifecycle.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 
 #include "larp/core/log.h"
 #include "larp/core/platform.h"
 #include "larp/hle/gpu_hooks.h"
+#include "larp/hle/modules/gameinput.h"
 #include "larp/hle/modules/placement.h"
 
 #include <windows.h>
@@ -20,23 +23,111 @@ namespace larp::hle::lifecycle {
 
 namespace {
 
-// Registration id, routine and context of each suspend routine.
-struct Registered {
-  usize id;
-  Routine* routine;
-  void* context;
-};
-
-std::mutex g_routines_lock;
-std::vector<Registered> g_routines;
+// The constrained-before-quiesced delivery of the console. A desktop host
+// does not deliver the constrained notification on a title window close.
+detail::Notifications& constrained() {
+  static detail::Notifications* n = new detail::Notifications;  // title threads until exit
+  return *n;
+}
+detail::Notifications& routines() {
+  static detail::Notifications* n = new detail::Notifications;
+  return *n;
+}
 
 // How long the console lets suspend routines run before it ends the title.
 constexpr std::chrono::seconds kSuspendDeadline{1};
 
 constexpr u32 kInvalidParameter = 87;  // ERROR_INVALID_PARAMETER
 
-// The window procedure a title window had before ours.
-const wchar_t kTitleProc[] = L"larp.wndproc";
+// The window procedure each subclassed title window had before ours, by
+// window. Kept here and not in a window property (`SetPropW`), which makes a
+// global atom and fails with ERROR_NOT_ENOUGH_MEMORY when the session's
+// global atom table is full.
+struct TitleProcs {
+  std::mutex mu;
+  std::unordered_map<uptr, LONG_PTR> by_window;
+};
+TitleProcs& title_procs() {
+  static TitleProcs* p = new TitleProcs;
+  return *p;
+}
+
+std::optional<std::string> environment(const wchar_t* name) {
+  wchar_t text[64];
+  const DWORD n = ::GetEnvironmentVariableW(name, text, static_cast<DWORD>(std::size(text)));
+  if (n >= std::size(text)) return std::string("?");  // longer than any value read here
+  if (n == 0 && ::GetLastError() == ERROR_ENVVAR_NOT_FOUND) return std::nullopt;
+  std::string out;
+  for (DWORD i = 0; i < n; ++i) out.push_back(text[i] < 0x80 ? static_cast<char>(text[i]) : '?');
+  return out;
+}
+
+std::string_view trimmed(std::string_view v) {
+  const auto space = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
+  while (!v.empty() && space(v.front())) v.remove_prefix(1);
+  while (!v.empty() && space(v.back())) v.remove_suffix(1);
+  return v;
+}
+
+// ---- the title bar's theme (modules/theme.rs) ----
+
+std::optional<u32> apps_use_light_theme() {
+  DWORD value = 0;
+  DWORD size = sizeof value;
+  const LSTATUS status =
+      ::RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &value, &size);
+  if (status != ERROR_SUCCESS) return std::nullopt;
+  return static_cast<u32>(value);
+}
+
+void theme_apply(HWND hwnd) {
+  std::optional<std::string> setting = environment(L"LARP_DARK_TITLE");
+  if (!setting) setting = environment(L"DARNER_DARK_TITLE");
+  const std::optional<bool> dark = detail::wants_dark(
+      detail::theme_mode(setting ? std::optional<std::string_view>(*setting) : std::nullopt), apps_use_light_theme());
+  if (!dark) return;
+  using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  static const SetAttribute set_attribute = []() -> SetAttribute {
+    const HMODULE dwm = ::LoadLibraryW(L"dwmapi.dll");
+    return dwm ? reinterpret_cast<SetAttribute>(reinterpret_cast<void*>(::GetProcAddress(dwm, "DwmSetWindowAttribute")))
+               : nullptr;
+  }();
+  if (set_attribute == nullptr) return;
+  const BOOL value = *dark ? TRUE : FALSE;
+  // DWMWA_USE_IMMERSIVE_DARK_MODE (20), or 19 as older systems number it.
+  if (set_attribute(hwnd, 20, &value, sizeof value) < 0 && set_attribute(hwnd, 19, &value, sizeof value) < 0) return;
+  ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+  LARP_LOG(Debug, "hle", "title bar theme applied", log_arg("dark", *dark));
+}
+
+// WM_SETTINGCHANGE: the system's colours changed.
+void theme_apply_for_setting(HWND hwnd, LPARAM lparam) {
+  if (lparam == 0) return;
+  const wchar_t* const text = reinterpret_cast<const wchar_t*>(lparam);
+  usize len = 0;
+  while (len < 64 && text[len] != 0) ++len;
+  if (std::wstring_view(text, len) == L"ImmersiveColorSet") theme_apply(hwnd);
+}
+
+// Detaches the Windows IME from `hwnd`, so that input methods never show
+// candidate boxes or take keys during play. Opt out with `LARP_IME_DETACH=0`.
+void detach_ime(HWND hwnd) {
+  static const bool enabled = []() {
+    const std::optional<std::string> v = environment(L"LARP_IME_DETACH");
+    return !(v && trimmed(*v) == "0");
+  }();
+  if (!enabled || hwnd == nullptr) return;
+  using Associate = BOOL(WINAPI*)(HWND, void*, DWORD);
+  static const Associate associate = []() -> Associate {
+    const HMODULE imm = ::LoadLibraryW(L"imm32.dll");
+    return imm ? reinterpret_cast<Associate>(reinterpret_cast<void*>(::GetProcAddress(imm, "ImmAssociateContextEx")))
+               : nullptr;
+  }();
+  // A null context with no flags detaches the IME from this window only.
+  if (associate != nullptr) (void)associate(hwnd, nullptr, 0);
+}
 
 // Set in the environment of a relaunched `larp`: an inherited handle of the
 // process it replaces.
@@ -81,6 +172,7 @@ Fitted fit(HWND parent, i32 x, i32 y, i32 width, i32 height) {
 // Compiled host pipelines kept for the next run, then the process ends, as
 // the console ends a suspended title.
 void end() {
+  gameinput::shutdown();
   save_pipeline_cache();
   ::TerminateProcess(::GetCurrentProcess(), 0);
 }
@@ -102,22 +194,58 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
   // Alt+Enter is the layer's (a console title has no such key): the window
   // the picture is shown in becomes a borderless one over its monitor, or
   // goes back.
+  if (message == WM_SETTINGCHANGE) theme_apply_for_setting(hwnd, lparam);
+  if (message == WM_SETFOCUS) detach_ime(hwnd);
   if (alt_enter(hwnd, message, wparam, lparam)) return 0;
-  // Mouse and keyboard (`gameinput::mnk`): buttons, the wheel, the cursor.
-  if (const std::optional<iptr> handled = window_input(hwnd, message, wparam, lparam)) return *handled;
-  // The procedure `hook` stored, called the way the system would.
-  const HANDLE title = ::GetPropW(hwnd, kTitleProc);
-  if (message == WM_NCDESTROY) ::RemovePropW(hwnd, kTitleProc);
+  // Mouse and keyboard (the input modules' handler): buttons, the wheel, the
+  // cursor. A handled message answers 0, as the Rust's.
+  if (window_input(hwnd, message, wparam, lparam)) return 0;
+  LONG_PTR title = 0;
+  {
+    TitleProcs& procs = title_procs();
+    const std::lock_guard guard(procs.mu);
+    if (const auto it = procs.by_window.find(reinterpret_cast<uptr>(hwnd)); it != procs.by_window.end()) {
+      title = it->second;
+      if (message == WM_NCDESTROY) procs.by_window.erase(it);
+    }
+  }
+  // The procedure, or the system's ANSI/Unicode call token, `hook` kept;
+  // the default procedure without one, not a call of nothing.
+  if (title == 0) return ::DefWindowProcW(hwnd, message, wparam, lparam);
   return ::CallWindowProcW(reinterpret_cast<WNDPROC>(title), hwnd, message, wparam, lparam);
 }
 
-// Puts our procedure in front of the title's. The title's procedure is
-// stored before ours can run.
+// Puts our procedure in front of the title's. The title's procedure is kept
+// before ours can run, so every forwarded message reaches it.
 void hook(HWND hwnd) {
   if (hwnd == nullptr) return;
-  const LONG_PTR title = ::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
-  ::SetPropW(hwnd, kTitleProc, reinterpret_cast<HANDLE>(title));
-  ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&window_proc));
+  const LONG_PTR ours = reinterpret_cast<LONG_PTR>(&window_proc);
+  const LONG_PTR previous = ::GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+  if (previous == 0 || previous == ours) return;
+  TitleProcs& procs = title_procs();
+  const uptr key = reinterpret_cast<uptr>(hwnd);
+  {
+    const std::lock_guard guard(procs.mu);
+    procs.by_window[key] = previous;
+  }
+  ::SetLastError(0);
+  const LONG_PTR replaced = ::SetWindowLongPtrW(hwnd, GWLP_WNDPROC, ours);
+  if (replaced == 0 && ::GetLastError() != 0) {
+    const DWORD error = ::GetLastError();
+    {
+      const std::lock_guard guard(procs.mu);
+      procs.by_window.erase(key);
+    }
+    LARP_LOG(Warn, "hle", "title window: failed to install window procedure; leaving original intact",
+             log_arg("hwnd", key), log_arg("error", static_cast<u32>(error)));
+    return;
+  }
+  if (replaced != 0 && replaced != previous && replaced != ours) {
+    const std::lock_guard guard(procs.mu);
+    procs.by_window[key] = replaced;
+  }
+  theme_apply(hwnd);
+  detach_ime(hwnd);
 }
 
 // Whoever comes first (the routines or the deadline) runs `then`; the other
@@ -219,22 +347,16 @@ std::optional<usize> parse_usize(std::wstring_view text) noexcept {
 }  // namespace
 
 u32 RegisterAppStateChangeNotification(Routine* routine, void* context, usize* registration) {
-  if (routine == nullptr) return kInvalidParameter;
-  if (registration == nullptr) return kInvalidParameter;
-  static std::atomic<usize> next{1};
-  const usize id = next.fetch_add(1, std::memory_order_relaxed);
-  {
-    const std::lock_guard guard(g_routines_lock);
-    g_routines.push_back({id, routine, context});
-  }
-  *registration = id;
-  return 0;
+  return routines().add(routine, context, registration);
 }
 
-void UnregisterAppStateChangeNotification(usize registration) {
-  const std::lock_guard guard(g_routines_lock);
-  std::erase_if(g_routines, [registration](const Registered& r) { return r.id == registration; });
+void UnregisterAppStateChangeNotification(usize registration) { routines().remove(registration); }
+
+u32 RegisterAppConstrainedChangeNotification(Routine* routine, void* context, usize* registration) {
+  return constrained().add(routine, context, registration);
 }
+
+void UnregisterAppConstrainedChangeNotification(usize registration) { constrained().remove(registration); }
 
 void* CreateWindowExW(u32 ex_style, const wchar_t* cls, const wchar_t* name, u32 style, i32 x, i32 y, i32 width,
                       i32 height, void* parent, void* menu, void* instance, const void* param) {
@@ -269,25 +391,105 @@ std::pair<i32, i32> fit_into(const Area& area, i32 width, i32 height) noexcept {
   return {static_cast<i32>(static_cast<double>(width) * scale), static_cast<i32>(static_cast<double>(height) * scale)};
 }
 
+u32 Notifications::add(Routine* routine, void* context, usize* out) {
+  if (routine == nullptr) return kInvalidParameter;
+  if (out == nullptr) return kInvalidParameter;
+  // One counter for every notification, as the Rust's.
+  static std::atomic<usize> next{1};
+  const usize id = next.fetch_add(1, std::memory_order_relaxed);
+  const std::lock_guard guard(mu_);
+  // The title's token is written before the routine can run.
+  *out = id;
+  entries_.push_back({id, routine, context});
+  return 0;
+}
+
+void Notifications::remove(usize id) {
+  const std::thread::id me = std::this_thread::get_id();
+  std::unique_lock lock(mu_);
+  std::erase_if(entries_, [id](const Entry& e) { return e.id == id; });
+  done_.wait(lock, [&] {
+    for (const Running& r : running_)
+      if (r.id == id && r.thread != me) return false;
+    return true;
+  });
+}
+
+void Notifications::notify() {
+  std::vector<usize> ids;
+  {
+    const std::lock_guard guard(mu_);
+    for (const Entry& e : entries_) ids.push_back(e.id);
+  }
+  const std::thread::id me = std::this_thread::get_id();
+  for (const usize id : ids) {
+    Entry entry{};
+    {
+      const std::lock_guard guard(mu_);
+      const auto it = std::find_if(entries_.begin(), entries_.end(), [id](const Entry& e) { return e.id == id; });
+      if (it == entries_.end()) continue;
+      entry = *it;
+      running_.push_back({id, me});
+    }
+    entry.routine(1, entry.context);
+    {
+      const std::lock_guard guard(mu_);
+      for (usize i = running_.size(); i-- > 0;) {
+        if (running_[i].id == id && running_[i].thread == me) {
+          running_[i] = running_.back();
+          running_.pop_back();
+          break;
+        }
+      }
+    }
+    done_.notify_all();
+  }
+}
+
+void constrain_then_suspend(Notifications& constrained, Notifications& suspend) {
+  constrained.notify();
+  suspend.notify();
+}
+
+bool keeps_title_proc(void* hwnd) {
+  TitleProcs& procs = title_procs();
+  const std::lock_guard guard(procs.mu);
+  return procs.by_window.contains(reinterpret_cast<uptr>(hwnd));
+}
+
+void hook_window(void* hwnd) { hook(static_cast<HWND>(hwnd)); }
+
+ThemeMode theme_mode(std::optional<std::string_view> text) noexcept {
+  if (!text) return ThemeMode::Auto;
+  const std::string_view t = trimmed(*text);
+  if (t == "1") return ThemeMode::Dark;
+  if (t == "0") return ThemeMode::Off;
+  return ThemeMode::Auto;
+}
+
+std::optional<bool> wants_dark(ThemeMode mode, std::optional<u32> apps_use_light_theme) noexcept {
+  switch (mode) {
+    case ThemeMode::Off: return std::nullopt;
+    case ThemeMode::Dark: return true;
+    case ThemeMode::Auto: break;
+  }
+  return apps_use_light_theme == 0u;
+}
+
 }  // namespace detail
 
 void end_title(std::string_view why, std::function<void()> then) {
   static std::atomic<bool> ending_now{false};
   if (ending_now.exchange(true)) return;
-  std::vector<Registered> suspend;
-  {
-    const std::lock_guard guard(g_routines_lock);
-    suspend = g_routines;
-  }
-  LARP_LOG(Info, "hle", "title: suspending", log_arg("routines", suspend.size()), log_arg("why", why));
+  LARP_LOG(Info, "hle", "title: constraining then suspending", log_arg("why", why));
   auto ending = std::make_shared<Ending>();
   ending->then = std::move(then);
   // Not on the calling thread: titles hand the suspend to their window
   // thread and wait for it inside the routine.
-  std::thread([ending, suspend = std::move(suspend)]() {
+  std::thread([ending]() {
     ::larp::thread::set_name("larp: title suspend routines");
     placement::title_thread();
-    for (const Registered& r : suspend) r.routine(1, r.context);
+    detail::constrain_then_suspend(constrained(), routines());
     finish(ending, "suspended");
   }).detach();
   std::thread([ending]() {
@@ -360,6 +562,8 @@ HleModule module() {
   out.exports = {
       LARP_HLE_EXPORT(RegisterAppStateChangeNotification),
       LARP_HLE_EXPORT(UnregisterAppStateChangeNotification),
+      LARP_HLE_EXPORT(RegisterAppConstrainedChangeNotification),
+      LARP_HLE_EXPORT(UnregisterAppConstrainedChangeNotification),
       LARP_HLE_EXPORT(CreateWindowExW),
       LARP_HLE_EXPORT(CreateWindowExA),
   };

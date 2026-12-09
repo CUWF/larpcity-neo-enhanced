@@ -6,6 +6,8 @@
 #include <expected>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "larp/core/base.h"
 #include "larp/game/mips.h"
@@ -96,6 +98,16 @@ struct Replacements {
   u64 (*gpu_address)(u64 texture);
 };
 [[nodiscard]] Replacements replacements() noexcept;
+
+// The number of rows and the words of a row the title's row reader takes
+// from a texture's width (`tex_rows_u32_read_from_memory_q`).
+[[nodiscard]] constexpr std::pair<u32, u32> row_dimensions(u16 width) noexcept {
+  const u32 shift = 8u - (width & 7u);
+  return {static_cast<u32>(width) >> shift, 1u << shift};
+}
+// The bytes the row reader takes for loaded handle `handle` (the layer's
+// kept prefix first, else its rebuilt memory's start).
+[[nodiscard]] std::vector<u8> rows_memory_for_test(u64 handle, usize len);
 
 }  // namespace detail
 

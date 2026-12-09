@@ -23,7 +23,10 @@
 #include "larp/core/log.h"
 #include "larp/game/settings.h"
 #include "larp/hle/modules/gameinput/controls.h"
+#include "larp/hle/modules/gameinput/mouse.h"
 #include "larp/hle/settings_file.h"
+#include "larp/hle/settings_menu.h"
+#include "settings_menu_state.h"
 
 namespace larp::hle::settings {
 
@@ -142,6 +145,8 @@ struct State {
   Path path;
   file::File file;
   std::vector<Opt> opts;
+  // The menu over the game (settings_menu.inc).
+  ::larp::hle::settings::menu::Menu menu;
   // The title's settings manager as the hooks found it, and whether its
   // update is hooked (changes at once).
   const SettingsManager* manager = nullptr;
@@ -157,11 +162,20 @@ std::optional<State> g_state;
 std::atomic<bool> g_queued{false};
 Layer g_layer{};
 
-// The output size this run's first settings apply made current: the size the
-// title makes its targets at, once (`(0, 0)` before it).
-std::mutex g_run_mu;
-std::pair<u32, u32> g_run_output{0, 0};
-std::atomic<void (*)(u32, u32)> g_on_output{nullptr};
+// The title's settings manager update's condition was hooked: a change made
+// while the title runs takes effect at once, and `asking` runs every frame
+// (the LOD scale's hold rides on it).
+std::atomic<bool> g_live{false};
+// The world LOD scale the `lod_scale` option asked for, as f32 bits (0:
+// nothing asked): the title's LOD start-up stores 1.0 over it and a
+// subsystem init 0.0, and its per-frame consumer divides by it, so
+// `lod_scale_once` puts the asked value back.
+std::atomic<u32> g_lod_want{0};
+// Where the title keeps that scale in the image (0 until apps/larp's
+// `lod_scale` hook installed it).
+std::atomic<uptr> g_lod_scale_at{0};
+// Corrections said so far, to the log's sixteen lines a run.
+std::atomic<u8> g_lod_said{0};
 
 // An output size's shorthand as the size it names (`1440p`, `4k`).
 std::string_view output_size_alias(std::string_view text) noexcept {
@@ -250,6 +264,12 @@ std::optional<std::pair<std::string, double>> env_of(const Setting& s) {
     case Tag::HudPlacement:
     case Tag::HudScale:
     case Tag::Reflex: value = choice_of(s, t); break;
+    // Also the switch's old numbers, which the documented variable takes: 0 off, 1 on.
+    case Tag::AntiLag2:
+      if (t == "0") value = 0.0;
+      else if (t == "1") value = 1.0;
+      else value = choice_of(s, t);
+      break;
     // The same, or the variable's numbers: 0 none, 1 or 2 one picture to
     // each frame, 3 two, 4 three, 5 four, 6 five.
     case Tag::FrameGeneration:
@@ -312,6 +332,9 @@ void ours(const Target& target, std::optional<double> value) {
     case Tag::Reflex:
       if (g_layer.reflex_set) g_layer.reflex_set(value == 0.0 ? 0 : value == 2.0 ? 2 : 1);
       break;
+    case Tag::AntiLag2:
+      if (g_layer.antilag_set) g_layer.antilag_set(value == 1.0);
+      break;
     case Tag::FrameGeneration:
       if (g_layer.dlssfg_ask) (void)g_layer.dlssfg_ask(as_u32(value.value_or(0.0)));
       break;
@@ -336,10 +359,13 @@ void ours(const Target& target, std::optional<double> value) {
     case Tag::HudPlacement:
     case Tag::HudScale:
     case Tag::NvapiCvv:
-    case Tag::FirstPerson:
     case Tag::Language:
     case Tag::Field:
     case Tag::OutputSize: break;
+    // The title's first-person view, where the program placed its hook.
+    case Tag::FirstPerson:
+      if (menu::host().first_person_set) menu::host().first_person_set(value == 1.0);
+      break;
   }
 }
 
@@ -352,7 +378,7 @@ bool missing_part(const Target& target, double value) noexcept {
     case Tag::HudPlacement: return value != 0.0;
     case Tag::HudScale: return value != 1.0;
     case Tag::NvapiCvv: return value != 0.0;
-    case Tag::FirstPerson: return value != 0.0;
+    case Tag::FirstPerson: return value != 0.0 && menu::host().first_person_set == nullptr;
     case Tag::Language: return true;
     // DittoSR.
     case Tag::Upscaler: return value == 3.0;
@@ -465,46 +491,19 @@ void put(u8* block, const Target& target, double v) noexcept {
       const auto size = game::settings::size_of(v);
       write(block, target.width_at, Kind::U32, static_cast<double>(size.v0));
       write(block, target.height_at, Kind::U32, static_cast<double>(size.v1));
+      // Below 4K the title's legacy 4K UI layout flag (+0x638) and size
+      // (+0x63C, +0x640) go on, so HUD and menus scale and match the patched
+      // UI memory pool. The virtual HUD's size (hud_virtual.rs) is not
+      // ported: none is ever active here.
+      if (size.v0 != 3840 || size.v1 != 2160) {
+        write(block, 0x638, Kind::Bool, 1.0);
+        const auto legacy = detail::legacy_ui_size(std::nullopt);
+        write(block, 0x63C, Kind::U32, static_cast<double>(legacy.first));
+        write(block, 0x640, Kind::U32, static_cast<double>(legacy.second));
+      }
       break;
     }
     default: break;
-  }
-}
-
-// One known retail build: the UI plane (the video settings' `uiOverlay`
-// +0x638 and `uiResolution` +0x63C, +0x640). With it on, the title makes a
-// second set of back buffers at that size, draws its interface into it and
-// hands both planes over (the layer stretches each over the window). With an
-// output other than 4K it is on at 4K, as the back-buffer budget sized for
-// that output expects (apps/larp hooks' `backbuffer_budget`); at 4K it is
-// off, as the stock budget expects (a flag the title saved from a run at
-// another size would otherwise stay on). The size is the run's, from its
-// first apply: the title makes its back buffers once.
-void ui_layout(u8* block, bool first) {
-  const Setting* output = nullptr;
-  for (const Setting& d : SETTINGS)
-    if (d.target.tag == Tag::OutputSize) {
-      output = &d;
-      break;
-    }
-  if (output == nullptr) return;
-  const usize width_at = output->target.width_at;
-  const usize height_at = output->target.height_at;
-  std::lock_guard lock(g_run_mu);
-  if (first) {
-    g_run_output = {as_u32(read(block, width_at, Kind::U32)), as_u32(read(block, height_at, Kind::U32))};
-    say("ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}", g_run_output.first,
-        g_run_output.second, read(block, 0x638, Kind::Bool), read(block, 0x63C, Kind::U32),
-        read(block, 0x640, Kind::U32));
-    if (const auto f = g_on_output.load(std::memory_order_acquire)) f(g_run_output.first, g_run_output.second);
-  }
-  if (g_run_output.first == 0 || g_run_output.second == 0) return;
-  if (g_run_output == std::pair<u32, u32>{3840, 2160}) {
-    write(block, 0x638, Kind::Bool, 0.0);
-  } else {
-    write(block, 0x638, Kind::Bool, 1.0);
-    write(block, 0x63C, Kind::U32, 3840.0);
-    write(block, 0x640, Kind::U32, 2160.0);
   }
 }
 
@@ -563,15 +562,10 @@ void load(const Path& path) {
     warn("settings: {} line {}: not a `key = value` line, ignored", shown, line);
   for (const file::Entry& e : s.file.entries()) {
     // The layer's own keys, no option of the menu (`layer_value`).
-    if (std::find(std::begin(LAYER_KEYS), std::end(LAYER_KEYS), e.key) != std::end(LAYER_KEYS)) {
-      // The released build's `larp run` reads them before the title starts;
-      // this build's layer has neither part.
-      if (!same_text(e.value, "default"))
-        warn("settings: {} line {}: {} is read by the released build's layer, which this build does not have; "
-             "without effect",
-             shown, e.line, e.key);
-      continue;
-    }
+    // Read by `larp run` before the title starts.
+    if (std::find(std::begin(LAYER_KEYS), std::end(LAYER_KEYS), e.key) != std::end(LAYER_KEYS)) continue;
+    // The flavor's start options, read there too (apps/larp/flavor_amd.h).
+    if (flavor_key(e.key)) continue;
     const auto o = std::find_if(s.opts.begin(), s.opts.end(), [&](const Opt& x) { return x.def->key == e.key; });
     if (o == s.opts.end()) {
       warn("settings: {} line {}: unknown key `{}`, ignored", shown, e.line, e.key);
@@ -640,7 +634,69 @@ std::optional<std::string> layer_value(const Path& settings, std::string_view ke
   return value;
 }
 
-std::optional<std::pair<u32, u32>> output_size() {
+std::optional<std::string> menu_value_in(std::string_view text, std::string_view key) {
+  const auto trim = [](std::string_view v) {
+    const auto space = [](char c) { return c == ' ' || (c >= 9 && c <= 13); };
+    while (!v.empty() && space(v.front())) v.remove_prefix(1);
+    while (!v.empty() && space(v.back())) v.remove_suffix(1);
+    return v;
+  };
+  std::optional<std::string> value;
+  while (!text.empty()) {
+    const usize end = text.find('\n');
+    const std::string_view line = text.substr(0, end);
+    text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+    const usize eq = line.find('=');
+    if (eq == std::string_view::npos) continue;
+    const std::string_view k = trim(line.substr(0, eq));
+    const std::string_view v = trim(line.substr(eq + 1));
+    if (k.empty() || v.empty()) continue;
+    if (k == key) value = std::string(v);
+  }
+  return value;
+}
+
+std::optional<std::string> menu_value(const Path& settings, std::string_view key) {
+  // The menu's own file beside the settings file.
+  Path menu = settings;
+  menu.replace_filename(L"menu_style.ini");
+  const std::optional<std::string> text = read_text(menu);
+  if (!text) return std::nullopt;
+  return menu_value_in(*text, key);
+}
+
+std::optional<bool> chosen_console(const Path& settings) {
+  const std::optional<std::string> value = menu_value(settings, "console");
+  if (!value) return std::nullopt;
+  if (*value == "series-s") return true;
+  if (*value == "series-x") return false;
+  return std::nullopt;
+}
+
+namespace {
+std::atomic<bool> g_console_from_command_line{false};
+std::mutex g_by_menu_mu;
+std::vector<std::string>& by_menu() {
+  static std::vector<std::string> v;
+  return v;
+}
+}  // namespace
+
+void console_from_command_line(bool given) noexcept {
+  g_console_from_command_line.store(given, std::memory_order_relaxed);
+}
+bool console_was_from_command_line() noexcept { return g_console_from_command_line.load(std::memory_order_relaxed); }
+
+void set_by_menu(std::string_view var) {
+  std::lock_guard lock(g_by_menu_mu);
+  by_menu().emplace_back(var);
+}
+bool was_set_by_menu(std::string_view var) {
+  std::lock_guard lock(g_by_menu_mu);
+  return std::find(by_menu().begin(), by_menu().end(), var) != by_menu().end();
+}
+
+std::optional<std::pair<u32, u32>> requested_resolution() {
   std::lock_guard lock(g_mu);
   if (!g_state) return std::nullopt;
   for (const Opt& o : g_state->opts) {
@@ -654,16 +710,64 @@ std::optional<std::pair<u32, u32>> output_size() {
   return std::nullopt;
 }
 
-void on_output(void (*f)(u32 width, u32 height)) {
-  void (*none)(u32, u32) = nullptr;
-  g_on_output.compare_exchange_strong(none, f, std::memory_order_acq_rel);
-}
-
 void hooked(const game::hooks::SettingsManager& manager, bool live) {
+  g_live.store(live, std::memory_order_relaxed);
   std::lock_guard lock(g_mu);
   if (!g_state) return;
   g_state->manager = &manager;
   g_state->live = live;
+}
+
+bool live() noexcept { return g_live.load(std::memory_order_relaxed); }
+
+void lod_scale_at(uptr at) noexcept { g_lod_scale_at.store(at, std::memory_order_relaxed); }
+
+namespace detail {
+
+std::pair<u32, u32> legacy_ui_size(std::optional<std::pair<u32, u32>> active_virtual) noexcept {
+  return active_virtual.value_or(std::pair<u32, u32>{3840, 2160});
+}
+
+std::optional<u32> lod_hold(u32 want, uptr at) noexcept {
+  if (want == 0 || at == 0) return std::nullopt;
+  // The global the table names, in the image at `at`: a f32, read and
+  // written here as the u32 the title's own store makes it.
+  volatile u32* const cell = reinterpret_cast<volatile u32*>(at);
+  const u32 was = *cell;
+  if (was == want) return std::nullopt;
+  *cell = want;
+  return was;
+}
+
+bool lod_say(std::atomic<u8>& said) noexcept {
+  const u8 n = said.load(std::memory_order_relaxed);
+  if (n >= 16) return false;
+  said.store(static_cast<u8>(n + 1), std::memory_order_relaxed);
+  return true;
+}
+
+void lod_want(std::optional<double> want) noexcept {
+  u32 bits = 0;
+  if (want) {
+    const f32 value = static_cast<f32>(*want);
+    std::memcpy(&bits, &value, 4);
+  }
+  g_lod_want.store(bits, std::memory_order_relaxed);
+}
+
+}  // namespace detail
+
+void lod_scale_once() {
+  const u32 want = g_lod_want.load(std::memory_order_relaxed);
+  const std::optional<u32> was = detail::lod_hold(want, g_lod_scale_at.load(std::memory_order_relaxed));
+  if (!was) return;
+  if (!detail::lod_say(g_lod_said)) return;
+  f32 asked = 0.0f;
+  f32 found = 0.0f;
+  std::memcpy(&asked, &want, 4);
+  std::memcpy(&found, &*was, 4);
+  LARP_LOG(Info, "hle", "settings: object detail distance put back (the title's LOD start-up stored another)",
+           log_arg("asked", static_cast<double>(asked)), log_arg("found", static_cast<double>(found)));
 }
 
 void applying(u8* block) {
@@ -674,9 +778,17 @@ void applying(u8* block) {
   s.applied = true;
   std::vector<std::string> put_in;
   for (Opt& o : s.opts) {
+    // As the release has it: the key by its name before the rename
+    // (`object_detail_distance` now), which no option carries any more, so
+    // nothing is asked of the hold.
+    if (o.def->key == std::string_view("lod_scale")) detail::lod_want(o.written());
     const std::optional<double> was = get(block, o.def->target);
     if (!was) continue;
     const std::optional<double> v = o.written();
+    // The cap the block takes (the AMD flavor's layer, settings.rs of the AMD line): the frame clock
+    // follows it, as 120 and 240 need a faster clock than the 60 Hz the title asks for.
+    if (g_layer.frame_setting_rate && o.def->key == std::string_view("frame_rate"))
+      g_layer.frame_setting_rate(as_u32(v.value_or(*was)));
     if (!v) {
       o.title = was;
       continue;
@@ -687,13 +799,15 @@ void applying(u8* block) {
     if (o.def->env == std::string_view("LARP_FRAME_RATE") && o.env && *was != *v)
       say("frame rate     the title's settings held a cap of {} frames a second: made {} (LARP_FRAME_RATE)", *was, *v);
   }
-  ui_layout(block, first);
   if (first)
     say("settings       the title's first settings apply: {}",
         put_in.empty() ? std::string("nothing of ours in it") : std::format("ours put in: {}", joined(put_in)));
 }
 
 void asking(uptr manager) {
+  // Before any return: a frame that hands nothing over still corrects the
+  // scale the title's LOD start-up or its subsystem init has replaced.
+  lod_scale_once();
   if (!g_queued.load(std::memory_order_acquire)) return;
   // Aligned as the title's own blocks; a copy the title only reads.
   alignas(16) u8 block[(BLOCK_SIZE + 15) / 16 * 16] = {};
@@ -740,10 +854,15 @@ void reset_for_test() {
     std::lock_guard lock(g_mu);
     g_state.reset();
   }
-  std::lock_guard lock(g_run_mu);
-  g_run_output = {0, 0};
   g_queued.store(false);
+  g_live.store(false);
+  g_lod_want.store(0);
+  g_lod_scale_at.store(0);
+  g_lod_said.store(0);
 }
 }  // namespace detail
+
+// The menu over the game, which works on the state above.
+#include "settings_menu.inc"
 
 }  // namespace larp::hle::settings

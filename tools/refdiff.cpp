@@ -99,6 +99,104 @@ static int xma_cases(u64 cases) {
   return 0;
 }
 
+// refdiff xma-stream <cases>: formats/xma.h on buffers of whole packets with
+// made headers and chains of frame lengths (packets without frames, the
+// 0x7fff sentinel, lengths shorter than their own field, skipped packets, cut
+// buffers), which random bytes hardly ever reach: read_frame_into and the
+// next-frame rule frame by frame, the decoder over the chain, and
+// Decoder::carry / resume in the middle of it (refdiff-rs src/xma_stream.rs).
+static int xma_stream_cases(u64 cases) {
+  Rng rng{0x0b0b};
+  const auto put15 = [](std::vector<u8>& data, usize at, usize v) {
+    for (usize k = 0; k < 15; ++k) {
+      const usize bit = at + k;
+      if (bit / 8 >= data.size()) return;
+      const u8 mask = static_cast<u8>(0x80u >> (bit % 8));
+      if ((v >> (14 - k)) & 1) data[bit / 8] |= mask;
+      else data[bit / 8] &= static_cast<u8>(~mask);
+    }
+  };
+  const auto fnv = [](std::span<const u8> b) {
+    u64 h = 0xcbf2'9ce4'8422'2325ull;
+    for (const u8 x : b) h = (h ^ x) * 0x100'0000'01b3ull;
+    return h;
+  };
+  for (u64 i = 0; i < cases; ++i) {
+    const usize channels = 1 + static_cast<usize>(rng.next() % 2);
+    const usize packets = 1 + static_cast<usize>(rng.next() % 4);
+    std::vector<u8> data(packets * 2048);
+    for (auto& b : data) b = static_cast<u8>(rng.next());
+    usize first0 = 0;
+    for (usize p = 0; p < packets; ++p) {
+      const u64 fa = rng.next() % 64;
+      const u64 frames_of[6] = {0, 0, 1, 2, 3, fa};
+      const u32 frames = static_cast<u32>(frames_of[rng.next() % 6]);
+      const u64 f1 = rng.next() % 200;
+      const u64 f2 = rng.next() % 2000;
+      const u64 f4 = rng.next() % 0x8000;
+      const u64 first_of[5] = {0, f1, f2, 0x7fff, f4};
+      const u32 first = static_cast<u32>(first_of[rng.next() % 5]);
+      const u64 sa = rng.next() % 256;
+      const u64 skip_of[6] = {0, 0, 0, 0, 1, sa};
+      const u32 skip = static_cast<u32>(skip_of[rng.next() % 6]);
+      const u32 h = frames << 26 | first << 11 | static_cast<u32>(rng.next() % 8) << 8 | skip;
+      for (usize k = 0; k < 4; ++k) data[p * 2048 + k] = static_cast<u8>(h >> (24 - 8 * k));
+      if (p == 0) first0 = first;
+    }
+    const usize start = 32 + first0;
+    usize at = start;
+    for (u64 n = rng.next() % 12; n > 0; --n) {
+      const u64 l0 = rng.next() % 700 + 16;
+      const u64 l1 = rng.next() % 700 + 16;
+      const u64 l2 = rng.next() % 3000 + 16;
+      const u64 l4 = rng.next() % 16;
+      const u64 l5 = rng.next() % 0x8000;
+      const u64 len_of[6] = {l0, l1, l2, 0x7fff, l4, l5};
+      const usize len = static_cast<usize>(len_of[rng.next() % 6]);
+      put15(data, at, len);
+      at += len;
+    }
+    if (rng.next() % 4 == 0) data.resize(static_cast<usize>(rng.next()) % (data.size() + 1));
+    const u64 turn = rng.next() % 6;
+    std::string line = std::format("{} ch{} p{} {}", i, channels, packets, data.size());
+    std::optional<xma::Decoder> d(std::in_place, channels, 48000u);
+    std::vector<i16> out;
+    std::vector<u8> buf;
+    std::optional<usize> pos = start;
+    for (u64 step = 0; step < 24 && pos; ++step) {
+      const auto meta = xma::read_frame_into(data, *pos, buf);
+      if (!meta) {
+        line += " -";
+        break;
+      }
+      line += std::format(" {}/{}/{}/{}:{:x}", meta->start, meta->bits,
+                          meta->next ? "Some(" + std::to_string(*meta->next) + ")" : std::string("None"), buf.size(),
+                          fnv(buf));
+      line += d->decode(buf, meta->bits, out) ? "+" : "!";
+      if (step == turn) {
+        const xma::Carry c = d->carry();
+        const bool took = d.emplace(channels, 48000u).resume(c);
+        line += took ? " R" : " r";
+        line += std::format("{}.{}", c.block_len[0], c.block_len[1]);
+      }
+      pos = meta->next;
+    }
+    // A carry that need not fit.
+    xma::Carry c = d->carry();
+    static constexpr u16 kLens[5] = {128, 256, 512, 0, 384};
+    c.block_len[0] = kLens[rng.next() % 5];
+    c.block_len[1] = kLens[rng.next() % 5];
+    if (rng.next() % 5 == 0) c.samples.pop_back();
+    xma::Decoder other(1 + static_cast<usize>(rng.next() % 2), 48000);
+    line += other.resume(c) ? " R" : " r";
+    other.flush(out);
+    d->flush(out);
+    const auto h = to_hex(blake3_128(std::span<const u8>(reinterpret_cast<const u8*>(out.data()), out.size() * 2)));
+    std::printf("%s n=%zu %.32s\n", line.c_str(), out.size(), h.data());
+  }
+  return 0;
+}
+
 static int sgd5_cases(const char* corpus_path, u64 cases) {
   std::vector<u8> corpus;
   {
@@ -1362,6 +1460,8 @@ static int ir_run(const char* path, u64 limit) {
     out += " | eog " + stripped([&] { return ir::with_gone(true, [&] { return ir::without_early_outs(p); }); });
     out += " | sk " + stripped([&] { return ir::without_skips(p, false); });
     out += " | skd " + stripped([&] { return ir::with_gone(true, [&] { return ir::without_skips(p, true); }); });
+    // (release 06c7b857: the deep form once more without the cautious half of the stall guard)
+    out += " | sko " + stripped([&] { return ir::without_stall_guard([&] { return ir::without_skips(p, true); }).first; });
     out += " | ways ";
     const auto ways = ir::ways(p);
     for (usize i = 0; i < ways.size(); ++i) {
@@ -1985,8 +2085,15 @@ static int resource_run(const char* path, u64 limit, bool full) {
 
 // tools/refdiff_emit.cpp: `refdiff emit bitcode|container|sampler <n>`, `refdiff emit validator`.
 int emit_run(int argc, char** argv);
+// tools/refdiff_gpu.cpp: `refdiff gpu-leaves <n>` and the later larp-gpu modes; -1 where the mode is not one of its.
+int gpu_run(int argc, char** argv);
+
+
+// tools/refdiff_lower.cpp: `refdiff translate`, `emit lower|io|analyses`, `translate-cache`; -1 where the mode is not one of its.
+int lower_run(int argc, char** argv);
 
 int main(int argc, char** argv) {
+  if (const int lower = lower_run(argc, argv); lower >= 0) return lower;
   if (argc >= 3 && std::strcmp(argv[1], "emit") == 0) return emit_run(argc, argv);
   if (argc >= 3 && std::strcmp(argv[1], "resource") == 0)
     return resource_run(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : ~0ull, argc > 4);
@@ -1999,6 +2106,7 @@ int main(int argc, char** argv) {
     return spill_run(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : ~0ull);
   if (argc >= 3 && std::strcmp(argv[1], "native") == 0) return native_run(std::strtoull(argv[2], nullptr, 10));
   if (argc >= 3 && std::strcmp(argv[1], "dxbc") == 0) return dxbc_run(std::strtoull(argv[2], nullptr, 10));
+  if (const int gpu = gpu_run(argc, argv); gpu >= 0) return gpu;
   if (argc >= 3 && std::strcmp(argv[1], "gfx10-text") == 0) return gfx10_text_run(std::strtoull(argv[2], nullptr, 10));
   if (argc >= 3 && std::strcmp(argv[1], "gfx10-fields") == 0) return gfx10_fields_run(std::strtoull(argv[2], nullptr, 10));
   if (argc >= 3 && std::strcmp(argv[1], "gfx10") == 0) return gfx10_cases_run(std::strtoull(argv[2], nullptr, 10));
@@ -2020,6 +2128,8 @@ int main(int argc, char** argv) {
   if (argc >= 4 && std::strcmp(argv[1], "sgd5") == 0)
     return sgd5_cases(argv[2], std::strtoull(argv[3], nullptr, 10));
   if (argc >= 2 && std::strcmp(argv[1], "prepare") == 0) return prepare_cases(argc, argv);
+  if (argc >= 2 && std::strcmp(argv[1], "xma-stream") == 0)
+    return xma_stream_cases(argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 2000);
   if (argc >= 2 && std::strcmp(argv[1], "xma") == 0)
     return xma_cases(argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 2000);
   if (argc < 2 || std::strcmp(argv[1], "bcpack") != 0) {

@@ -60,6 +60,8 @@ Result<uptr> place(uptr near_to, std::span<const u8> code) noexcept {
     LARP_LOG(Error, "callhook", "VirtualProtect(hook thunk) failed", LARP_KV(os));
     return err(Errc::Platform, static_cast<i32>(os));
   }
+  // The page now holds executable code: make the thunk visible to the CPU.
+  FlushInstructionCache(GetCurrentProcess(), page, code.size());
   return reinterpret_cast<uptr>(page);
 }
 

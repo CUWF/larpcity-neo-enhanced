@@ -26,12 +26,28 @@
 //  * Allocation failure: Rust aborts; here Errc::OutOfMemory (nothrow new).
 #include "larp/formats/bcpack.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <new>
 #include <utility>
+
+#include "larp/core/cpu.h"
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#define LARP_BCPACK_AVX2 1
+#if defined(_MSC_VER)
+#define LARP_AVX2_TARGET
+#else
+#define LARP_AVX2_TARGET __attribute__((target("avx2")))
+#endif
+#endif
 
 extern "C" const unsigned char larp_bcpack_tables[];
 extern "C" const larp::usize larp_bcpack_tables_size;
@@ -95,6 +111,17 @@ struct Tables {
   u8 bucket[kModels][256];
   // ceil(2^32 / freq): exact division for the offsets inside a bucket.
   u64 recip[kModels][kBuckets];
+#if defined(LARP_BCPACK_AVX2)
+  // The same for the lanes decoded together (run_lanes_avx2). Per model, start[1..9] less one with the
+  // sign bit flipped: sixteen slots are compared with them as signed 16-bit numbers.
+  u16 wide_start[kModels][8];
+  // By model * 16 + bucket: the start in the low half and the frequency in the high half, with bucket
+  // 0's as its one symbol needs them (start 1, frequency freq[0] - 1).
+  u32 wide_start_freq[kModels * 16];
+  // By model * 16 + bucket: the reciprocal's low 32 bits; 1 where the frequency is 1 (its reciprocal is
+  // 2^32; every other is 2^31 at most and above 65537), 0 for bucket 0.
+  u32 wide_recip[kModels * 16];
+#endif
   u8 rank1[256];
   u8 rank3a[64];
   u8 rank3c[256];
@@ -192,7 +219,14 @@ inline usize bucket_of(const Tables& t, u8 model, u32 slot) noexcept {
 }
 
 // One step: take the latched byte (header, length or payload) and
-// decode at most one symbol.
+// decode at most one symbol. Inlined into the schedule's loop, which calls
+// it for every lane of every round (a call each time cost about a tenth of
+// the decoding).
+#if defined(_MSC_VER)
+__forceinline
+#else
+[[gnu::always_inline]] inline
+#endif
 void lane_step(Lane& l, const Tables& t) noexcept {
   if (l.phase != 3) {
     if (!l.has_latch) return;
@@ -294,6 +328,8 @@ Result<void> run_lanes(const Tables& t, std::span<const u8> lane_widths, usize p
   u32 idle = 0;
   // Where symbol `pos` of lane 0 goes; lane j's is `per * j` further on.
   usize at = 0;
+  // How many symbols of the block at `pos` are left (counted down: no division per symbol).
+  usize left_in_block = per;
   while (pos < total) {
     u32 taken = 0;
     bool moved = false;
@@ -321,7 +357,12 @@ Result<void> run_lanes(const Tables& t, std::span<const u8> lane_widths, usize p
     }
     if (done == full) {
       ++pos;
-      at += (pos % per == 0) ? (stride - per + 1) : usize{1};
+      if (--left_in_block == 0) {
+        left_in_block = per;
+        at += stride - per + 1;
+      } else {
+        ++at;
+      }
       done = 0;
       moved = true;
     }
@@ -333,6 +374,323 @@ Result<void> run_lanes(const Tables& t, std::span<const u8> lane_widths, usize p
   }
   return {};
 }
+
+#if defined(LARP_BCPACK_AVX2)
+// ---------------------------------------------------------------------------
+// Lanes, all of them at once (AVX2).
+//
+// The schedule cannot be undone beforehand (whether a lane reads depends on
+// its state after its own step), but within a round the lanes do not depend
+// on each other, except for the order in which they take the round's bytes.
+// So a round is: every lane's step on two vectors of eight states, then the
+// bytes handed out lowest lane first. What a lane has (a latched byte, a
+// symbol to deliver, a need, a stall) is one bit per lane. It makes the
+// records run_lanes makes and fails where it fails (the tests decode random,
+// cut and damaged streams both ways). After upstream's pull request 1881.
+
+// For a mask of eight lanes: the place in a run of packed bytes of each lane
+// with its bit set (0x80, which pshufb turns into zero, for the others).
+constexpr std::array<u64, 256> kExpandShuffle = [] {
+  std::array<u64, 256> table{};
+  for (u32 m = 0; m < 256; ++m) {
+    u64 v = 0, index = 0;
+    for (u32 i = 0; i < 8; ++i) v |= (((m >> i) & 1) != 0 ? index++ : u64{0x80}) << (8 * i);
+    table[m] = v;
+  }
+  return table;
+}();
+// For a mask of eight lanes: 0xff in the byte of each lane with its bit set.
+constexpr std::array<u64, 256> kExpandBlend = [] {
+  std::array<u64, 256> table{};
+  for (u32 m = 0; m < 256; ++m)
+    for (u32 i = 0; i < 8; ++i)
+      if (((m >> i) & 1) != 0) table[m] |= u64{0xff} << (8 * i);
+  return table;
+}();
+
+// Sixteen bytes, 0xff for each lane in `mask`.
+LARP_AVX2_TARGET inline __m128i lane_bytes(u32 mask) noexcept {
+  return _mm_set_epi64x(static_cast<long long>(kExpandBlend[mask >> 8]),
+                        static_cast<long long>(kExpandBlend[mask & 0xff]));
+}
+
+// Two vectors of eight words, all ones for each lane in `mask`.
+struct LaneWords {
+  __m256i lo, hi;
+};
+LARP_AVX2_TARGET inline LaneWords lane_words(u32 mask) noexcept {
+  const __m128i b = lane_bytes(mask);
+  return {_mm256_cvtepi8_epi32(b), _mm256_cvtepi8_epi32(_mm_srli_si128(b, 8))};
+}
+
+// The symbol step of eight lanes: the new states and each symbol's place in its bucket.
+struct Stepped {
+  __m256i x, q;
+};
+LARP_AVX2_TARGET inline Stepped decode_eight(__m256i x, __m256i bucket, __m256i model_shl4, const Tables& t) noexcept {
+  const __m256i low16 = _mm256_set1_epi32(0xffff);
+  const __m256i index = _mm256_or_si256(model_shl4, bucket);
+  const __m256i sf = _mm256_i32gather_epi32(reinterpret_cast<const int*>(t.wide_start_freq), index, 4);
+  const __m256i rc = _mm256_i32gather_epi32(reinterpret_cast<const int*>(t.wide_recip), index, 4);
+  const __m256i slot = _mm256_and_si256(x, low16);
+  const __m256i start = _mm256_and_si256(sf, low16);
+  const __m256i freq = _mm256_srli_epi32(sf, 16);
+  const __m256i offset = _mm256_sub_epi32(slot, start);
+  // q = offset / freq, by the reciprocal (32 x 32 -> 64 on the even and the odd lanes); a frequency of 1,
+  // whose reciprocal does not fit, is marked by 1 and gives the offset itself.
+  const __m256i even = _mm256_srli_epi64(_mm256_mul_epu32(offset, rc), 32);
+  const __m256i odd = _mm256_mul_epu32(_mm256_srli_epi64(offset, 32), _mm256_srli_epi64(rc, 32));
+  const __m256i by_recip = _mm256_blend_epi32(even, odd, 0xAA);
+  const __m256i q = _mm256_blendv_epi8(by_recip, offset, _mm256_cmpeq_epi32(rc, _mm256_set1_epi32(1)));
+  // (x >> 16) * f + (offset - q * f), as ((x >> 16) - q) * f + offset: the same modulo 2^32.
+  const __m256i next =
+      _mm256_add_epi32(_mm256_mullo_epi32(_mm256_sub_epi32(_mm256_srli_epi32(x, 16), q), freq), offset);
+  return {next, q};
+}
+
+// The mask of the lanes whose word in (lo, hi) has its top bit set.
+LARP_AVX2_TARGET inline u32 lanes_of(__m256i lo, __m256i hi) noexcept {
+  return static_cast<u32>(_mm256_movemask_ps(_mm256_castsi256_ps(lo))) |
+         static_cast<u32>(_mm256_movemask_ps(_mm256_castsi256_ps(hi))) << 8;
+}
+
+LARP_AVX2_TARGET Result<void> run_lanes_avx2(const Tables& t, std::span<const u8> lane_widths, usize per,
+                                            usize blocks, std::span<const u8> src, u8* records) noexcept {
+  const usize n = lane_widths.size();  // 12 or 16
+  const usize stride = n * per;
+  const u32 active = (u32{1} << n) - 1u;
+
+  u8 phase[16] = {};
+  // Per lane, its model's bucket starts (less one, sign bit flipped) for the compare below.
+  alignas(32) u16 starts[8][16] = {};
+  u32 stalled = 0, need = active, has_latch = 0, has_out = 0, in_payload = 0, reset = 0, lng = 0;
+  __m256i x_lo = _mm256_setzero_si256(), x_hi = _mm256_setzero_si256();
+  __m256i left_lo = _mm256_setzero_si256(), left_hi = _mm256_setzero_si256();
+  __m256i model_lo = _mm256_setzero_si256(), model_hi = _mm256_setzero_si256();  // model << 4
+  __m128i latch = _mm_setzero_si128(), out = _mm_setzero_si128();
+  __m128i row = _mm_setzero_si128(), row_before = _mm_setzero_si128();
+
+  const __m256i zero = _mm256_setzero_si256();
+  const __m256i sign = _mm256_set1_epi32(static_cast<int>(0x8000'0000u));
+  const __m256i low_biased = _mm256_set1_epi32(static_cast<int>(kLow ^ 0x8000'0000u));
+  const __m256i low16 = _mm256_set1_epi32(0xffff);
+  const __m256i sign16 = _mm256_set1_epi16(static_cast<short>(0x8000u));
+  // The first symbol of each bucket: 0, then 2^(b-1).
+  const __m128i first_symbol = _mm_setr_epi8(0, 1, 2, 4, 8, 16, 32, 64, static_cast<char>(128), 0, 0, 0, 0, 0, 0, 0);
+
+  const usize total = blocks * per;
+  usize pos = 0;
+  usize at = 0;  // of the source
+  u32 done = 0;
+  u32 idle = 0;
+  while (pos < total) {
+    const u32 stepping = active & ~stalled;
+    const u32 payload = stepping & in_payload;
+
+    // Headers and lengths (seldom): a lane at a time.
+    if (u32 m = stepping & ~in_payload & has_latch; m != 0) {
+      alignas(32) u8 latch_of[16];
+      alignas(32) u32 left_of[16], model_of[16];
+      _mm_store_si128(reinterpret_cast<__m128i*>(latch_of), latch);
+      _mm256_store_si256(reinterpret_cast<__m256i*>(left_of), left_lo);
+      _mm256_store_si256(reinterpret_cast<__m256i*>(left_of + 8), left_hi);
+      _mm256_store_si256(reinterpret_cast<__m256i*>(model_of), model_lo);
+      _mm256_store_si256(reinterpret_cast<__m256i*>(model_of + 8), model_hi);
+      for (; m != 0; m &= m - 1) {
+        const usize j = static_cast<usize>(std::countr_zero(m));
+        const u32 bit = u32{1} << j;
+        const u32 b = latch_of[j];
+        has_latch &= ~bit;
+        need |= bit;
+        switch (phase[j]) {
+          case 0: {
+            const u32 group = static_cast<u32>(lane_widths[j]) - (b >> 6);
+            const usize model = static_cast<u8>(group * 16 + (b & 15u));
+            model_of[j] = static_cast<u32>(model) << 4;
+            for (usize k = 0; k < 8; ++k) starts[k][j] = t.wide_start[model][k];
+            reset = (b & 0x10u) != 0 ? reset | bit : reset & ~bit;
+            lng = (b & 0x20u) != 0 ? lng | bit : lng & ~bit;
+            left_of[j] = 0;
+            phase[j] = 1;
+            break;
+          }
+          case 1:
+            if ((lng & bit) != 0) {
+              left_of[j] = b;
+              phase[j] = 2;
+            } else {
+              left_of[j] = b + 1u;
+              phase[j] = 3;
+              in_payload |= bit;
+            }
+            break;
+          default:
+            left_of[j] = ((b << 8) | left_of[j]) + 257u;
+            phase[j] = 3;
+            in_payload |= bit;
+            break;
+        }
+      }
+      left_lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(left_of));
+      left_hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(left_of + 8));
+      model_lo = _mm256_load_si256(reinterpret_cast<const __m256i*>(model_of));
+      model_hi = _mm256_load_si256(reinterpret_cast<const __m256i*>(model_of + 8));
+    }
+
+    // The payload step of every lane that takes one.
+    if (payload != 0) {
+      // Below the bound with a byte latched: the byte goes into the state.
+      const u32 below = lanes_of(_mm256_cmpgt_epi32(low_biased, _mm256_xor_si256(x_lo, sign)),
+                                 _mm256_cmpgt_epi32(low_biased, _mm256_xor_si256(x_hi, sign)));
+      const u32 consume = payload & below & has_latch;
+      __m256i now_lo = x_lo, now_hi = x_hi;
+      if (consume != 0) {
+        const LaneWords c = lane_words(consume);
+        left_lo = _mm256_add_epi32(left_lo, c.lo);  // all ones: one less
+        left_hi = _mm256_add_epi32(left_hi, c.hi);
+        const __m256i with_lo = _mm256_or_si256(_mm256_slli_epi32(x_lo, 8), _mm256_cvtepu8_epi32(latch));
+        const __m256i with_hi =
+            _mm256_or_si256(_mm256_slli_epi32(x_hi, 8), _mm256_cvtepu8_epi32(_mm_srli_si128(latch, 8)));
+        now_lo = _mm256_blendv_epi8(x_lo, with_lo, c.lo);
+        now_hi = _mm256_blendv_epi8(x_hi, with_hi, c.hi);
+        has_latch &= ~consume;
+      }
+      const u32 left_zero = lanes_of(_mm256_cmpeq_epi32(left_lo, zero), _mm256_cmpeq_epi32(left_hi, zero));
+      const u32 above = lanes_of(_mm256_cmpgt_epi32(_mm256_xor_si256(now_lo, sign), low_biased),
+                                 _mm256_cmpgt_epi32(_mm256_xor_si256(now_hi, sign), low_biased));
+      const u32 decoding = payload & above;
+      const u32 carrying = payload & ~above & ~left_zero;  // the state as it is now, no symbol
+      const u32 ending = payload & ~above & left_zero;     // the fragment ends
+      need = (need & ~payload) | (payload & (~left_zero | ending) & ~has_latch);
+
+      if (decoding != 0) {
+        // Each lane's bucket: how many of its model's starts are at or below its slot.
+        const __m256i slots = _mm256_permute4x64_epi64(
+            _mm256_packus_epi32(_mm256_and_si256(now_lo, low16), _mm256_and_si256(now_hi, low16)), 0xD8);
+        const __m256i biased = _mm256_xor_si256(slots, sign16);
+        __m256i count = zero;
+        for (usize k = 0; k < 8; ++k)
+          count = _mm256_sub_epi16(
+              count, _mm256_cmpgt_epi16(biased, _mm256_load_si256(reinterpret_cast<const __m256i*>(starts[k]))));
+        const Stepped lo =
+            decode_eight(now_lo, _mm256_cvtepu16_epi32(_mm256_castsi256_si128(count)), model_lo, t);
+        const Stepped hi =
+            decode_eight(now_hi, _mm256_cvtepu16_epi32(_mm256_extracti128_si256(count, 1)), model_hi, t);
+        // The symbols: the bucket's first plus the place in it, a byte per lane.
+        const __m256i q16 = _mm256_permute4x64_epi64(_mm256_packus_epi32(lo.q, hi.q), 0xD8);
+        const __m128i q8 = _mm_packus_epi16(_mm256_castsi256_si128(q16), _mm256_extracti128_si256(q16, 1));
+        const __m128i b8 = _mm_packus_epi16(_mm256_castsi256_si128(count), _mm256_extracti128_si256(count, 1));
+        const __m128i symbols = _mm_add_epi8(_mm_shuffle_epi8(first_symbol, b8), q8);
+        if (decoding == active) {
+          out = symbols;
+          has_out = active;
+          x_lo = lo.x;
+          x_hi = hi.x;
+        } else {
+          out = _mm_blendv_epi8(out, symbols, lane_bytes(decoding));
+          has_out |= decoding;
+          if (carrying != 0) {
+            const LaneWords c = lane_words(carrying);
+            x_lo = _mm256_blendv_epi8(x_lo, now_lo, c.lo);
+            x_hi = _mm256_blendv_epi8(x_hi, now_hi, c.hi);
+          }
+          const LaneWords d = lane_words(decoding);
+          x_lo = _mm256_blendv_epi8(x_lo, lo.x, d.lo);
+          x_hi = _mm256_blendv_epi8(x_hi, hi.x, d.hi);
+        }
+      } else if (carrying != 0) {
+        const LaneWords c = lane_words(carrying);
+        x_lo = _mm256_blendv_epi8(x_lo, now_lo, c.lo);
+        x_hi = _mm256_blendv_epi8(x_hi, now_hi, c.hi);
+      }
+      if (ending != 0) {
+        // A byte read in this step does not reach the carried state.
+        if (const u32 cleared = ending & reset; cleared != 0) {
+          const LaneWords c = lane_words(cleared);
+          x_lo = _mm256_andnot_si256(c.lo, x_lo);
+          x_hi = _mm256_andnot_si256(c.hi, x_hi);
+        }
+        in_payload &= ~ending;
+        for (u32 m = ending; m != 0; m &= m - 1) phase[std::countr_zero(m)] = 0;
+      }
+    }
+
+    // The round's bytes: to the lowest lanes that ask, eight at most, and no more than are left.
+    const u32 waiting = has_out & done;
+    const u32 want = need & ~waiting;
+    const usize wants = static_cast<usize>(std::popcount(want));
+    const usize left = src.size() - at;
+    usize taken = wants;
+    u32 take = want, over = 0;
+    if (wants > kRoundBytes || wants > left) {
+      taken = std::min({wants, usize{kRoundBytes}, left});
+      take = 0;
+      u32 rest = want;
+      for (usize k = 0; k < taken; ++k) {
+        const u32 lowest = rest & (0u - rest);
+        take |= lowest;
+        rest ^= lowest;
+      }
+      if (taken == kRoundBytes && wants > kRoundBytes) over = want ^ take;
+    }
+    if (taken > 0) {
+      u64 raw = 0;
+      std::memcpy(&raw, src.data() + at, std::min<usize>(8, left));
+      const u32 lo_mask = take & 0xff, hi_mask = take >> 8;
+      const u32 lo_count = static_cast<u32>(std::popcount(lo_mask));
+      const u64 raw_hi = lo_count >= 8 ? 0 : raw >> (lo_count * 8);
+      const __m128i bytes = _mm_set_epi64x(static_cast<long long>(raw_hi), static_cast<long long>(raw));
+      const __m128i places =
+          _mm_set_epi64x(static_cast<long long>(kExpandShuffle[hi_mask] | 0x0808'0808'0808'0808ULL),
+                         static_cast<long long>(kExpandShuffle[lo_mask]));
+      latch = _mm_blendv_epi8(latch, _mm_shuffle_epi8(bytes, places), lane_bytes(take));
+      has_latch |= take;
+      at += taken;
+    }
+    stalled = waiting | over;
+
+    // Symbols go to the row; a row every lane has given goes to the records.
+    const u32 deliver = has_out & ~stalled;
+    if (deliver != 0) {
+      row = _mm_blendv_epi8(row, out, lane_bytes(deliver));
+      has_out &= ~deliver;
+      done |= deliver;
+      if (done == active) {
+        if (per == 1) {
+          // Twelve lanes, a symbol each: the block's twelve bytes.
+          u8* const to = records + pos * stride;
+          _mm_storel_epi64(reinterpret_cast<__m128i*>(to), row);
+          const u32 last = static_cast<u32>(_mm_extract_epi32(row, 2));
+          std::memcpy(to + 8, &last, 4);
+        } else if ((pos & 1) == 0) {
+          row_before = row;
+        } else {
+          // Two symbols a lane: lane j's are bytes 2j and 2j + 1 of the block's record.
+          u8* const to = records + (pos >> 1) * stride;
+          _mm_storeu_si128(reinterpret_cast<__m128i*>(to), _mm_unpacklo_epi8(row_before, row));
+          const __m128i rest = _mm_unpackhi_epi8(row_before, row);
+          if (n == 16) {
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(to + 16), rest);
+          } else {
+            _mm_storel_epi64(reinterpret_cast<__m128i*>(to + 16), rest);
+          }
+        }
+        ++pos;
+        done = 0;
+      }
+      idle = 0;
+    } else if (taken > 0) {
+      idle = 0;
+    } else if (++idle > 3) {
+      // Nothing read and nothing delivered for a few rounds: no lane can go on.
+      _mm256_zeroupper();
+      return err(Errc::Malformed);  // "the stream ends early or is corrupt"
+    }
+  }
+  _mm256_zeroupper();
+  return {};
+}
+#endif  // LARP_BCPACK_AVX2
 
 // ---------------------------------------------------------------------------
 // Blocks.
@@ -1059,12 +1417,36 @@ constexpr u8 kLanes5[12] = {3, 3, 7, 7, 5, 5, 5, 5, 5, 5, 5, 5};
 constexpr u8 kLanes6[16] = {3, 3, 7, 7, 7, 4, 4, 4, 5, 5, 5, 7, 7, 7, 7, 4};
 constexpr u8 kLanes7[16] = {3, 3, 7, 7, 7, 7, 7, 6, 6, 4, 5, 7, 7, 7, 7, 4};
 
+// The records of one decode() call, kept per thread.
+inline constexpr usize kMaxRetainedRecords = usize{8} << 20;
+struct Scratch {
+  std::unique_ptr<u8[]> bytes;
+  usize cap = 0;
+};
+// After a call: memory past the retained size is given back.
+struct ScratchTrim {
+  Scratch& s;
+  ~ScratchTrim() {
+    if (s.cap > kMaxRetainedRecords) {
+      s.bytes.reset();
+      s.cap = 0;
+    }
+  }
+};
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // Tables.
 
-Result<Tables*> parse(std::span<const u8> blob) noexcept {
+bool old_bc7_reading() noexcept {
+  const char* v = std::getenv("LARP_BCPACK_OLD_BC7");
+  return v != nullptr && v[0] == '1' && v[1] == 0;
+}
+
+Result<Tables*> parse(std::span<const u8> blob) noexcept { return parse_with(blob, old_bc7_reading()); }
+
+Result<Tables*> parse_with(std::span<const u8> blob, bool old_bc7) noexcept {
   if (blob.size() != kTablesSize) {
     return err(Errc::Malformed);  // "table file has the wrong size"
   }
@@ -1097,6 +1479,15 @@ Result<Tables*> parse(std::span<const u8> blob) noexcept {
       }
       t->bucket[m][window] = static_cast<u8>(count);
     }
+#if defined(LARP_BCPACK_AVX2)
+    for (usize k = 0; k < 8; ++k)
+      t->wide_start[m][k] = static_cast<u16>(static_cast<u16>(t->start[m][k + 1] - 1u) ^ 0x8000u);
+    t->wide_start_freq[m * 16] = 1u | ((t->freq[m][0] - 1u) << 16);
+    for (usize b = 1; b < used; ++b) {
+      t->wide_start_freq[m * 16 + b] = t->start[m][b] | (t->freq[m][b] << 16);
+      t->wide_recip[m * 16 + b] = t->freq[m][b] == 1 ? 1u : static_cast<u32>(t->recip[m][b]);
+    }
+#endif
   }
   r.bytes(t->rank1, sizeof t->rank1);
   r.bytes(t->rank3a, sizeof t->rank3a);
@@ -1126,10 +1517,19 @@ Result<Tables*> parse(std::span<const u8> blob) noexcept {
     }
     e.ix.bits[0] = r.get8();
     e.ix.bits[1] = r.get8();
-    // Unused: the widths again in all entries but the first.
-    (void)r.get16();
-    // Only 15 slots for set 1, which no entry uses (0 bits).
-    for (usize k = 0; k < 31; ++k) e.ix.ix[k / 16][k % 16] = static_cast<i16>(r.get16());
+    // The 32 index slots follow the widths. The first word holds the widths
+    // again in all entries but the first, yet the console's decoder (GDK
+    // BCPack.dll, compared byte for byte on the title's streams) takes it as
+    // pixel 0's index: read the old way, the stored indices land one pixel
+    // early and BC7 blocks built from the dictionary come out wrong. The last
+    // word spills into set 1, which no entry uses (0 bits).
+    if (old_bc7) {
+      // The reading before the fix: skip the word, 31 indices.
+      (void)r.get16();
+      for (usize k = 0; k < 31; ++k) e.ix.ix[k / 16][k % 16] = static_cast<i16>(r.get16());
+    } else {
+      for (usize k = 0; k < 32; ++k) e.ix.ix[k / 16][k % 16] = static_cast<i16>(r.get16());
+    }
   }
   LARP_ASSERT(r.p == blob.data() + blob.size());
   return t.release();
@@ -1149,6 +1549,15 @@ Result<const Tables*> builtin() noexcept {
 
 // ---------------------------------------------------------------------------
 // Decode.
+
+namespace {
+// 0: the lanes one at a time even where the processor has AVX2 (the tests compare the two).
+std::atomic<int> g_lanes{-1};
+}  // namespace
+
+namespace detail {
+void lanes_for_tests(int which) noexcept { g_lanes.store(which, std::memory_order_relaxed); }
+}  // namespace detail
 
 Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
                     const Tables& t) noexcept {
@@ -1196,14 +1605,32 @@ Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
   const usize stride = lane_widths.size() * per;
   // Rust aborts when the allocation is impossible; here an error.
   if (blocks > std::numeric_limits<usize>::max() / stride) return err(Errc::OutOfMemory);
-  const auto records = alloc_zeroed<u8>(blocks * stride);
-  if (!records) return err(Errc::OutOfMemory);
+  // The records' memory is kept per thread from one call to the next (the
+  // Rust's RECORDS), up to kMaxRetainedRecords.
+  thread_local Scratch scratch;
+  const usize need = blocks * stride;
+  if (scratch.cap < need) {
+    scratch.bytes.reset(new (std::nothrow) u8[need]);
+    scratch.cap = scratch.bytes ? need : 0;
+    if (!scratch.bytes) return err(Errc::OutOfMemory);
+  }
+  std::memset(scratch.bytes.get(), 0, need);
+  const ScratchTrim trim{scratch};
   // All lanes are decoded before any block is written: a lane failure
   // leaves dst untouched.
-  if (auto lanes_r = run_lanes(t, lane_widths, per, blocks, src, records.get()); !lanes_r) {
-    return std::unexpected(lanes_r.error());
-  }
-  const u8* rec = records.get();
+  bool wide = false;
+#if defined(LARP_BCPACK_AVX2)
+  static const bool avx2 = cpu::features().avx2;
+  wide = avx2 && g_lanes.load(std::memory_order_relaxed) != 0;
+#endif
+  const Result<void> lanes_r =
+#if defined(LARP_BCPACK_AVX2)
+      wide ? run_lanes_avx2(t, lane_widths, per, blocks, src, scratch.bytes.get()) :
+#endif
+           run_lanes(t, lane_widths, per, blocks, src, scratch.bytes.get());
+  (void)wide;
+  if (!lanes_r) return std::unexpected(lanes_r.error());
+  const u8* rec = scratch.bytes.get();
   u8* out = dst.data();
   switch (bc) {
     case 1:

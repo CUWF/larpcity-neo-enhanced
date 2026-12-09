@@ -14,6 +14,8 @@ namespace larp::shader::ir {
 
 namespace detail {
 thread_local bool gone = false;
+thread_local bool stall_guard_off = false;
+thread_local bool still_wide = false;
 namespace {
 thread_local bool failed = false;
 }
@@ -330,6 +332,13 @@ struct Move {
 // destination code, source code) in order.
 std::vector<Move> unspill(std::vector<Instruction>& list, const std::vector<usize>& leaders, bool wave64, u8 lanes,
                           u16 vgprs) {
+  // Scalar parking only ever matches v_writelane_b32 or v_readlane_b32: with
+  // neither, nothing is parked.
+  if (std::ranges::none_of(list, [](const Instruction& inst) {
+        const auto name = inst.name();
+        return name && (*name == "v_writelane_b32" || *name == "v_readlane_b32");
+      }))
+    return {};
   std::array<bool, 256> stores{}, other{};
   std::array<bool, 128> used{};
   std::vector<std::optional<Park>> parks;
@@ -1158,6 +1167,206 @@ std::optional<Program> without_skips(const Program& p, bool deep) {
     }
     return v;
   };
+  // Whether the region a skip of `b` to `target` leaves out holds a loop
+  // that does not end when EXEC is empty (the title's water tiles: without
+  // the skip the wave would spin there until the watchdog ends it).
+  const auto stalls = [&](usize b, usize target, usize first, const std::vector<bool>& inside) {
+    // Values known to be an empty lane mask, and SCC values known.
+    struct Facts {
+      std::set<Value> empty;
+      std::map<Value, bool> scc;
+      auto operator<=>(const Facts&) const = default;
+    };
+    struct State {
+      usize block;
+      usize from;
+      Facts facts;
+      auto operator<=>(const State&) const = default;
+    };
+    const auto exec = [](const std::pair<Reg, Value>& r) {
+      return r.first.is_s() && (r.first.n() == kExec || r.first.n() == kExec + 1);
+    };
+    const auto empty_mask = [](const Inst& inst, const Facts& facts, u8 low) {
+      bool any = false;
+      for (const auto& r : inst.reads) {
+        if (!(r.first.is_s() && (r.first.n() == low || r.first.n() == low + 1))) continue;
+        any = true;
+        if (!facts.empty.contains(r.second)) return false;
+      }
+      return any;
+    };
+    if (p.blocks[b].insts.empty()) return false;
+    const Inst& branch = p.blocks[b].insts.back();
+    Facts facts0;
+    for (const auto& r : branch.reads)
+      if (exec(r)) facts0.empty.insert(r.second);
+    if (facts0.empty.empty()) return false;
+    const auto set = [](Facts& facts, Value v, bool empty, std::optional<bool> scc) {
+      if (empty) facts.empty.insert(v);
+      else facts.empty.erase(v);
+      if (scc) facts.scc[v] = *scc;
+      else facts.scc.erase(v);
+    };
+    // One block for a wave with no lane: whether its exit is decided, and
+    // the states that follow inside the region.
+    const auto step = [&](State st) -> std::pair<bool, std::vector<State>> {
+      const usize x = st.block;
+      Facts facts = std::move(st.facts);
+      const Block& block = p.blocks[x];
+      const auto at_it = std::ranges::find(block.preds, st.from);
+      const std::optional<usize> at =
+          at_it == block.preds.end() ? std::nullopt : std::optional<usize>(static_cast<usize>(at_it - block.preds.begin()));
+      struct Merged {
+        Value v;
+        bool empty;
+        std::optional<bool> scc;
+      };
+      std::vector<Merged> merged;
+      merged.reserve(block.phis.size());
+      for (const auto& phi : block.phis) {
+        if (at && *at < phi.args.size()) {
+          const Value a = phi.args[*at];
+          const auto it = facts.scc.find(a);
+          merged.push_back({phi.value, facts.empty.contains(a),
+                            it == facts.scc.end() ? std::nullopt : std::optional<bool>(it->second)});
+        } else {
+          merged.push_back({phi.value, false, std::nullopt});
+        }
+      }
+      for (const auto& m : merged) set(facts, m.v, m.empty, m.scc);
+      for (const auto& inst : block.insts) {
+        const auto name = inst.name();
+        const bool none = empty_mask(inst, facts, kExec);
+        std::vector<bool> empty(inst.writes.size(), false);
+        std::optional<bool> scc;
+        if ((name == "s_mov_b32" || name == "s_mov_b64") && inst.reads.size() == inst.writes.size() &&
+            std::ranges::all_of(inst.reads, [](const auto& r) { return r.first.is_s(); }) &&
+            std::ranges::all_of(inst.writes, [](const auto& r) { return r.first.is_s(); })) {
+          for (usize i = 0; i < empty.size(); ++i) empty[i] = facts.empty.contains(inst.reads[i].second);
+        } else if (none && name.find("saveexec") != std::string_view::npos) {
+          const bool narrows = name.starts_with("s_and_saveexec") || name.starts_with("s_andn1_saveexec");
+          for (usize i = 0; i < empty.size(); ++i) {
+            const auto& w = inst.writes[i];
+            empty[i] = w.first.is_s() ? (exec(w) ? narrows : true) : false;
+          }
+          if (narrows) scc = false;
+        } else if (none && name.starts_with("v_cmp")) {
+          empty.assign(empty.size(), true);
+        }
+        for (usize i = 0; i < empty.size(); ++i) {
+          const auto& w = inst.writes[i];
+          set(facts, w.second, empty[i], w.first.is_scc() ? scc : std::nullopt);
+        }
+      }
+      std::vector<State> next;
+      const auto on = [&](usize t, Facts f) {
+        if (t != target && inside[t]) next.push_back(State{t, x, std::move(f)});
+      };
+      switch (block.exit.kind) {
+        case Exit::Jump:
+          on(block.exit.taken, std::move(facts));
+          return {true, std::move(next)};
+        case Exit::Branch: {
+          const usize taken = block.exit.taken;
+          const usize not_taken = block.exit.not_taken;
+          std::optional<usize> decided;
+          if (!block.insts.empty()) {
+            const Inst& last = block.insts.back();
+            const auto name = last.name();
+            if (name == "s_cbranch_execz") {
+              if (empty_mask(last, facts, kExec)) decided = taken;
+            } else if (name == "s_cbranch_execnz") {
+              if (empty_mask(last, facts, kExec)) decided = not_taken;
+            } else if (name == "s_cbranch_vccz") {
+              if (empty_mask(last, facts, kVcc)) decided = taken;
+            } else if (name == "s_cbranch_vccnz") {
+              if (empty_mask(last, facts, kVcc)) decided = not_taken;
+            } else if (name == "s_cbranch_scc0" || name == "s_cbranch_scc1") {
+              if (const auto v = last.read(Reg::scc())) {
+                if (const auto it = facts.scc.find(*v); it != facts.scc.end())
+                  decided = it->second == (name == "s_cbranch_scc1") ? taken : not_taken;
+              }
+            }
+          }
+          if (decided) {
+            on(*decided, std::move(facts));
+            return {true, std::move(next)};
+          }
+          on(taken, facts);
+          on(not_taken, std::move(facts));
+          return {false, std::move(next)};
+        }
+        default:
+          return {false, {}};
+      }
+    };
+    // A cycle every branch of which is decided for a wave with no lane.
+    const auto decided_cycle = [&](const State& from) {
+      std::set<State> seen;
+      std::vector<State> work{from};
+      u32 budget = 20'000;
+      while (!work.empty()) {
+        State start = std::move(work.back());
+        work.pop_back();
+        if (!seen.insert(start).second) continue;
+        std::vector<State> chain{start};
+        State at = std::move(start);
+        for (;;) {
+          budget -= 1;
+          if (budget == 0) return false;
+          auto [decided, next] = step(std::move(at));
+          if (!decided) {
+            for (auto& s : next) work.push_back(std::move(s));
+            break;
+          }
+          if (next.empty()) break;
+          State nx = std::move(next.front());
+          if (contains_v(chain, nx)) return true;
+          if (!seen.insert(nx).second) break;
+          chain.push_back(nx);
+          at = std::move(nx);
+        }
+      }
+      return false;
+    };
+    // Any cycle at all (or more states than the budget follows).
+    const auto any_cycle = [&](const State& from) {
+      std::set<State> visiting, finished;
+      std::vector<std::pair<bool, State>> work;
+      work.emplace_back(false, from);
+      u32 budget = 20'000;
+      while (!work.empty()) {
+        auto [leaving, state] = std::move(work.back());
+        work.pop_back();
+        if (leaving) {
+          visiting.erase(state);
+          finished.insert(std::move(state));
+          continue;
+        }
+        if (finished.contains(state)) continue;
+        if (budget == 0 || !visiting.insert(state).second) return true;
+        budget -= 1;
+        auto [decided, next] = step(state);
+        (void)decided;
+        work.emplace_back(true, std::move(state));
+        for (auto& s : next) work.emplace_back(false, std::move(s));
+      }
+      return false;
+    };
+    bool reads_lanes = false;
+    for (usize x = 0; x < n && !reads_lanes; ++x) {
+      if (!inside[x]) continue;
+      reads_lanes = std::ranges::any_of(p.blocks[x].insts, [](const Inst& i) {
+        return i.name().starts_with("v_readfirstlane") || i.name().starts_with("v_readlane");
+      });
+    }
+    const State start{first, b, std::move(facts0)};
+    // A loop that provably never ends for a wave with no lane is always
+    // guarded. The second test (a region that reads lanes and has any loop
+    // at all) is a cautious one that also holds for loops bounded by scalar
+    // counters, which end on any wave; it is left out under stall_guard_off.
+    return decided_cycle(start) || (!stall_guard_off() && reads_lanes && any_cycle(start));
+  };
   // Whether a skip of `b` to `target` is pure.
   const auto skipped = [&](usize b, usize target, usize first) {
     std::vector<bool> inside(n, false);
@@ -1188,6 +1397,7 @@ std::optional<Program> without_skips(const Program& p, bool deep) {
         if (inside[join.preds[i]] && !contains_v(before, root(phi.args[i]))) return false;
     }
     if (!deep && std::ranges::any_of(join.preds, [&](usize q) { return q != b && !inside[q]; })) return false;
+    if (stalls(b, target, first, inside)) return false;
     return true;
   };
   std::vector<usize> which;

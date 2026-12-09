@@ -16,6 +16,8 @@
 #include "larp/core/prof.h"
 #include "larp/gpu/device.h"
 #include "larp/gpu/fence.h"
+#include "larp/gpu/perf_flags.h"
+#include "larp/gpu/pix.h"
 #include "larp/gpu/query.h"
 
 namespace larp::gpu::queue {
@@ -23,10 +25,16 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// One PIX operation a waiting queue holds back.
+struct PixOp {
+  enum class What : u8 { SetMarker, BeginEvent, EndEvent } what = What::EndEvent;
+  std::string name;
+};
+
 // One thing a waiting queue holds back.
 struct Held {
   enum class What : u8 {
-    // The queue waits for the fence (its address) to reach the value.
+    // The queue waits for the fence to reach the value.
     Wait,
     // A list of the next submission waits for a memory value.
     Value,
@@ -38,14 +46,22 @@ struct Held {
     Run,
     // A signal of the queue's, due after what it holds before it.
     Signal,
+    // A PIX marker or event, in its place behind the waits and submissions held.
+    Pix,
   };
   What what;
-  uptr fence = 0;
+  // The fence of a wait or a signal: a reference of the queue's, so that the
+  // fence is there until the entry has run or the queue is freed, also once
+  // the title has let its own go.
+  fence::FenceRef fence{};
   u64 value = 0;
   ValueWait wait{};
   Taken taken{};
   std::array<u64, 2> behind{};
+  PixOp pix{};
 };
+
+std::atomic<u64> g_next_pix_owner{1};
 
 // The title reads the list type right after the header.
 struct Queue {
@@ -56,6 +72,21 @@ struct Queue {
   // reached, in order; it runs when the fence gets there.
   std::mutex mu;
   std::vector<Held> held;
+  // This title queue's number, by which the host queue it shares with others
+  // of its kind unwinds and reopens their event scopes when BeginEvent and
+  // EndEvent interleave and when a queue goes.
+  u64 pix_owner;
+  // Set once the host queue's stack of events holds a scope (or an overflow
+  // count) of this queue's.
+  std::atomic<bool> pix_active{false};
+
+  Queue(const object::Fn* table, const Desc& d)
+      : header(table), kind(d.kind), desc(d), pix_owner(g_next_pix_owner.fetch_add(1, std::memory_order_relaxed)) {}
+  Queue(const Queue&) = delete;
+  Queue& operator=(const Queue&) = delete;
+  // What the queue left open on its host queue is closed, where there is a
+  // host (the hook makes none).
+  ~Queue();
 };
 static_assert(offsetof(Queue, kind) == 0x10);
 
@@ -76,6 +107,10 @@ struct State {
   // for the card included. It also keeps a queue from being freed while a
   // pass reads it from its copy of `waiting` (release).
   std::mutex releasing;
+  // Set when a pass that need not run (release_held(false) of a queue call,
+  // the helper or the watcher) found `releasing` taken and came back without
+  // waiting; who holds it looks again after its pass.
+  std::atomic<bool> recheck{false};
   // Whether a queue stands at a wait for a memory value that is not met
   // (release_held says so each time it has looked), and the word for the
   // thread that watches such memory (watch_values).
@@ -115,9 +150,14 @@ bool host_late() {
   const auto f = hooks().host_late;
   return f != nullptr && f();
 }
-bool host_late_signal(uptr at, u64 value) {
+bool host_late_signal(This fence, u64 value) {
   const auto f = hooks().host_late_signal;
-  return f != nullptr && f(at, value);
+  return f != nullptr && f(fence, value);
+}
+
+Queue::~Queue() {
+  if (!pix_active.exchange(false, std::memory_order_acq_rel)) return;
+  if (const auto f = hooks().host_queue_pix_drop_owner) f(kind, pix_owner);
 }
 
 // framewaits::call: the title's call, timed until this goes.
@@ -355,12 +395,18 @@ u32 release(This self) {
   struct Both {
     std::unique_lock<std::mutex> one, waiting;
   };
-  return object::release_held<Queue>(self, [self] {
+  bool held_releasing = false;
+  const u32 count = object::release_held<Queue>(self, [self, &held_releasing] {
     State& s = state();
     Both both{releasing(Releaser::Queue), std::unique_lock(s.waiting_mu)};
+    held_releasing = true;
     std::erase(s.waiting, reinterpret_cast<uptr>(self));
     return both;
   });
+  // A pass that found `releasing` taken while this queue was being freed is
+  // made now.
+  if (held_releasing && state().recheck.load(std::memory_order_seq_cst)) release_held(false, Releaser::Queue);
+  return count;
 }
 
 // Runs the lists' host lists and waits for them. A queue that waits for a
@@ -400,13 +446,15 @@ Hresult signal(This self, This target, u64 value) {
   if (target == nullptr) return object::kInvalidArg;
   LARP_ZONE("the title's queue Signal");
   const Timed timed(Call::Signal);
-  const uptr at = reinterpret_cast<uptr>(target);
-  if (const auto f = hooks().framewaits_signalled) f(at, value);
+  if (const auto f = hooks().framewaits_signalled) f(reinterpret_cast<uptr>(target), value);
   // A queue that waits signals after what it holds.
-  if (hold(self, [&] { return Held{.what = Held::What::Signal, .fence = at, .value = value}; })) return object::kOk;
+  if (hold(self, [&] {
+        return Held{.what = Held::What::Signal, .fence = fence::FenceRef::retain(target), .value = value};
+      }))
+    return object::kOk;
   // Behind the submissions sent to the card and not waited for: the fence is
   // set when they are settled.
-  if (host_late_signal(at, value)) return object::kOk;
+  if (host_late_signal(target, value)) return object::kOk;
   return fence::signal(target, value);
 }
 
@@ -414,8 +462,79 @@ Hresult signal(This self, This target, u64 value) {
 // submissions are complete when they return, so it signals at once.
 Hresult signal2_x(This self, This target, u64 value, const u8*, const u8*) { return signal(self, target, value); }
 
-// Markers and events only matter to profilers.
-void marker(This) {}
+// ---- PIX markers and events ----
+
+PixOp pix_op_from(pix::DecodedMarker marker) {
+  switch (marker.kind) {
+    case pix::EventKind::SetMarker: return {PixOp::What::SetMarker, std::move(marker.name)};
+    case pix::EventKind::BeginEvent: return {PixOp::What::BeginEvent, std::move(marker.name)};
+    case pix::EventKind::EndEvent: break;
+  }
+  return {PixOp::What::EndEvent, {}};
+}
+
+// The operation on the queue's host queue, where there is a host.
+void emit_pix_op(Queue& q, const PixOp& op) {
+  if (!host_there()) return;
+  const QueueHooks& h = hooks();
+  switch (op.what) {
+    case PixOp::What::SetMarker:
+      if (h.host_queue_pix_set_marker != nullptr) h.host_queue_pix_set_marker(q.kind, op.name);
+      break;
+    case PixOp::What::BeginEvent:
+      if (h.host_queue_pix_begin_event != nullptr &&
+          pix::is_tracked(h.host_queue_pix_begin_event(q.kind, q.pix_owner, op.name)))
+        q.pix_active.store(true, std::memory_order_release);
+      break;
+    case PixOp::What::EndEvent:
+      if (q.pix_active.load(std::memory_order_acquire) && h.host_queue_pix_end_event != nullptr)
+        h.host_queue_pix_end_event(q.kind, q.pix_owner);
+      break;
+  }
+}
+
+// A decoded marker: logged; passed on to the host queue where markers are
+// forwarded, at once if the queue holds nothing, else in its place behind
+// what the queue holds.
+void apply_pix_marker(This self, pix::DecodedMarker marker) {
+  pix::log_marker("queue", marker);
+  if (!pix::forward_enabled() || self == nullptr) return;
+  Queue& q = queue_of(self);
+  PixOp op = pix_op_from(std::move(marker));
+  {
+    std::lock_guard held(q.mu);
+    if (!q.held.empty()) {
+      q.held.push_back(Held{.what = Held::What::Pix, .pix = std::move(op)});
+      return;
+    }
+  }
+  emit_pix_op(q, op);
+}
+
+// The caller passes `data` readable for `size` bytes (or null and 0).
+void set_marker(This self, u32 metadata, const void* data, u32 size) {
+  if (auto decoded = pix::decode_marker_ptr(pix::EventKind::SetMarker, metadata, data, size))
+    apply_pix_marker(self, std::move(*decoded));
+}
+
+void begin_event(This self, u32 metadata, const void* data, u32 size) {
+  if (auto decoded = pix::decode_marker_ptr(pix::EventKind::BeginEvent, metadata, data, size))
+    apply_pix_marker(self, std::move(*decoded));
+}
+
+void end_event(This self) {
+  if (pix::enabled()) apply_pix_marker(self, pix::DecodedMarker::end_event());
+}
+
+// The console's InsertGpuMarker(opcode, data, size), in newer queues.
+void insert_gpu_marker(This self, u8 opcode, const void* data, u32 size) {
+  if (auto decoded = pix::decode_gpu_marker_ptr(opcode, data, size)) apply_pix_marker(self, std::move(*decoded));
+}
+
+// The console's InsertTimingMarker(opcode), in newer queues.
+void insert_timing_marker(This, u8 opcode) {
+  if (pix::enabled()) pix::log_timing_marker("queue", opcode);
+}
 
 // From here on the queue runs nothing it is given until `fence` reaches
 // `value`: how the console orders work between queues (the title's compute
@@ -437,7 +556,8 @@ Hresult wait(This self, This target, u64 value) {
     {
       std::lock_guard held(that.mu);
       behind = !that.held.empty() || now < value;
-      if (behind) that.held.push_back(Held{.what = Held::What::Wait, .fence = reinterpret_cast<uptr>(target), .value = value});
+      if (behind)
+        that.held.push_back(Held{.what = Held::What::Wait, .fence = fence::FenceRef::retain(target), .value = value});
     }
     if (behind) {
       LARP_LOG_RATE(Debug, 8, 0xFFFF, "gpu", "queues: a queue waits for a fence not reached yet",
@@ -463,8 +583,31 @@ u64 system_timestamp() {
   return static_cast<u64>(count.QuadPart);
 }
 
-// Shows the planes' first resources in our window, the later planes laid
-// over the first (planes.rs).
+void release_held_at_present(bool late);
+
+// The colour space a plane in HDR10 has: PQ over BT.2020
+// (DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020).
+constexpr u32 kHdr10ColourSpace = 12;
+
+// The plane the others are laid over: the first in the HDR10 colour space
+// that has a resource, else the first plane.
+//
+// Under its HDR output mode with an interface plane of its own (which a
+// custom output size brings, through the legacy 4K interface flag), the title
+// gives the interface first (sRGB, 8 bits) and its scene second (HDR10, 10
+// bits), and the console's display lays the interface over the scene. Taken
+// as the base, the interface would set the swap chain's format (8 bits, so
+// HDR10 never on) and the opaque scene would cover it. Otherwise (SDR, where
+// the scene comes first, or a first plane in the HDR10 colour space) the
+// first plane stays the base.
+usize base_plane_of(std::span<const Plane> planes) noexcept {
+  for (usize i = 0; i < planes.size(); ++i)
+    if (planes[i].colour_space == kHdr10ColourSpace && planes[i].count > 0 && planes[i].resources != nullptr) return i;
+  return 0;
+}
+
+// Shows the planes' first resources in our window, the others laid over the
+// base plane (base_plane_of; planes.rs).
 //
 // shortcut: every plane whole over the whole window, whatever part and
 // placement its parameters give; the sources expected in the common state.
@@ -474,8 +617,9 @@ Hresult present(This, u32 planes, const Plane* plane_parameters, const u8*) {
   const QueueHooks& h = hooks();
   // The present is sent ahead too: what waits for a value a flight will
   // write runs behind that flight, and nothing is settled here; what a queue
-  // holds runs in its own order before anything is forced.
-  if (host_late()) release_held(false, Releaser::Present);
+  // holds runs in its own order before anything is forced. Both passes, the
+  // ordinary one and the forced one, are made with `releasing` taken once.
+  //
   // shortcut: what a queue still holds at a present runs now, whatever its
   // fence or memory value: a wait is not kept across frames.
   //
@@ -492,40 +636,28 @@ Hresult present(This, u32 planes, const Plane* plane_parameters, const u8*) {
   // holds, the wait passed unmet. A run's log shows when it happens: "a wait
   // for a memory value was not met at a present" (each wait passed so, the
   // first 16) and "a queue still held a submission at a present" (once).
-  release_held(true, Releaser::Present);
+  release_held_at_present(host_late());
   const u64 frame = g_frames.fetch_add(1, std::memory_order_relaxed) + 1;
-  const auto drawn_now = [&] { return h.draw_drawn != nullptr ? h.draw_drawn() : u64{0}; };
-  if (std::has_single_bit(frame)) {
-    const std::pair<u64, u64> counts = h.list_take_counts != nullptr ? h.list_take_counts() : std::pair<u64, u64>{};
-    static std::atomic<u64> last_drawn{0}, last_dispatched{0};
-    const auto since = [](std::atomic<u64>& last, u64 now) { return now - last.exchange(now, std::memory_order_relaxed); };
-    const u64 drawn = since(last_drawn, drawn_now());
-    const u64 dispatched = since(last_dispatched, h.draw_dispatched != nullptr ? h.draw_dispatched() : u64{0});
-    LARP_LOG_RATE(Debug, 1, 0, "gpu",
-                  "present: draws and dispatches since the last line, and those run on the host",
-                  log_arg("frame", frame), log_arg("draws", counts.first), log_arg("drawn", drawn),
-                  log_arg("dispatches", counts.second), log_arg("dispatched", dispatched));
-    if (frame >= 256) {
-      const std::pair<u64, u64> cache = h.shader_cache_counts != nullptr ? h.shader_cache_counts() : std::pair<u64, u64>{};
-      LARP_LOG_RATE(Debug, 1, 0, "gpu", "shaders: from the cache and translated so far", log_arg("hits", cache.first),
-                    log_arg("misses", cache.second));
-    }
-  }
-  {
-    const u64 drawn = drawn_now();
-    if (h.capture_frame_drew != nullptr) h.capture_frame_drew(frame, drawn);
-  }
+  // (The line of draws and dispatches at frames that are powers of two is
+  // the diagnostics build's.)
+  if (h.capture_frame_drew != nullptr) h.capture_frame_drew(frame, h.draw_drawn != nullptr ? h.draw_drawn() : u64{0});
   // The title passes `planes` plane descriptions; each lists `count` resources.
-  if (planes > 0 && plane_parameters != nullptr && plane_parameters->count > 0 &&
-      plane_parameters->resources != nullptr) {
-    const This resource = *plane_parameters->resources;
+  const std::span<const Plane> all =
+      planes > 0 && plane_parameters != nullptr ? std::span(plane_parameters, planes) : std::span<const Plane>();
+  const usize base = base_plane_of(all);
+  if (base != 0)
+    LARP_LOG_ONCE(Info, "gpu",
+                  "present: the plane in the HDR10 colour space is the base, the others are laid over it (said once)",
+                  log_arg("base", base), log_arg("planes", planes));
+  if (base < all.size() && all[base].count > 0 && all[base].resources != nullptr) {
+    const This resource = *all[base].resources;
     const HostTexture texture = h.resource_host_side != nullptr ? h.resource_host_side(resource) : HostTexture();
     if (texture != nullptr && host_there()) {
-      // The planes after the first, each by its first resource.
+      // The planes other than the base, in their order, each by its first resource.
       std::vector<HostTexture> over;
-      for (usize i = 1; i < planes; ++i) {
-        const Plane& plane = plane_parameters[i];
-        if (plane.count == 0 || plane.resources == nullptr) continue;
+      for (usize i = 0; i < all.size(); ++i) {
+        const Plane& plane = all[i];
+        if (i == base || plane.count == 0 || plane.resources == nullptr) continue;
         HostTexture copy = h.resource_host_copy != nullptr ? h.resource_host_copy(*plane.resources) : HostTexture();
         if (copy != nullptr) over.push_back(std::move(copy));
       }
@@ -540,6 +672,20 @@ Hresult present(This, u32 planes, const Plane* plane_parameters, const u8*) {
   return object::kOk;
 }
 
+// Suspend (0xb8 in newer queues): the title calls it on its way to being
+// suspended (its window closed). It got E_NOTIMPL from the missing slot,
+// logged as a warning on every exit. The submissions sent to the card are
+// settled so that the queue is idle, as a suspended one is; the arguments are
+// not read.
+Hresult suspend(This) {
+  if (const auto f = hooks().host_settle_for_suspend) f();
+  return object::kOk;
+}
+
+// Resume (0xc0 in newer queues): nothing was stopped by suspend, so the queue
+// takes work again at once.
+Hresult resume(This) { return object::kOk; }
+
 void desc(This self, Desc* out) {
   if (out != nullptr) *out = queue_of(self).desc;
 }
@@ -549,12 +695,13 @@ object::Fn fn(F f) {
   return reinterpret_cast<object::Fn>(f);
 }
 
-// Newer titles' queues have two more methods before Signal, which moved from
-// 0x70 to 0x80: every slot from 0x70 on is two later (taken here as starting
-// exactly at 0x70, the methods before it kept in place). Inferred from the
-// title's calls: Signal 0x80 `(fence, value)`, timestamp frequency 0x90,
-// suspend and resume 0xb8/0xc0, PresentX 0x100, the frame-token submission
-// 0x118 `(count, lists, token, flags)`.
+// Newer titles' queues have two more methods after SetMarker (11 / 0x58),
+// BeginEvent (12 / 0x60) and EndEvent (13 / 0x68) and before Signal: slot 14
+// (0x70) InsertGpuMarker and slot 15 (0x78) InsertTimingMarker, so every slot
+// from 0x70 on is two later (the methods before it kept in place). Inferred
+// from the title's calls: Signal 0x80 `(fence, value)`, timestamp frequency
+// 0x90, suspend and resume 0xb8/0xc0, PresentX 0x100, the frame-token
+// submission 0x118 `(count, lists, token, flags)`.
 constexpr usize newer_slot(usize slot) noexcept { return slot >= 14 ? slot + 2 : slot; }
 
 // The queue methods by their slot in older titles' queues (the 2020-era
@@ -569,12 +716,14 @@ std::array<object::Fn, 38> queue_table(bool newer) {
       {2, fn(&release)},
       {7, fn(&object::parent_device)},  // 0x38
       {10, fn(&execute)},               // 0x50
-      {11, fn(&marker)},                // 0x58 set marker
-      {12, fn(&marker)},                // 0x60 begin event
-      {13, fn(&marker)},                // 0x68 end event
+      {11, fn(&set_marker)},            // 0x58 set marker
+      {12, fn(&begin_event)},           // 0x60 begin event
+      {13, fn(&end_event)},             // 0x68 end event
       {14, fn(&signal)},                // 0x70
       {15, fn(&wait)},                  // 0x78
       {16, fn(&timestamp_frequency)},   // 0x80
+      {21, fn(&suspend)},               // 0xa8 (newer 0xb8)
+      {22, fn(&resume)},                // 0xb0 (newer 0xc0)
       {26, fn(&desc)},                  // 0xd0
       // 29 (0xe8) CopyPageMappingsBatchX: the title's streaming pager calls
       // it, and it does not run (pager.rs); a call is said by the slot's
@@ -584,6 +733,11 @@ std::array<object::Fn, 38> queue_table(bool newer) {
       {32, fn(&signal2_x)},             // 0x100
   };
   for (const auto& [slot, method] : methods) f[newer ? newer_slot(slot) : slot] = method;
+  // The methods only newer queues have (0x70, 0x78).
+  if (newer) {
+    f[14] = fn(&insert_gpu_marker);
+    f[15] = fn(&insert_timing_marker);
+  }
   return f;
 }
 
@@ -603,11 +757,9 @@ std::string quoted(const std::string& s) {
 }  // namespace
 
 bool ValueWait::holds_for(u64 v) const noexcept {
-  u64 ref = reference;
-  if (!wide) {
-    v &= 0xFFFF'FFFF;
-    ref &= 0xFFFF'FFFF;
-  }
+  // Only the word read is masked.
+  if (mask) v = u64{static_cast<u32>(v) & *mask};
+  const u64 ref = reference;
   switch (comparison) {
     case 1: return false;
     case 2: return v < ref;
@@ -630,7 +782,7 @@ bool read_into(const u8* from, std::span<u8> into) {
 }  // namespace
 
 bool ValueWait::met() const {
-  const usize bytes = wide ? 8 : 4;
+  const usize bytes = place().second;
   if (address == 0) return true;
   // The low `bytes` bytes; the rest stays zero.
   u8 raw[8] = {};
@@ -641,7 +793,7 @@ bool ValueWait::met() const {
 }
 
 std::optional<u64> ValueWait::now() const {
-  const usize bytes = wide ? 8 : 4;
+  const usize bytes = place().second;
   u8 raw[8] = {};
   if (address == 0 || !read_into(reinterpret_cast<const u8*>(static_cast<uptr>(address)), std::span(raw, bytes)))
     return std::nullopt;
@@ -651,8 +803,8 @@ std::optional<u64> ValueWait::now() const {
 }
 
 std::string ValueWait::text() const {
-  return std::format("ValueWait {{ address: {}, comparison: {}, reference: {}, wide: {} }}", address, comparison,
-                     reference, wide);
+  return std::format("ValueWait {{ address: {}, comparison: {}, reference: {}, mask: {} }}", address, comparison,
+                     reference, mask ? std::format("Some({})", *mask) : std::string("None"));
 }
 
 void set_queue_hooks(const QueueHooks& h) noexcept { g_hooks.store(new QueueHooks(h), std::memory_order_release); }
@@ -665,8 +817,7 @@ Hresult create(This, const Desc* desc_at, const Iid* iid, This* out) {
   const Desc d = *desc_at;
   LARP_LOG(Debug, "gpu", "queues: command queue made", log_arg("kind", d.kind), log_arg("priority", d.priority),
            log_arg("flags", d.flags), log_arg("nodes", d.nodes));
-  auto* const made =
-      new Queue{object::Object(device::newer() ? kNewerFunctions.data() : kFunctions.data()), d.kind, d, {}, {}};
+  auto* const made = new Queue(device::newer() ? kNewerFunctions.data() : kFunctions.data(), d);
   return object::hand_out(object::kQueue, made, iid, kQueueIids, out);
 }
 
@@ -680,14 +831,10 @@ Hresult create_x(This self, const DescX* desc_at, const Iid* iid, This* out) {
   return create(self, &d, iid, out);
 }
 
-void release_held(bool all, Releaser by) {
+namespace {
+// One pass over the waiting queues, with `releasing` held by the caller.
+void drain_held(bool all) {
   State& s = state();
-  {
-    std::lock_guard waiting(s.waiting_mu);
-    if (s.waiting.empty()) return;
-  }
-  LARP_ZONE("release_held");
-  const std::unique_lock one = releasing(by);
   // Whether a queue is left standing at a memory value: the last pass over
   // the queues says (it moves nothing).
   bool at_value = false;
@@ -711,7 +858,7 @@ void release_held(bool all, Releaser by) {
         {
           const Held& first = held.front();
           if (first.what == Held::What::Wait) {
-            if (!all && fence::value(reinterpret_cast<This>(first.fence)) < first.value) break;
+            if (!all && fence::value(first.fence.as_this()) < first.value) break;
           } else if (first.what == Held::What::Value) {
             met = value_met(first.wait);
             if (!met && !all) {
@@ -760,8 +907,9 @@ void release_held(bool all, Releaser by) {
           }
           // Behind what was sent to the card and not waited for, if anything was.
           case Held::What::Signal:
-            if (!host_late_signal(item.fence, item.value)) fence::set(reinterpret_cast<This>(item.fence), item.value);
+            if (!host_late_signal(item.fence.as_this(), item.value)) fence::set(item.fence.as_this(), item.value);
             break;
+          case Held::What::Pix: emit_pix_op(that, item.pix); break;
         }
         moved = true;
       }
@@ -773,6 +921,57 @@ void release_held(bool all, Releaser by) {
     if (!moved) break;
   }
   stands_at_value(at_value);
+}
+
+bool waiting_empty() {
+  State& s = state();
+  std::lock_guard waiting(s.waiting_mu);
+  return s.waiting.empty();
+}
+
+// At a present: the ordinary pass (when `late`) and then the forced one with
+// `releasing` taken once, so that a producer that is ready is always
+// submitted before a consumer is forced past a wait not met.
+void release_held_at_present(bool late) {
+  if (waiting_empty()) return;
+  LARP_ZONE("release_held");
+  State& s = state();
+  {
+    const std::unique_lock one = releasing(Releaser::Present);
+    s.recheck.store(false, std::memory_order_seq_cst);
+    if (late) drain_held(false);
+    drain_held(true);
+  }
+  if (perf_flags::opt_release_held() && s.recheck.load(std::memory_order_seq_cst))
+    release_held(false, Releaser::Present);
+}
+}  // namespace
+
+void release_held(bool all, Releaser by) {
+  if (waiting_empty()) return;
+  State& s = state();
+  const bool opt = perf_flags::opt_release_held();
+  LARP_ZONE("release_held");
+  // Only the passes that need not run (a queue call's, the helper's, the
+  // watcher's) come back where the lock is taken; a fence's signal stays
+  // synchronous, so that a fence set back quickly cannot hide a value it
+  // was signalled to in between, and so does a present.
+  std::unique_lock<std::mutex> one;
+  if (opt && !all && by != Releaser::Fence && by != Releaser::Present) {
+    s.recheck.store(true, std::memory_order_seq_cst);
+    one = std::unique_lock(s.releasing, std::try_to_lock);
+    if (!one.owns_lock()) return;
+  } else {
+    one = releasing(by);
+  }
+  for (;;) {
+    s.recheck.store(false, std::memory_order_seq_cst);
+    drain_held(all);
+    one.unlock();
+    if (!perf_flags::opt_release_held() || !s.recheck.load(std::memory_order_seq_cst)) break;
+    one = std::unique_lock(s.releasing, std::try_to_lock);
+    if (!one.owns_lock()) break;
+  }
 }
 
 std::array<u64, 5> release_waited() {
@@ -800,8 +999,8 @@ std::vector<std::string> held_report() {
       const Held& first = held.front();
       switch (first.what) {
         case Held::What::Wait:
-          stands = std::format("a wait for the fence {:#x} to reach {} (now {})", first.fence, first.value,
-                               fence::value(reinterpret_cast<This>(first.fence)));
+          stands = std::format("a wait for the fence {:#x} to reach {} (now {})", first.fence.addr(), first.value,
+                               fence::value(first.fence.as_this()));
           break;
         case Held::What::Value: {
           const std::optional<u64> now = first.wait.now();
@@ -811,11 +1010,18 @@ std::vector<std::string> held_report() {
         }
         case Held::What::Run: stands = std::format("a submission of {} lists", first.taken.order().size()); break;
         case Held::What::Signal:
-          stands = std::format("a signal of the fence {:#x} to {}", first.fence, first.value);
+          stands = std::format("a signal of the fence {:#x} to {}", first.fence.addr(), first.value);
+          break;
+        case Held::What::Pix:
+          switch (first.pix.what) {
+            case PixOp::What::SetMarker: stands = std::format("a PIX marker ({})", first.pix.name); break;
+            case PixOp::What::BeginEvent: stands = std::format("a PIX event ({})", first.pix.name); break;
+            case PixOp::What::EndEvent: stands = "a PIX event end"; break;
+          }
           break;
       }
     }
-    usize count[4] = {};
+    usize count[5] = {};
     std::string signals = "[";
     usize said = 0;
     for (const Held& h : held) {
@@ -823,7 +1029,7 @@ std::vector<std::string> held_report() {
       if (h.what != Held::What::Signal || said == 4) continue;
       if (said++ > 0) signals += ", ";
       signals += quoted(
-          std::format("{:#x} to {} (now {})", h.fence, h.value, fence::value(reinterpret_cast<This>(h.fence))));
+          std::format("{:#x} to {} (now {})", h.fence.addr(), h.value, fence::value(h.fence.as_this())));
     }
     signals += ']';
     lines.push_back(std::format(
@@ -877,6 +1083,8 @@ void on_present(void (*hook)()) {
 }
 
 u64 presented() noexcept { return g_frames.load(std::memory_order_relaxed); }
+
+usize base_plane(std::span<const Plane> planes) noexcept { return base_plane_of(planes); }
 
 void install() noexcept {
   fence::FenceHooks h = fence::fence_hooks();

@@ -84,18 +84,198 @@ struct Task {
   void run(bool canceled) const { callback(context, canceled); }
 };
 
+// A termination callback and its context.
+struct TermCallback {
+  void* context;
+  TerminatedCallback* callback;
+
+  void run() const { callback(context); }
+};
+
+struct QueueAccounting;
+
+// Tracks one executing termination callback so `XTaskQueueTerminate(wait)`
+// returns only after termination callbacks have finished.
+class RunningCallbackGuard {
+ public:
+  RunningCallbackGuard() noexcept = default;
+  explicit RunningCallbackGuard(std::shared_ptr<QueueAccounting> a) noexcept : accounting_(std::move(a)) {}
+  RunningCallbackGuard(RunningCallbackGuard&&) noexcept = default;
+  RunningCallbackGuard& operator=(RunningCallbackGuard&& o) noexcept {
+    if (this != &o) {
+      release();
+      accounting_ = std::move(o.accounting_);
+    }
+    return *this;
+  }
+  ~RunningCallbackGuard() { release(); }
+  void release();
+
+ private:
+  std::shared_ptr<QueueAccounting> accounting_;
+};
+
+// What becomes due when a queue's last outstanding work ends: its pending
+// termination callbacks, counted as running.
+struct ReadyCallbacks {
+  std::vector<TermCallback> callbacks;
+  RunningCallbackGuard guard;
+};
+
+// Per-queue termination and outstanding-work state, owned apart from `Queue`
+// and `Port` so that queued tasks never hold a reference back to their queue.
+struct QueueAccounting : std::enable_shared_from_this<QueueAccounting> {
+  std::atomic<bool> terminated{false};
+  // Under `lock`:
+  std::mutex lock;
+  bool term_terminated = false;
+  usize outstanding = 0;
+  std::vector<TermCallback> pending_callbacks;
+  usize running_callbacks = 0;
+  std::condition_variable term_cv;
+
+  [[nodiscard]] bool is_terminated() const noexcept { return terminated.load(std::memory_order_acquire); }
+
+  // Waits until `deadline`; true when the queue was terminated first.
+  bool wait_delay(std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock guard(lock);
+    while (!term_terminated) {
+      if (std::chrono::steady_clock::now() >= deadline) return false;
+      if (term_cv.wait_until(guard, deadline) == std::cv_status::timeout) return term_terminated;
+    }
+    return true;
+  }
+
+  // With `lock` held.
+  std::optional<ReadyCallbacks> take_ready_termination_callbacks() {
+    if (!term_terminated || outstanding != 0 || pending_callbacks.empty()) return std::nullopt;
+    ReadyCallbacks ready{std::move(pending_callbacks), RunningCallbackGuard(shared_from_this())};
+    pending_callbacks.clear();
+    ++running_callbacks;
+    return ready;
+  }
+
+  void dispatch_pending_termination_callbacks() {
+    std::optional<ReadyCallbacks> ready;
+    {
+      const std::lock_guard guard(lock);
+      ready = take_ready_termination_callbacks();
+    }
+    if (ready) spawn_termination_callbacks(std::move(*ready));
+  }
+
+  static void spawn_termination_callbacks(ReadyCallbacks ready) {
+    std::thread([ready = std::move(ready)]() mutable {
+      larp::thread::set_name("xasync: terminated callback");
+      placement::title_thread();
+      for (const TermCallback& callback : ready.callbacks) callback.run();
+      ready.guard.release();
+    }).detach();
+  }
+};
+
+void RunningCallbackGuard::release() {
+  const std::shared_ptr<QueueAccounting> accounting = std::move(accounting_);
+  accounting_.reset();
+  if (!accounting) return;
+  const std::lock_guard guard(accounting->lock);
+  if (--accounting->running_callbacks == 0) accounting->term_cv.notify_all();
+}
+
+// Tracks one outstanding piece of work belonging to a queue: taken while
+// checking that the queue is not terminated, and released only after the
+// callback has returned (or was refused before a port took it).
+class WorkGuard {
+ public:
+  WorkGuard() noexcept = default;
+  WorkGuard(WorkGuard&&) noexcept = default;
+  WorkGuard& operator=(WorkGuard&& o) noexcept {
+    if (this != &o) {
+      release();
+      accounting_ = std::move(o.accounting_);
+    }
+    return *this;
+  }
+  ~WorkGuard() { release(); }
+
+  static std::optional<WorkGuard> try_acquire(const std::shared_ptr<QueueAccounting>& accounting) {
+    const std::lock_guard guard(accounting->lock);
+    if (accounting->term_terminated) return std::nullopt;
+    ++accounting->outstanding;
+    WorkGuard work;
+    work.accounting_ = accounting;
+    return work;
+  }
+
+  void release() {
+    const std::shared_ptr<QueueAccounting> accounting = std::move(accounting_);
+    accounting_.reset();
+    if (!accounting) return;
+    std::optional<ReadyCallbacks> ready;
+    {
+      const std::lock_guard guard(accounting->lock);
+      if (--accounting->outstanding == 0) {
+        accounting->term_cv.notify_all();
+        ready = accounting->take_ready_termination_callbacks();
+      }
+    }
+    if (ready) QueueAccounting::spawn_termination_callbacks(std::move(*ready));
+  }
+
+  [[nodiscard]] const QueueAccounting* accounting() const noexcept { return accounting_.get(); }
+
+ private:
+  std::shared_ptr<QueueAccounting> accounting_;
+};
+
+// A task bound, through its accounting token, to the queue it was submitted
+// through.
+struct ScheduledTask {
+  Task task;
+  WorkGuard work;
+
+  [[nodiscard]] bool belongs_to(const QueueAccounting* accounting) const noexcept {
+    return work.accounting() == accounting;
+  }
+  [[nodiscard]] bool is_canceled() const noexcept { return work.accounting()->is_terminated(); }
+
+  // Runs the callback, then gives the work up.
+  void run(bool canceled) {
+    task.run(canceled);
+    work.release();
+  }
+};
+
+// Takes the tasks of one queue out of `deque`, keeping the others' order.
+std::vector<ScheduledTask> drain_queue_tasks(std::deque<ScheduledTask>& deque, const QueueAccounting* accounting) {
+  std::vector<ScheduledTask> removed;
+  const usize len = deque.size();
+  for (usize i = 0; i < len; ++i) {
+    ScheduledTask task = std::move(deque.front());
+    deque.pop_front();
+    if (task.belongs_to(accounting)) {
+      removed.push_back(std::move(task));
+    } else {
+      deque.push_back(std::move(task));
+    }
+  }
+  return removed;
+}
+
 // The thread pool behind thread-pool ports: idle workers are reused, and a
 // new one starts whenever more tasks wait than workers idle, so a callback
 // that blocks on another never starves it. Workers stay for reuse.
 struct Pool {
   std::mutex lock;
-  std::deque<Task> tasks;
+  std::deque<ScheduledTask> tasks;
   usize idle = 0;
   std::condition_variable ready;
 
-  void submit(Task task) {
+  // False (and `task` left with the caller) when its queue was terminated.
+  bool submit(ScheduledTask& task) {
     const std::lock_guard guard(lock);
-    tasks.push_back(task);
+    if (task.is_canceled()) return false;
+    tasks.push_back(std::move(task));
     if (tasks.size() > idle) {
       std::thread([this] {
         larp::thread::set_name("xasync: worker");
@@ -105,6 +285,12 @@ struct Pool {
     } else {
       ready.notify_one();
     }
+    return true;
+  }
+
+  std::vector<ScheduledTask> drain_for(const QueueAccounting* accounting) {
+    const std::lock_guard guard(lock);
+    return drain_queue_tasks(tasks, accounting);
   }
 
   void work() {
@@ -115,10 +301,10 @@ struct Pool {
         ready.wait(guard);
         --idle;
       }
-      const Task task = tasks.front();
+      ScheduledTask task = std::move(tasks.front());
       tasks.pop_front();
       guard.unlock();
-      task.run(false);
+      task.run(task.is_canceled());
       guard.lock();
     }
   }
@@ -134,7 +320,7 @@ struct Port {
   std::atomic<usize> refs{1};
   const Mode mode;
   std::mutex lock;
-  std::deque<Task> tasks;
+  std::deque<ScheduledTask> tasks;
   std::condition_variable ready;
 
   explicit Port(Mode m) : mode(m) {}
@@ -148,8 +334,8 @@ struct Port {
         larp::thread::set_name("xasync: serialized port");
         placement::title_thread();
         for (;;) {
-          if (const std::optional<Task> task = worker->take(1000, [] { return false; })) {
-            task->run(false);
+          if (std::optional<ScheduledTask> task = worker->take(1000, [] { return false; })) {
+            task->run(task->is_canceled());
           } else if (worker.count() == 1) {
             break;
           }
@@ -159,30 +345,45 @@ struct Port {
     return port;
   }
 
-  void submit(Task task) {
+  // False (and `task` left with the caller) when its queue was terminated.
+  bool submit(ScheduledTask& task) {
     switch (mode) {
       case Mode::Immediate:
+        if (task.is_canceled()) return false;
         task.run(false);
-        break;
+        return true;
       case Mode::ThreadPool:
-        pool().submit(task);
-        break;
+        return pool().submit(task);
       case Mode::Manual:
-      case Mode::Serialized: {
-        {
-          const std::lock_guard guard(lock);
-          tasks.push_back(task);
-        }
-        ready.notify_one();
+      case Mode::Serialized:
         break;
-      }
     }
+    {
+      const std::lock_guard guard(lock);
+      if (task.is_canceled()) return false;
+      tasks.push_back(std::move(task));
+    }
+    ready.notify_one();
+    return true;
+  }
+
+  std::vector<ScheduledTask> drain_for(const QueueAccounting* accounting) {
+    std::vector<ScheduledTask> removed;
+    {
+      const std::lock_guard guard(lock);
+      removed = drain_queue_tasks(tasks, accounting);
+    }
+    // Dispatches waiting on this queue end: nothing more will come. (Those
+    // of other queues on the port see theirs is open and wait on.) After
+    // the lock above, so none misses both flag and wake.
+    ready.notify_all();
+    return removed;
   }
 
   // The next queued task, waiting up to `timeout_ms`, or until `ended`
   // (checked whenever the port is woken) says no task will come.
   template <class Ended>
-  std::optional<Task> take(u32 timeout_ms, Ended ended) {
+  std::optional<ScheduledTask> take(u32 timeout_ms, Ended ended) {
     std::unique_lock guard(lock);
     const auto over = [&] { return !tasks.empty() || ended(); };
     if (timeout_ms == kInfinite) {
@@ -190,8 +391,9 @@ struct Port {
     } else {
       ready.wait_for(guard, std::chrono::milliseconds(timeout_ms), over);
     }
+    if (ended()) return std::nullopt;
     if (tasks.empty()) return std::nullopt;
-    const Task task = tasks.front();
+    std::optional<ScheduledTask> task(std::move(tasks.front()));
     tasks.pop_front();
     return task;
   }
@@ -210,7 +412,24 @@ struct Queue {
   Ref<Port> ports[2];
   std::mutex monitors_lock;
   std::vector<Monitor> monitors;
-  std::atomic<bool> terminated{false};
+  std::shared_ptr<QueueAccounting> accounting = std::make_shared<QueueAccounting>();
+
+  [[nodiscard]] bool is_terminated() const noexcept { return accounting->is_terminated(); }
+
+  // What is still queued for this queue, taken off its ports.
+  std::vector<ScheduledTask> drain_pending_tasks() {
+    std::vector<ScheduledTask> pending;
+    bool uses_pool = false;
+    const auto append = [&pending](std::vector<ScheduledTask> more) {
+      for (ScheduledTask& task : more) pending.push_back(std::move(task));
+    };
+    for (const Ref<Port>& port : ports) {
+      if (port->mode == Mode::ThreadPool) uses_pool = true;
+      append(port->drain_for(accounting.get()));
+    }
+    if (uses_pool) append(pool().drain_for(accounting.get()));
+    return pending;
+  }
 };
 
 namespace {
@@ -222,8 +441,10 @@ Ref<Queue> make_queue(Ref<Port> work, Ref<Port> completion) {
   return queue;
 }
 
-void deliver(const Ref<Queue>& queue, u32 port, Task task) {
-  queue->ports[port]->submit(task);
+// Delivers `task` unless the queue was terminated: false then, and `task`
+// is left with the caller.
+bool deliver(const Ref<Queue>& queue, u32 port, ScheduledTask& task) {
+  if (!queue->ports[port]->submit(task)) return false;
   // Copied out: a monitor may unregister itself.
   std::vector<Monitor> monitors;
   {
@@ -231,19 +452,27 @@ void deliver(const Ref<Queue>& queue, u32 port, Task task) {
     monitors = queue->monitors;
   }
   for (const Monitor& monitor : monitors) monitor.callback(monitor.context, queue.get(), port);
+  return true;
 }
 
 Hresult submit(const Ref<Queue>& queue, u32 port, u32 delay_ms, Task task) {
   if (port > kCompletion) return kInvalidArg;
-  if (queue->terminated.load(std::memory_order_acquire)) return kAbort;
+  std::optional<WorkGuard> work = WorkGuard::try_acquire(queue->accounting);
+  if (!work) return kAbort;
+  ScheduledTask scheduled{task, std::move(*work)};
   if (delay_ms == 0) {
-    deliver(queue, port, task);
+    // (Refused: the work is given up as `scheduled` goes.)
+    if (!deliver(queue, port, scheduled)) return kAbort;
   } else {
-    std::thread([queue, port, delay_ms, task] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay_ms);
+    std::thread([queue, port, deadline, scheduled = std::move(scheduled)]() mutable {
       // (It delivers: the title's monitor callbacks, and an immediate port's task.)
       placement::title_thread();
-      std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
-      deliver(queue, port, task);
+      if (queue->accounting->wait_delay(deadline)) {
+        scheduled.run(true);
+      } else if (!deliver(queue, port, scheduled)) {
+        scheduled.run(true);
+      }
     }).detach();
   }
   return kOk;
@@ -286,7 +515,10 @@ struct Call {
   Provider* provider = nullptr;
   void* context = nullptr;
   const void* identity = nullptr;
+  // Under `lock`: `completing` once a result was accepted (the first one
+  // wins), `done` once it is published.
   std::mutex lock;
+  bool completing = false;
   bool done = false;
   std::condition_variable finished;
 
@@ -325,19 +557,61 @@ Hresult status(AsyncBlock* block) noexcept {
   return static_cast<Hresult>(static_cast<u32>(status_word(block).load(std::memory_order_acquire)));
 }
 
-void release(AsyncBlock* block) {
-  // Unlocked before the provider runs: it may call back into us.
-  std::shared_ptr<Call> removed;
+void run_completion(void* context, bool) {
+  AsyncBlock* block = static_cast<AsyncBlock*>(context);
+  if (CompletionRoutine* routine = block->callback) routine(block);
+}
+
+void complete_call(const std::shared_ptr<Call>& call, AsyncBlock* block, Hresult result, usize required_size) {
+  if (result == kPending) return;
   {
-    Calls& all = calls();
-    const std::lock_guard guard(all.lock);
-    const auto it = all.map.find(block);
-    if (it != all.map.end()) {
-      removed = std::move(it->second);
-      all.map.erase(it);
-    }
+    const std::lock_guard state(call->lock);
+    if (call->completing) return;
+    call->completing = true;
   }
-  if (removed) removed->invoke(kOpCleanup, block, 0, nullptr);
+  // Read before publishing: once the status is set, the title may free the
+  // block. A block in flight is valid; its status stays pending until
+  // published below.
+  Queue* const handle = block->queue;
+  CompletionRoutine* const routine = block->callback;
+  const bool release_now = result < 0 || required_size == 0;
+  if (release_now) {
+    // Cleanup runs before the block leaves the calls and its status is
+    // published: neither lock is held meanwhile, the block stays valid, and
+    // a waiting XAsyncGetStatus keeps waiting until the result is published.
+    call->invoke(kOpCleanup, block, 0, nullptr);
+  }
+  {
+    // The calls stay locked across removal and the status store, so that no
+    // waiting XAsyncGetStatus misses the block among the calls while its
+    // status is still pending; removal comes first, so that a caller who
+    // sees the final status can use the block again at once.
+    Calls& all = calls();
+    const std::lock_guard calls_guard(all.lock);
+    const std::lock_guard state(call->lock);
+    if (release_now) {
+      const auto it = all.map.find(block);
+      if (it != all.map.end() && it->second == call) all.map.erase(it);
+    }
+    size_word(block).store(required_size, std::memory_order_release);
+    status_word(block).store(status_bits(result), std::memory_order_release);
+    call->done = true;
+    call->finished.notify_all();
+  }
+  if (routine != nullptr) {
+    const Task task{block, &run_completion};
+    const Ref<Queue> queue = open_queue(handle);
+    if (!queue || submit(queue, kCompletion, 0, task) != kOk) task.run(true);
+  }
+}
+
+// As XAsyncComplete, but only while `block` still carries the call with
+// `expected_context`: a worker that ends after its call was cancelled must
+// not complete a new call begun on the same block.
+void complete_with_context(AsyncBlock* block, const void* expected_context, Hresult result, usize required_size) {
+  const std::shared_ptr<Call> call = find_call(block);
+  if (!call || call->context != expected_context) return;
+  complete_call(call, block, result, required_size);
 }
 
 void scheduled_work(void* context, bool canceled) {
@@ -346,11 +620,6 @@ void scheduled_work(void* context, bool canceled) {
   if (!call) return;
   const Hresult hr = canceled ? kAbort : call->invoke(kOpDoWork, block, 0, nullptr);
   if (hr != kPending) XAsyncComplete(block, hr, 0);
-}
-
-void run_completion(void* context, bool) {
-  AsyncBlock* block = static_cast<AsyncBlock*>(context);
-  if (CompletionRoutine* routine = block->callback) routine(block);
 }
 
 }  // namespace
@@ -400,11 +669,10 @@ bool XTaskQueueDispatch(Queue* handle, u32 port, u32 timeout_ms) {
   if (!queue) return false;
   if (port > kCompletion) return false;
   Port* target = queue->ports[port].get();
-  if (target->mode != Mode::Manual) return false;
-  const std::optional<Task> task =
-      target->take(timeout_ms, [&] { return queue->terminated.load(std::memory_order_acquire); });
+  if (target->mode != Mode::Manual || queue->is_terminated()) return false;
+  std::optional<ScheduledTask> task = target->take(timeout_ms, [&] { return queue->is_terminated(); });
   if (!task) return false;
-  task->run(false);
+  task->run(task->is_canceled());
   return true;
 }
 
@@ -414,24 +682,53 @@ Hresult XTaskQueueSubmitDelayedCallback(Queue* handle, u32 port, u32 delay_ms, v
   return submit(queue, port, delay_ms, Task{context, callback});
 }
 
-Hresult XTaskQueueTerminate(Queue* handle, bool, void* context, TerminatedCallback* callback) {
+Hresult XTaskQueueTerminate(Queue* handle, bool wait, void* context, TerminatedCallback* callback) {
   const Ref<Queue> queue = open_queue(handle);
   if (!queue) return kInvalidArg;
-  queue->terminated.store(true, std::memory_order_release);
-  for (const Ref<Port>& port : queue->ports) {
-    std::vector<Task> pending;
-    {
-      const std::lock_guard guard(port->lock);
-      pending.assign(port->tasks.begin(), port->tasks.end());
-      port->tasks.clear();
+  std::optional<TermCallback> term_cb;
+  if (callback != nullptr) term_cb = TermCallback{context, callback};
+  const std::shared_ptr<QueueAccounting> accounting = queue->accounting;
+  {
+    const std::lock_guard guard(accounting->lock);
+    accounting->term_terminated = true;
+    accounting->terminated.store(true, std::memory_order_release);
+    if (!wait && term_cb) {
+      accounting->pending_callbacks.push_back(*term_cb);
+      term_cb.reset();
     }
-    // Dispatches waiting on this queue end: nothing more will come. (Those
-    // of other queues on the port see theirs is open and wait on.) After
-    // the lock above, so none misses both flag and wake.
-    port->ready.notify_all();
-    for (const Task& task : pending) task.run(true);
+    accounting->term_cv.notify_all();
   }
-  if (callback != nullptr) callback(context);
+  std::vector<ScheduledTask> pending = queue->drain_pending_tasks();
+  if (!wait) {
+    if (!pending.empty()) {
+      std::thread([pending = std::move(pending)]() mutable {
+        larp::thread::set_name("xasync: cancel pending");
+        placement::title_thread();
+        for (ScheduledTask& task : pending) task.run(true);
+      }).detach();
+    }
+    accounting->dispatch_pending_termination_callbacks();
+    return kOk;
+  }
+
+  for (ScheduledTask& task : pending) task.run(true);
+  accounting->dispatch_pending_termination_callbacks();
+  RunningCallbackGuard running;
+  {
+    std::unique_lock guard(accounting->lock);
+    accounting->term_cv.wait(guard, [&] {
+      return accounting->outstanding == 0 && accounting->running_callbacks == 0 &&
+             accounting->pending_callbacks.empty();
+    });
+    if (term_cb) {
+      ++accounting->running_callbacks;
+      running = RunningCallbackGuard(accounting);
+    }
+  }
+  if (term_cb) {
+    term_cb->run();
+    running.release();
+  }
   return kOk;
 }
 
@@ -474,9 +771,7 @@ void XTaskQueueSetCurrentProcessTaskQueue(Queue* handle) {
 
 Hresult XAsyncBegin(AsyncBlock* block, void* context, const void* identity, const char*, Provider* provider) {
   if (provider == nullptr) return kInvalidArg;
-  if (block == nullptr || find_call(block)) return kInvalidArg;
-  status_word(block).store(status_bits(kPending), std::memory_order_release);
-  size_word(block).store(0, std::memory_order_release);
+  if (block == nullptr) return kInvalidArg;
   const std::shared_ptr<Call> call = std::make_shared<Call>();
   call->provider = provider;
   call->context = context;
@@ -484,7 +779,10 @@ Hresult XAsyncBegin(AsyncBlock* block, void* context, const void* identity, cons
   {
     Calls& all = calls();
     const std::lock_guard guard(all.lock);
-    all.map.insert_or_assign(block, call);
+    if (all.map.contains(block)) return kInvalidArg;
+    status_word(block).store(status_bits(kPending), std::memory_order_release);
+    size_word(block).store(0, std::memory_order_release);
+    all.map.emplace(block, call);
   }
   // A failed begin fails the call, so the completion routine still runs.
   const Hresult hr = call->invoke(kOpBegin, block, 0, nullptr);
@@ -503,24 +801,7 @@ Hresult XAsyncSchedule(AsyncBlock* block, u32 delay_ms) {
 void XAsyncComplete(AsyncBlock* block, Hresult result, usize required_size) {
   const std::shared_ptr<Call> call = find_call(block);
   if (!call) return;
-  if (result == kPending) return;
-  std::unique_lock done(call->lock);
-  if (call->done) return;
-  // Read before publishing: once the status is set, the title may free the
-  // block. A block in flight is valid.
-  Queue* const handle = block->queue;
-  CompletionRoutine* const routine = block->callback;
-  if (result < 0 || required_size == 0) release(block);
-  size_word(block).store(required_size, std::memory_order_release);
-  status_word(block).store(status_bits(result), std::memory_order_release);
-  call->done = true;
-  call->finished.notify_all();
-  done.unlock();
-  if (routine != nullptr) {
-    const Task task{block, &run_completion};
-    const Ref<Queue> queue = open_queue(handle);
-    if (!queue || submit(queue, kCompletion, 0, task) != kOk) task.run(true);
-  }
+  complete_call(call, block, result, required_size);
 }
 
 Hresult XAsyncGetStatus(AsyncBlock* block, bool wait) {
@@ -545,8 +826,12 @@ Hresult XAsyncGetResultSize(AsyncBlock* block, usize* out) {
 
 void XAsyncCancel(AsyncBlock* block) {
   if (const std::shared_ptr<Call> call = find_call(block)) {
+    {
+      const std::lock_guard state(call->lock);
+      if (call->completing) return;
+    }
     call->invoke(kOpCancel, block, 0, nullptr);
-    XAsyncComplete(block, kAbort, 0);
+    complete_call(call, block, kAbort, 0);
   }
 }
 
@@ -558,13 +843,23 @@ Hresult XAsyncGetResult(AsyncBlock* block, const void* identity, usize buffer_si
     if (hr >= 0 && used != nullptr) *used = 0;
     return hr;
   }
-  const std::shared_ptr<Call> call = find_call(block);
-  if (!call) return kIllegalMethodCall;
-  if (call->identity != identity) return kInvalidArg;
-  if (buffer_size < size || buffer == nullptr) return kNotSufficientBuffer;
+  // Checked and removed in one step, so that two callers at once cannot run
+  // the provider's result and cleanup against each other; the call stays
+  // for the errors a caller can retry after.
+  std::shared_ptr<Call> call;
+  {
+    Calls& all = calls();
+    const std::lock_guard guard(all.lock);
+    const auto it = all.map.find(block);
+    if (it == all.map.end()) return kIllegalMethodCall;
+    if (it->second->identity != identity) return kInvalidArg;
+    if (buffer_size < size || buffer == nullptr) return kNotSufficientBuffer;
+    call = std::move(it->second);
+    all.map.erase(it);
+  }
   const Hresult got = call->invoke(kOpGetResult, block, buffer_size, buffer);
   if (used != nullptr) *used = size;
-  release(block);
+  call->invoke(kOpCleanup, block, 0, nullptr);
   return got;
 }
 
@@ -603,23 +898,30 @@ Hresult finished_provider(u32 op, const ProviderData* data) {
   return kOk;
 }
 
+// Counted: the call holds one reference until cleanup, the worker another,
+// so a call cancelled while its work runs does not free the state under it.
 struct PendingState {
+  std::atomic<usize> refs{1};
   std::mutex lock;
   std::function<AsyncData()> work;
   std::vector<u8> bytes;
+  std::atomic<bool> cleaned{false};
 };
 
 Hresult pending_provider(u32 op, const ProviderData* data) {
-  // The runtime passes valid provider data; the context is the boxed state
-  // until cleanup frees it.
+  // The runtime passes valid provider data; the context is the call's
+  // reference to the state until cleanup gives it up.
   PendingState* state = static_cast<PendingState*>(data->context);
   switch (op) {
-    case kOpCleanup:
-      // Boxed in pending_with(); nothing runs after cleanup.
-      delete state;
+    case kOpCleanup: {
+      // The call's reference from pending_with().
+      const Ref<PendingState> owned = Ref<PendingState>::adopt(state);
+      owned->cleaned.store(true, std::memory_order_release);
       break;
+    }
     case kOpBegin: {
-      // Cleanup waits for completion.
+      // The state lives while begin runs; the worker gets its own reference.
+      Ref<PendingState> worker_state = Ref<PendingState>::share(state);
       std::function<AsyncData()> work;
       {
         const std::lock_guard guard(state->lock);
@@ -627,22 +929,24 @@ Hresult pending_provider(u32 op, const ProviderData* data) {
         state->work = nullptr;
       }
       AsyncBlock* const block = data->block;
-      std::thread([block, state, work = std::move(work)] {
+      std::thread([block, worker_state = std::move(worker_state), work = std::move(work)] {
         larp::thread::set_name("xasync: asynchronous work");
         // (Its completion can run the title's callback on this thread.)
         placement::title_thread();
         AsyncData result = work ? work() : AsyncData(std::unexpected(kAbort));
+        if (worker_state->cleaned.load(std::memory_order_acquire)) return;
         Hresult hr = kOk;
         usize len = 0;
         if (result.has_value()) {
           len = result->size();
-          // The call is pending, so its state lives.
-          const std::lock_guard guard(state->lock);
-          state->bytes = std::move(*result);
+          const std::lock_guard guard(worker_state->lock);
+          worker_state->bytes = std::move(*result);
         } else {
           hr = result.error();
         }
-        XAsyncComplete(block, hr, len);
+        // The worker's reference lives across this, so the context cannot
+        // be that of a newer call on the same block.
+        complete_with_context(block, worker_state.get(), hr, len);
       }).detach();
       break;
     }
@@ -691,7 +995,7 @@ Hresult pending_with(AsyncBlock* block, const void* identity, std::function<Asyn
   const Hresult hr = XAsyncBegin(block, context, identity, nullptr, &pending_provider);
   if (hr < 0) {
     // Refused before the call existed; still ours.
-    delete context;
+    Ref<PendingState>::drop(context);
   }
   return hr;
 }

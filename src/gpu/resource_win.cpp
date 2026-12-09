@@ -14,6 +14,7 @@
 #include "larp/core/log.h"
 #include "larp/core/prof.h"
 #include "larp/gpu/layouts.h"
+#include "larp/gpu/residency.h"
 
 namespace larp::gpu::resource {
 namespace {
@@ -78,6 +79,37 @@ Words to_words(const ResourceDesc& d) noexcept {
   std::memcpy(w.data(), &d, sizeof d);
   return w;
 }
+static_assert(sizeof(ResourceDesc1) == sizeof(D3D12_RESOURCE_DESC1) &&
+              alignof(ResourceDesc1) == alignof(D3D12_RESOURCE_DESC1) &&
+              offsetof(ResourceDesc1, dimension) == offsetof(D3D12_RESOURCE_DESC1, Dimension) &&
+              offsetof(ResourceDesc1, alignment) == offsetof(D3D12_RESOURCE_DESC1, Alignment) &&
+              offsetof(ResourceDesc1, width) == offsetof(D3D12_RESOURCE_DESC1, Width) &&
+              offsetof(ResourceDesc1, height) == offsetof(D3D12_RESOURCE_DESC1, Height) &&
+              offsetof(ResourceDesc1, depth_or_array_size) == offsetof(D3D12_RESOURCE_DESC1, DepthOrArraySize) &&
+              offsetof(ResourceDesc1, mip_levels) == offsetof(D3D12_RESOURCE_DESC1, MipLevels) &&
+              offsetof(ResourceDesc1, format) == offsetof(D3D12_RESOURCE_DESC1, Format) &&
+              offsetof(ResourceDesc1, sample_count) == offsetof(D3D12_RESOURCE_DESC1, SampleDesc.Count) &&
+              offsetof(ResourceDesc1, sample_quality) == offsetof(D3D12_RESOURCE_DESC1, SampleDesc.Quality) &&
+              offsetof(ResourceDesc1, layout) == offsetof(D3D12_RESOURCE_DESC1, Layout) &&
+              offsetof(ResourceDesc1, flags) == offsetof(D3D12_RESOURCE_DESC1, Flags) &&
+              offsetof(ResourceDesc1, mip_region) == offsetof(D3D12_RESOURCE_DESC1, SamplerFeedbackMipRegion) &&
+              sizeof(ResourceDesc1::mip_region) == sizeof(D3D12_MIP_REGION));
+static_assert(sizeof(PlacedFootprint) == sizeof(D3D12_PLACED_SUBRESOURCE_FOOTPRINT) &&
+              offsetof(PlacedFootprint, row_pitch) == offsetof(D3D12_PLACED_SUBRESOURCE_FOOTPRINT, Footprint.RowPitch));
+
+// The description at `desc`, which need not be aligned.
+ResourceDesc1 read_desc1(const ResourceDesc1* desc) noexcept {
+  ResourceDesc1 d;
+  std::memcpy(&d, desc, sizeof d);
+  return d;
+}
+
+void warn_sampler_feedback(const ResourceDesc1& d) {
+  LARP_LOG(Warn, "gpu", "resource: sampler feedback resources are not supported", log_arg("format", d.format),
+           log_arg("width", d.width), log_arg("height", d.height), log_arg("mip_levels", d.mip_levels),
+           log_arg("flags", d.flags));
+}
+
 D3D12_RESOURCE_DESC plain_desc(const ResourceDesc& d) noexcept {
   D3D12_RESOURCE_DESC p;
   std::memcpy(&p, &d, sizeof p);
@@ -185,15 +217,19 @@ std::optional<Subresource> subresource(const ResourceDesc& desc, u32 index) noex
 constexpr PlacedFootprint kNoFootprint = {kMax, 0, 0, 0, 0, 0};
 
 // Resources placed one after another: the whole footprint, telling `each`
-// where every resource goes. Unknown sizes give the documented u64 max.
+// where every resource goes. Unknown sizes (and a description `desc_at` has
+// none for: an optional) give u64 max.
 template <class Desc, class Each>
 AllocationInfo place(u32 count, Desc&& desc_at, Each&& each) {
   AllocationInfo total{0, kKib64};
   for (u32 i = 0; i < count; ++i) {
-    const ResourceDesc& desc = desc_at(i);
-    const auto one = footprint(desc);
+    const std::optional<ResourceDesc> desc = desc_at(i);
+    std::optional<AllocationInfo> one;
+    if (desc) {
+      one = footprint(*desc);
+      if (!one) LARP_LOG(Warn, "gpu", "resource: no size for this resource", LARP_DESC_ARGS(*desc));
+    }
     if (!one) {
-      LARP_LOG(Warn, "gpu", "resource: no size for this resource", LARP_DESC_ARGS(desc));
       each(i, AllocationInfo1{kMax, 0, kMax});
       return {kMax, 0};
     }
@@ -366,14 +402,11 @@ struct Tables {
   std::map<u64, std::vector<usize>> addressed;
   std::mutex placed_mu;
   std::map<std::pair<u64, Words>, usize> placed;
-  std::mutex raw_mu;
-  std::set<std::pair<u64, Words>> placed_raw;
 };
 Tables& tables() {
   static Tables* const t = new Tables;
   return *t;
 }
-std::atomic<u64> g_placed_twins{0};
 
 // The resources of the placed textures at `address`, every description.
 std::vector<usize> placed_at(u64 address) {
@@ -620,7 +653,11 @@ std::optional<HostMade> host_texture(const ResourceDesc& desc, u32 state, const 
     return std::nullopt;
   }
   // (One placed in the alias pool's heap is counted with the heap.)
-  if (!pooled) hostmem_committed(made.p);
+  if (!pooled) {
+    hostmem_committed(made.p);
+    if (const auto priority = residency::for_texture_flags(d.flags))
+      residency::set_resource(g_hooks.host_device(), made.p, *priority);
+  }
   name(made.p, !casts.empty());
   note_texture(what, made.p);
   return HostMade{std::move(made), std::move(casts)};
@@ -679,17 +716,22 @@ std::shared_ptr<Twin> twin_texture(const ResourceDesc& desc, ID3D12Resource* dep
     return nullptr;
   }
   hostmem_committed(texture.p);
+  residency::set_resource(device, texture.p, residency::Priority::Critical);
   host_name(texture.p, [&] { return std::format("depth twin {}x{} f{}", d.width, d.height, d.format); });
   note_texture("depth twin", texture.p);
   // The buffer a stencil plane and its twin are copied through: as big as
   // the plane's mips and slices laid out for a copy (they follow the depth
   // plane's in the texture's subresources).
   Com<ID3D12Resource> through;
+  std::vector<PlacedFootprint> through_rows;
   if (stencil) {
     const D3D12_RESOURCE_DESC of = depth->GetDesc();
     const u32 planes = u32{of.MipLevels} * u32{of.DepthOrArraySize};
+    through_rows.assign(planes, PlacedFootprint{});
     u64 bytes = 0;
-    device->GetCopyableFootprints(&of, planes, planes, 0, nullptr, nullptr, nullptr, &bytes);
+    device->GetCopyableFootprints(&of, planes, planes, 0,
+                                  reinterpret_cast<D3D12_PLACED_SUBRESOURCE_FOOTPRINT*>(through_rows.data()), nullptr,
+                                  nullptr, &bytes);
     through.p = g_hooks.host_uav_buffer != nullptr ? g_hooks.host_uav_buffer(bytes) : nullptr;
     if (through.p == nullptr) {
       g_twins[1].fetch_add(1, std::memory_order_relaxed);
@@ -705,6 +747,7 @@ std::shared_ptr<Twin> twin_texture(const ResourceDesc& desc, ID3D12Resource* dep
     Com<ID3D12Resource> p = create("the depth plane's twin");
     if (p.p != nullptr) {
       hostmem_committed(p.p);
+      residency::set_resource(device, p.p, residency::Priority::Critical);
       host_name(p.p, [&] { return std::format("depth plane twin {}x{} f{}", d.width, d.height, d.format); });
       plane = Maker::own(p.take(), kUnorderedAccess);
     }
@@ -713,6 +756,7 @@ std::shared_ptr<Twin> twin_texture(const ResourceDesc& desc, ID3D12Resource* dep
   auto twin = std::make_shared<Twin>();
   twin->colour = Maker::own(texture.take(), kUnorderedAccess);
   twin->through = through.take();
+  twin->through_rows = std::move(through_rows);
   twin->plane = std::move(plane);
   return twin;
 }
@@ -888,9 +932,10 @@ Hresult committed(const HeapProperties* heap, u32 heap_flags, const ResourceDesc
 // no sweep takes it), and its GPU address is the handle. The handle's
 // texture is the layer's own (HostTexture::rest): the title's barriers of
 // the object are not passed to it.
-Hresult at_handle(u64 handle, const ResourceDesc& desc, u32 layout, const void* clear, const Iid* iid, This* out) {
+Hresult at_handle(u64 handle, const ResourceDesc& desc, const Words& words, u32 layout, const void* clear,
+                  const Iid* iid, This* out) {
   const AtHandle asked =
-      g_hooks.mips_object_asked != nullptr ? g_hooks.mips_object_asked(handle, to_words(desc), layout) : AtHandle{};
+      g_hooks.mips_object_asked != nullptr ? g_hooks.mips_object_asked(handle, words, layout) : AtHandle{};
   if (asked.kind == AtHandle::Refused) return object::kOutOfMemory;
   if (asked.kind == AtHandle::Mip || asked.texture == nullptr) {
     if (out != nullptr) *out = nullptr;
@@ -1232,7 +1277,7 @@ void copyable_footprints(This, const ResourceDesc* desc, u32 first, u32 count, u
 AllocationInfo* allocation_info(AllocationInfo* out, This, u32, u32 count, const ResourceDesc* descs) {
   // The title passes `count` descriptions; the caller passes room for the value.
   *out = place(
-      descs == nullptr ? 0 : count, [&](u32 i) -> const ResourceDesc& { return descs[i]; },
+      descs == nullptr ? 0 : count, [&](u32 i) -> std::optional<ResourceDesc> { return descs[i]; },
       [](u32, const AllocationInfo1&) {});
   return out;
 }
@@ -1240,7 +1285,16 @@ AllocationInfo* allocation_info(AllocationInfo* out, This, u32, u32 count, const
 AllocationInfo* allocation_info2(AllocationInfo* out, This, u32, u32 count, const ResourceDesc1* descs,
                                  AllocationInfo1* each) {
   *out = place(
-      descs == nullptr ? 0 : count, [&](u32 i) -> const ResourceDesc& { return descs[i].desc; },
+      descs == nullptr ? 0 : count,
+      [&](u32 i) -> std::optional<ResourceDesc> {
+        // The title passes `count` descriptions of 64 bytes, one after another.
+        const ResourceDesc1 desc1 = read_desc1(descs + i);
+        if (desc1.is_sampler_feedback()) {
+          warn_sampler_feedback(desc1);
+          return std::nullopt;
+        }
+        return desc1.as_desc();
+      },
       [&](u32 i, const AllocationInfo1& info) {
         // The title passes room for `count` entries.
         if (each != nullptr) each[i] = info;
@@ -1423,9 +1477,21 @@ Hresult create_committed(This, const HeapProperties* heap, u32 heap_flags, const
 // Inferred from the title's calls (its back buffers, heap flag "allow
 // display"). The castable formats are kept for the host copy
 // (`formatviews`; the title's calls read pass none: counted, the first said).
-Hresult create_committed3(This, const HeapProperties* heap, u32 heap_flags, const ResourceDesc* desc, u32 layout,
+Hresult create_committed3(This, const HeapProperties* heap, u32 heap_flags, const ResourceDesc1* pdesc, u32 layout,
                           const void* clear, This, u32 castable_count, const u32* castable, const Iid* iid,
                           This* out) {
+  std::optional<ResourceDesc> plain;
+  if (pdesc != nullptr) {
+    // The title passes 64 readable bytes, a D3D12_RESOURCE_DESC1.
+    const ResourceDesc1 desc1 = read_desc1(pdesc);
+    if (desc1.is_sampler_feedback()) {
+      warn_sampler_feedback(desc1);
+      if (out != nullptr) *out = nullptr;
+      return object::kNotImpl;
+    }
+    plain = desc1.as_desc();
+  }
+  const ResourceDesc* const desc = plain ? &*plain : nullptr;
   const std::span<const u32> casts =
       (castable_count == 0 || castable == nullptr) ? std::span<const u32>() : std::span(castable, castable_count);
   if (!casts.empty()) {
@@ -1438,18 +1504,27 @@ Hresult create_committed3(This, const HeapProperties* heap, u32 heap_flags, cons
   return committed(heap, heap_flags, desc, layout, clear, casts, iid, out);
 }
 
-Hresult create_at_address(This device, u64 address, const ResourceDesc* pdesc, u32 layout, const void* clear,
+Hresult create_at_address(This device, u64 address, const ResourceDesc1* pdesc, u32 layout, const void* clear,
                           const Iid* iid, This* out) {
   if (pdesc == nullptr) return object::kInvalidArg;
-  const ResourceDesc desc = *pdesc;
+  // The title passes 64 readable bytes, a D3D12_RESOURCE_DESC1.
+  const ResourceDesc1 desc1 = read_desc1(pdesc);
+  if (desc1.is_sampler_feedback()) {
+    warn_sampler_feedback(desc1);
+    if (out != nullptr) *out = nullptr;
+    return object::kNotImpl;
+  }
+  // The words are read from the caller's bytes, its padding left out.
+  const Words words = detail::desc1_words(pdesc);
+  const ResourceDesc desc = desc1.as_desc();
   if (address == 0) return object::kInvalidArg;
-  if ((address & kHandleBit) != 0) return at_handle(address, desc, layout, clear, iid, out);
+  if ((address & kHandleBit) != 0) return at_handle(address, desc, words, layout, clear, iid, out);
   // A texture object of the title's in the streaming arena: in a resource's
   // chunk, where a loaded texture's object is at its handle, it is counted
   // (`mips::arena_texture`).
   if (device != nullptr && desc.dimension != kBuffer && g_hooks.pager_in_arena != nullptr &&
       g_hooks.pager_in_arena(static_cast<usize>(address), 1) && g_hooks.mips_arena_texture != nullptr)
-    g_hooks.mips_arena_texture(address, false, to_words(desc));
+    g_hooks.mips_arena_texture(address, false, words);
   LARP_LOG(Trace, "gpu", "resource: resource at an address", log_arg("address", address),
            log_arg("dimension", desc.dimension), log_arg("width", desc.width), log_arg("layout", layout));
   const Hresult made = hand_out_resource(desc, kDefaultHeap, 0, Backing::at_address(reinterpret_cast<u8*>(address)),
@@ -1723,27 +1798,18 @@ std::optional<ObjectAt> object_at(u64 address) {
   return std::nullopt;
 }
 
-This texture_at(u64 address, const Words& raw) {
-  const Words desc = placed_desc_key(raw);
+namespace {
+// texture_at from the table every thread shares (`desc` is a key:
+// placed_desc_key's).
+This texture_at_table(u64 address, const Words& desc) {
   Tables& t = tables();
   std::lock_guard lock(t.placed_mu);
-  // How many resources the filler alone would have added (a count for the
-  // log: placed_filler_twins).
-  if (raw != desc) {
-    std::lock_guard raw_lock(t.raw_mu);
-    if (t.placed_raw.insert({address, raw}).second) {
-      usize others = 0;
-      for (auto it = t.placed_raw.lower_bound({address, Words{}});
-           it != t.placed_raw.end() && it->first == address; ++it)
-        if (placed_desc_key(it->second) == desc) ++others;
-      if (others > 1) g_placed_twins.fetch_add(1, std::memory_order_relaxed);
-    }
-  }
   if (const auto it = t.placed.find({address, desc}); it != t.placed.end()) return as_this(it->second);
   const ResourceDesc d = from_words(desc);
   if (d.dimension == kBuffer) return nullptr;
+  const ResourceDesc1 d1 = ResourceDesc1::from_desc(d);
   This out = nullptr;
-  if (create_at_address(nullptr, address, &d, 0, nullptr, &kResourceIids[0], &out) != object::kOk) return nullptr;
+  if (create_at_address(nullptr, address, &d1, 0, nullptr, &kResourceIids[0], &out) != object::kOk) return nullptr;
   t.placed.emplace(std::pair(address, desc), reinterpret_cast<usize>(out));
   if (g_hooks.texture_placed_in_host_written != nullptr) g_hooks.texture_placed_in_host_written(address, desc);
   res(out).host.placed.store(true, std::memory_order_relaxed);
@@ -1768,13 +1834,59 @@ This texture_at(u64 address, const Words& raw) {
   return out;
 }
 
+// The per-thread cache of texture_at, where the user asks for it
+// (LARP_TEXTURE_AT_CACHE; off by default).
+bool texture_at_cache_on() {
+  static const bool on = [] {
+    char value[16];
+    const DWORD n = GetEnvironmentVariableA("LARP_TEXTURE_AT_CACHE", value, sizeof value);
+    const bool is_on = n != 0 && n < sizeof value && detail::parse_texture_at_cache(std::string_view(value, n));
+    if (is_on) LARP_LOG(Info, "gpu", "resource: LARP_TEXTURE_AT_CACHE=1, per-thread texture_at cache enabled");
+    return is_on;
+  }();
+  return on;
+}
+}  // namespace
+
+This texture_at(u64 address, const Words& raw) {
+  const Words key = placed_desc_key(raw);
+  if (!texture_at_cache_on()) return texture_at_table(address, key);
+  thread_local detail::TextureAtCache seen(detail::kTextureAtTlsMax);
+  return seen.get_or_insert_with(address, key, &texture_at_table);
+}
+
+namespace detail {
+
+bool parse_texture_at_cache(std::optional<std::string_view> raw) noexcept {
+  if (!raw) return false;
+  std::string_view v = *raw;
+  const auto blank = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+  while (!v.empty() && blank(v.front())) v.remove_prefix(1);
+  while (!v.empty() && blank(v.back())) v.remove_suffix(1);
+  const auto is = [&](std::string_view word) {
+    return v.size() == word.size() && std::ranges::equal(v, word, [](char a, char b) {
+      return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
+    });
+  };
+  return is("1") || is("on") || is("true") || is("yes");
+}
+
+Words desc1_words(const ResourceDesc1* desc) noexcept {
+  std::array<u32, 16> raw;
+  std::memcpy(raw.data(), desc, sizeof raw);
+  Words words{};
+  words[0] = raw[0];
+  for (usize i = 2; i < 13; ++i) words[i] = raw[i];
+  return words;
+}
+
+}  // namespace detail
+
 u64 placed_textures() {
   Tables& t = tables();
   std::lock_guard lock(t.placed_mu);
   return t.placed.size();
 }
-
-u64 placed_filler_twins() noexcept { return g_placed_twins.load(std::memory_order_relaxed); }
 
 // ---- Placed descriptions ----
 

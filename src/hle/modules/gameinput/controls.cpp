@@ -398,10 +398,6 @@ Profile load(Entries& entries, std::optional<std::string_view> walk_env) {
   return profile;
 }
 
-constexpr bool mouse_vk(u8 vk) noexcept { return vk == 0x01 || vk == 0x02 || vk == 0x04 || vk == 0x05 || vk == 0x06; }
-
-bool has(const std::vector<u8>& keys, u8 vk) noexcept { return std::find(keys.begin(), keys.end(), vk) != keys.end(); }
-
 std::string names_of(const std::vector<u8>& keys) {
   std::string out;
   for (const u8 vk : keys) {
@@ -586,6 +582,40 @@ bool FlightBinds::any() const noexcept {
            gear.empty());
 }
 
+bool FlightBinds::claims(u8 vk) const noexcept {
+  for (const std::vector<u8>* keys : {&throttle_up, &throttle_down, &yaw_left, &yaw_right, &pitch_down, &pitch_up,
+                                      &roll_left, &roll_right, &fire, &gear}) {
+    if (std::find(keys->begin(), keys->end(), vk) != keys->end()) return true;
+  }
+  return false;
+}
+
+std::string_view auto_center_name(AutoCenterMode mode) noexcept {
+  switch (mode) {
+    case AutoCenterMode::On: return "on";
+    case AutoCenterMode::Auto: return "auto";
+    case AutoCenterMode::Off: return "off";
+  }
+  return "on";
+}
+
+std::string_view auto_center_ini_value(AutoCenterMode mode) noexcept {
+  switch (mode) {
+    case AutoCenterMode::On: return "1";
+    case AutoCenterMode::Auto: return "auto";
+    case AutoCenterMode::Off: return "0";
+  }
+  return "1";
+}
+
+std::optional<AutoCenterMode> parse_auto_center(std::string_view text) {
+  const std::string v = lowered(trim(text));
+  if (v == "auto" || v == "delay" || v == "pc") return AutoCenterMode::Auto;
+  if (v == "0" || v == "off" || v == "false" || v == "no") return AutoCenterMode::Off;
+  if (v == "1" || v == "on" || v == "true" || v == "yes") return AutoCenterMode::On;
+  return std::nullopt;
+}
+
 Keys build(const Entries& e, std::optional<std::string_view> walk_env) {
   Keys k;
   // Both this file's names (sprint, jump, enter_vehicle, ...) and the pad's
@@ -691,7 +721,11 @@ Controls resolve(Entries entries, const Env& env) {
   }
   c.invert_y = env.mouse_invert_y && trim(*env.mouse_invert_y) == "1";
   c.wheel_invert = env.wheel_invert && trim(*env.wheel_invert) == "1";
+  if (env.vehicle_auto_center) {
+    if (const auto m = parse_auto_center(*env.vehicle_auto_center)) c.vehicle_auto_center = *m;
+  }
   const Mode mode = parse_mode(env.controls.value_or(std::string()));
+  c.mode = mode;
   c.enabled = mode != Mode::Pad;
 
   std::optional<std::string_view> sens = entry("sensitivity");
@@ -710,11 +744,37 @@ Controls resolve(Entries entries, const Env& env) {
   if (const auto v = entry("keyboard_driving")) c.keyboard_driving = on_off(*v);
   else if (env.keyboard_driving) c.keyboard_driving = trim(*env.keyboard_driving) == "1";
   else c.keyboard_driving = c.profile == Profile::Classic;
+  if (const auto v = entry("vehicle_auto_center")) {
+    if (const auto m = parse_auto_center(*v)) c.vehicle_auto_center = *m;
+  }
+  // A number of the environment's: trimmed, finite.
+  const auto env_f32 = [](const std::optional<std::string>& text) -> std::optional<float> {
+    if (!text) return std::nullopt;
+    const auto v = number(trim(*text));
+    if (v && std::isfinite(*v)) return v;
+    return std::nullopt;
+  };
+  // A number of the file's, else the environment's, else `fallback`.
+  const auto option = [&](std::string_view key, const std::optional<std::string>& env_text, float fallback) {
+    if (const auto text = entry(key)) {
+      if (const auto v = number(*text); v && std::isfinite(*v)) return *v;
+    }
+    return env_f32(env_text).value_or(fallback);
+  };
+  const auto flag = [&](std::string_view key, const std::optional<std::string>& env_text) {
+    if (const auto v = entry(key)) return on_off(*v);
+    return env_text && on_off(trim(*env_text));
+  };
+  c.lmb_melee = flag("lmb_melee", env.lmb_melee);
+  c.ads_sensitivity = std::clamp(option("ads_sensitivity", env.ads_sens, 1.0f), 0.1f, 2.0f);
+  c.walk_scale = std::clamp(option("walk_scale", env.walk_scale, DEFAULT_WALK_SCALE), 0.1f, 0.95f);
+  c.flight_mouse = flag("flight_mouse", env.flight_mouse);
+  c.drag_range = std::clamp(option("stick_drag_range", env.stick_drag_range, DEFAULT_DRAG_RANGE), 50.0f, 5000.0f);
   c.keys = build(entries, walk_env);
 
-  // What this build's engine has no part for (the header's note).
+  // What has no effect until vehicle.rs's seat and weapon reads are ported
+  // (the header's note).
   const Keys& k = c.keys;
-  if (!k.walk.empty()) c.not_applied.push_back(std::format("walk ({})", names_of(k.walk)));
   if (c.keyboard_driving) {
     std::string what = "keyboard_driving (gas and brake on the move keys";
     if (k.handbrake != 0) what += std::format(", handbrake {}", vk_name(k.handbrake));
@@ -724,63 +784,11 @@ Controls resolve(Entries entries, const Env& env) {
     c.not_applied.push_back(what + ")");
   }
   if (k.flight.any()) c.not_applied.emplace_back("flight_* keys");
-  if (!k.left_drag.empty()) c.not_applied.push_back(std::format("left_stick_drag ({})", names_of(k.left_drag)));
-  if (!k.right_drag.empty()) c.not_applied.push_back(std::format("right_stick_drag ({})", names_of(k.right_drag)));
-  if (const auto v = entry("lmb_melee"); v && on_off(*v)) c.not_applied.emplace_back("lmb_melee");
-  if (const auto v = entry("ads_sensitivity")) {
-    if (const auto n = number(*v); n && std::isfinite(*n) && *n != 1.0f) c.not_applied.emplace_back("ads_sensitivity");
-  }
-  if (const auto v = entry("vehicle_auto_center")) {
-    const std::string t = lowered(trim(*v));
-    if (!(t == "1" || t == "on" || t == "true" || t == "yes")) c.not_applied.emplace_back("vehicle_auto_center");
-  }
-  if (const auto v = entry("flight_mouse"); v && on_off(*v)) c.not_applied.emplace_back("flight_mouse");
+  if (c.flight_mouse) c.not_applied.emplace_back("flight_mouse");
+  if (c.lmb_melee) c.not_applied.emplace_back("lmb_melee");
+  if (c.ads_sensitivity != 1.0f) c.not_applied.emplace_back("ads_sensitivity");
+  if (c.vehicle_auto_center != AutoCenterMode::On) c.not_applied.emplace_back("vehicle_auto_center");
   return c;
-}
-
-mnk::detail::Bindings to_bindings(const Controls& c) {
-  using mnk::detail::WHEEL_DOWN;
-  using mnk::detail::WHEEL_UP;
-  const Keys& k = c.keys;
-  mnk::detail::Bindings b;
-  b.buttons = k.buttons;
-  for (const u8 vk : k.focus) b.buttons.emplace_back(vk, LEFT_STICK | RIGHT_STICK);
-  // The middle and side mouse buttons press RS, LB and RB where the file
-  // binds them to nothing (on foot: the keys of the wheel's seat do not
-  // claim them here).
-  const auto claimed = [&](u8 vk) {
-    return std::any_of(k.buttons.begin(), k.buttons.end(), [vk](const auto& p) { return p.first == vk; }) ||
-           has(k.focus, vk) || k.left_trigger == vk || k.right_trigger == vk || has(k.walk, vk) ||
-           has(k.left_drag, vk) || has(k.right_drag, vk);
-  };
-  if (!claimed(0x04)) b.buttons.emplace_back(u8{0x04}, RIGHT_STICK);
-  if (!claimed(0x05)) b.buttons.emplace_back(u8{0x05}, LEFT_SHOULDER);
-  if (!claimed(0x06)) b.buttons.emplace_back(u8{0x06}, RIGHT_SHOULDER);
-  // Each wheel notch a short press: up D-pad left, down D-pad right.
-  b.buttons.emplace_back(WHEEL_UP, c.wheel_invert ? RIGHT : LEFT);
-  b.buttons.emplace_back(WHEEL_DOWN, c.wheel_invert ? LEFT : RIGHT);
-  // The triggers: the bound key, and the right (LT) and left (RT) mouse
-  // button unless the trigger is itself bound to a mouse button.
-  if (k.left_trigger != 0) b.axes[0].push_back(k.left_trigger);
-  if (!mouse_vk(k.left_trigger)) b.axes[0].push_back(0x02);
-  if (k.right_trigger != 0) b.axes[1].push_back(k.right_trigger);
-  if (!mouse_vk(k.right_trigger)) b.axes[1].push_back(0x01);
-  b.axes[2] = k.move_left;
-  b.axes[3] = k.move_right;
-  b.axes[4] = k.move_down;
-  b.axes[5] = k.move_up;
-  // I/J/K/L on the right stick.
-  b.axes[6] = {u8{'J'}};
-  b.axes[7] = {u8{'L'}};
-  b.axes[8] = {u8{'K'}};
-  b.axes[9] = {u8{'I'}};
-  // The released build's stick takes `sensitivity x 0.00125` of a count a
-  // second, the engine here `Sensitivity x 0.008`.
-  b.sensitivity = c.sensitivity * (0.00125f / 0.008f);
-  // The title's own look (radians a count; 0.0015 unset) scales the same way.
-  if (c.sensitivity != 1.0f) b.aim.sensitivity = 0.0015f * c.sensitivity;
-  b.aim.invert_y = c.invert_y;
-  return b;
 }
 
 std::vector<Path> candidates(const std::optional<Path>& explicit_path, const std::optional<Path>& exe,

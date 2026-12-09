@@ -2,6 +2,9 @@
 //
 // The host's pipeline library, which this replaced, is written whole at
 // every save. Here:
+// - An entry's name is split into its first two hex digits and the rest.
+//   Native Windows uses a directory for the adapter, driver and PIX mode, or
+//   keeps blobs in process if that identity is unavailable.
 // - An entry that is short, of another tag or whose hash does not match is
 //   counted as damaged and taken as absent.
 // - The one lock shared with creation is the map of blobs still queued, held
@@ -36,6 +39,14 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using Blob = std::shared_ptr<const std::vector<u8>>;
+
+// (Rust's str::trim, for the ASCII the switches hold.)
+std::string_view trim(std::string_view text) {
+  const auto is_space = [](char ch) { return ch == ' ' || (ch >= '\t' && ch <= '\r'); };
+  while (!text.empty() && is_space(text.front())) text.remove_prefix(1);
+  while (!text.empty() && is_space(text.back())) text.remove_suffix(1);
+  return text;
+}
 
 // Microseconds and milliseconds since the first call (host::now_us, now_ms).
 u64 now_us() {
@@ -88,8 +99,19 @@ struct CountsState {
   Timed write, get_blob, read;
   // Creation by kind: with a blob (accepted), and without.
   std::array<Timed, 3> with_blob, without;
+  // Creation by a title thread that waited for it (in_play): with its blob,
+  // and compiled without one.
+  Timed in_play_from_blob, in_play_compiled;
   // The bytes of the blobs pipelines were created with, by kind.
   std::array<std::atomic<u64>, 3> blob_bytes{};
+};
+
+using PendingMap = std::unordered_map<std::string, Blob>;
+// Entries awaiting the writer, or retained for this process when the native
+// device's identity could not be established.
+struct Pending {
+  std::mutex mu;
+  PendingMap map;
 };
 
 // What the writer is given.
@@ -97,6 +119,8 @@ struct Job {
   // An entry: written unless one is there already, or over it (`replace`:
   // the one there was refused or damaged). Without a blob: the list of the
   // title's creations, and the counts' line after it.
+  Path dir;
+  std::shared_ptr<Pending> pending;
   std::string name;
   Blob blob;
   bool replace = false;
@@ -113,7 +137,13 @@ struct Running {
 struct State {
   std::mutex dir_mu;
   std::optional<Path> dir;
-  std::optional<Path> entries;
+  // The run's store, made once the folder (and on native Windows the
+  // device's identity) is known.
+  std::shared_ptr<detail::Store> store;
+  // Set once the native device and its capture mode have been selected.
+  std::optional<std::optional<WindowsIdentity>> windows_identity;
+  std::optional<bool> blobs_on;
+  std::optional<u64> retained_cap;
   std::optional<std::optional<std::string>> vkd3d_host;
 
   CountsState counts;
@@ -122,11 +152,6 @@ struct State {
   // Blobs the host refused at creation, by result code.
   std::mutex refused_mu;
   std::map<i32, u64> refused;
-  // Blobs handed to the writer and not on disk yet, by name: a second
-  // pipeline of the same name meanwhile is given this one.
-  std::mutex queued_mu;
-  std::unordered_map<std::string, Blob> queued;
-
   // The writer's channel.
   std::mutex jobs_mu;
   std::condition_variable jobs_cv;
@@ -146,6 +171,11 @@ thread_local std::string t_label;
 // This thread makes a pipeline only for its blob (`unless_on_disk`), and
 // whether `pipeline` passed one over because it had one.
 thread_local std::pair<bool, bool> t_warming{false, false};
+// This thread is making a pipeline a title thread waited for (in_play).
+thread_local bool t_in_play = false;
+// The name of the pipeline `pipeline` was last asked for on this thread
+// (take_last_name).
+thread_local std::optional<std::string> t_last_name;
 
 void trail(const std::string& what) {
   if (pipeline_hooks().host_trail != nullptr) pipeline_hooks().host_trail(what);
@@ -230,21 +260,6 @@ Path path_of(const Path& folder, std::string_view entry) {
   return folder / entry.substr(0, split) / entry.substr(split);
 }
 
-// Whether the entry named `name` is queued for the writer or on disk at its
-// full header's length (a damaged one is found when it is read).
-bool on_disk(std::string_view entry) {
-  State& s = state();
-  {
-    std::lock_guard lock(s.queued_mu);
-    if (s.queued.contains(std::string(entry))) return true;
-  }
-  const auto folder = detail::entries();
-  if (!folder) return false;
-  std::error_code ec;
-  const auto size = std::filesystem::file_size(path_of(*folder, entry), ec);
-  return !ec && size > kHeader;
-}
-
 // What `read` found for a pipeline: the host's blob; no entry; or an entry
 // that is short, of another tag or whose hash does not match.
 struct Found {
@@ -253,63 +268,29 @@ struct Found {
 };
 
 // The entry named `name`: still in the writer's queue, or on disk.
-Found read(std::string_view entry) {
-  State& s = state();
-  {
-    std::lock_guard lock(s.queued_mu);
-    if (const auto it = s.queued.find(std::string(entry)); it != s.queued.end()) return {Found::Has, it->second};
-  }
-  const auto folder = detail::entries();
-  if (!folder) return {Found::Absent, nullptr};
-  LARP_ZONE("pipeline blob: read");
-  const auto began = Clock::now();
-  bool missing = false;
-  auto bytes = pipeline::detail::read_file(path_of(*folder, entry), &missing);
-  Found found;
-  if (!bytes) {
-    found.kind = missing ? Found::Absent : Found::Damaged;
-  } else {
-    bool whole = bytes->size() >= kHeader && std::memcmp(bytes->data(), kTag.data(), 8) == 0;
-    if (whole) {
-      u64 length;
-      std::memcpy(&length, bytes->data() + 8, 8);
-      const auto rest = std::span<const u8>(*bytes).subspan(kHeader);
-      whole = length == rest.size() && std::memcmp(bytes->data() + 16, blake3_256(rest).data(), 16) == 0;
-    }
-    if (whole) {
-      found.kind = Found::Has;
-      found.blob = std::make_shared<const std::vector<u8>>(bytes->begin() + kHeader, bytes->end());
-    } else {
-      found.kind = Found::Damaged;
-    }
-  }
-  s.counts.read.add(Clock::now() - began);
-  return found;
-}
+Found read(const detail::Store& store, std::string_view entry);
 
-// The entry named `name` is no longer in the queue.
-void forget(const std::string& entry) {
-  State& s = state();
+// Removes a completed job's blob if a later job has not replaced it.
+void forget(Pending& pending, const std::string& entry, const Blob& blob) {
   {
-    std::lock_guard lock(s.queued_mu);
-    s.queued.erase(entry);
+    std::lock_guard lock(pending.mu);
+    if (const auto it = pending.map.find(entry); it != pending.map.end() && it->second == blob) pending.map.erase(it);
   }
-  s.counts.queue.fetch_sub(1, std::memory_order_relaxed);
+  state().counts.queue.fetch_sub(1, std::memory_order_relaxed);
 }
 
 // Writes the entry named `name` (the writer's thread): to a temporary name
 // beside it, renamed over it when whole.
-void write(const std::string& entry, std::span<const u8> blob, bool replace) {
-  const auto folder = detail::entries();
-  if (!folder) return;
+void write(const Path& folder, const std::string& entry, std::span<const u8> blob, bool replace) {
   LARP_ZONE("pipeline blob: write");
   State& s = state();
-  const Path path = path_of(*folder, entry);
+  const Path path = path_of(folder, entry);
   std::error_code ec;
   if (!replace && std::filesystem::is_regular_file(path, ec)) return;
   const auto began = Clock::now();
+  // (a name of this process's own: two instances sharing the folder)
   Path tmp = path;
-  tmp.replace_extension("tmp");
+  tmp.replace_extension(std::to_string(GetCurrentProcessId()) + ".tmp");
   std::filesystem::create_directories(path.parent_path(), ec);
   DWORD why = ec ? static_cast<DWORD>(ec.value()) : ERROR_SUCCESS;
   bool ok = !ec;
@@ -424,8 +405,8 @@ bool send(Job job) {
               s.jobs.pop_front();
             }
             if (next.blob != nullptr) {
-              write(next.name, *next.blob, next.replace);
-              forget(next.name);
+              write(next.dir, next.name, *next.blob, next.replace);
+              forget(*next.pending, next.name, next.blob);
             } else {
               save_created();
               say("a save of the list");
@@ -446,18 +427,232 @@ bool send(Job job) {
   return true;
 }
 
-// Hands `blob` to the writer.
-void queue(std::string_view entry, Blob blob, bool replace) {
+std::string hresult_text(Hresult hr);
+
+}  // namespace
+
+namespace detail {
+
+// The persistent store of one scope: the folder its entries are kept in (none:
+// blobs are kept in this process alone), what awaits the writer or is retained,
+// and the retained ones' ledger.
+class Store {
+ public:
+  Store(const Path& root, const Scope& scope, u64 cap) : retained_cap(cap) {
+    if (scope.native) {
+      if (scope.identity) {
+        char driver[17];
+        std::snprintf(driver, sizeof driver, "%016llx", static_cast<unsigned long long>(scope.identity->driver));
+        entries = root / ("blobs-windows-v1-" + pipeline::detail::hex(scope.identity->adapter) + "-" + driver + "-" +
+                          (scope.identity->pix ? "pix" : "plain"));
+      }
+    } else if (scope.pix) {
+      entries = root / "blobs-pix";
+    } else if (scope.vkd3d) {
+      entries = root / ("blobs-" + *scope.vkd3d);
+    } else {
+      entries = root / "blobs";
+    }
+  }
+
+  std::optional<Path> entries;
+  const std::shared_ptr<Pending> pending = std::make_shared<Pending>();
+  // What `pending` retains for this process, with no `entries` (retain):
+  // untouched while there is a writer. Always locked after `pending`.
+  mutable std::mutex retained_mu;
+  mutable Retained retained;
+  // The most bytes `retained` holds.
+  const u64 retained_cap;
+
+  // Whether the entry named `name` is queued for the writer (or retained) or
+  // on disk past its header's length (a damaged one is found when it is read).
+  [[nodiscard]] bool on_disk(std::string_view entry) const {
+    {
+      std::lock_guard lock(pending->mu);
+      if (pending->map.contains(std::string(entry))) return true;
+    }
+    if (!entries) return false;
+    std::error_code ec;
+    const Path path = path_of(*entries, entry);
+    if (!std::filesystem::is_regular_file(path, ec) || ec) return false;
+    const auto size = std::filesystem::file_size(path, ec);
+    return !ec && size > kHeader;
+  }
+};
+
+void retain(std::unordered_map<std::string, std::shared_ptr<const std::vector<u8>>>& map, Retained& retained,
+            std::string_view entry, std::shared_ptr<const std::vector<u8>> blob, u64 cap) {
+  const std::string key(entry);
+  if (map.erase(key) != 0) {
+    const auto at = std::ranges::find_if(retained.order, [&](const auto& e) { return e.first == key; });
+    if (at != retained.order.end()) {
+      retained.bytes -= at->second;
+      retained.order.erase(at);
+    }
+  }
+  const usize len = blob->size();
+  if (cap == 0 || len > cap) return;
+  map.emplace(key, std::move(blob));
+  retained.order.emplace_back(key, len);
+  retained.bytes += len;
+  while (retained.bytes > cap && !retained.order.empty()) {
+    const auto [oldest, size] = std::move(retained.order.front());
+    retained.order.pop_front();
+    map.erase(oldest);
+    retained.bytes -= size;
+  }
+}
+
+u64 retained_cap(std::optional<std::string_view> value) noexcept {
+  u64 mb = kRetainedMbDefault;
+  if (value) {
+    // Rust's `trim().parse::<u64>()`: digits alone, after an optional plus.
+    std::string_view text = trim(*value);
+    if (text.starts_with('+')) text.remove_prefix(1);
+    u64 parsed = 0;
+    bool ok = !text.empty();
+    for (const char c : text) {
+      if (c < '0' || c > '9' || parsed > (~u64{0} - static_cast<u64>(c - '0')) / 10) {
+        ok = false;
+        break;
+      }
+      parsed = parsed * 10 + static_cast<u64>(c - '0');
+    }
+    if (ok) mb = parsed;
+  }
+  return mb > (~u64{0} >> 20) ? ~u64{0} : mb << 20;
+}
+
+bool blobs_switch(std::optional<std::string_view> value) noexcept {
+  if (!value) return true;
+  const std::string_view v = trim(*value);
+  if (v == "0") return false;
+  return !(v.size() == 3 && (v[0] | 0x20) == 'o' && (v[1] | 0x20) == 'f' && (v[2] | 0x20) == 'f');
+}
+
+std::shared_ptr<Store> make_store(const Path& root, const Scope& scope, u64 cap) {
+  return std::make_shared<Store>(root, scope, cap);
+}
+std::optional<Path> store_entries(const Store& store) { return store.entries; }
+bool store_on_disk(const Store& store, std::string_view entry) { return store.on_disk(entry); }
+u64 store_retained_bytes(const Store& store) {
+  std::lock_guard lock(store.retained_mu);
+  return store.retained.bytes;
+}
+
+}  // namespace detail
+
+namespace {
+
+Found read(const detail::Store& store, std::string_view entry) {
   State& s = state();
   {
-    std::lock_guard lock(s.queued_mu);
-    s.queued.insert_or_assign(std::string(entry), blob);
+    std::lock_guard lock(store.pending->mu);
+    if (const auto it = store.pending->map.find(std::string(entry)); it != store.pending->map.end())
+      return {Found::Has, it->second};
   }
+  if (!store.entries) return {Found::Absent, nullptr};
+  LARP_ZONE("pipeline blob: read");
+  const auto began = Clock::now();
+  bool missing = false;
+  auto bytes = pipeline::detail::read_file(path_of(*store.entries, entry), &missing);
+  Found found;
+  if (!bytes) {
+    found.kind = missing ? Found::Absent : Found::Damaged;
+  } else {
+    bool whole = bytes->size() > kHeader && std::memcmp(bytes->data(), kTag.data(), 8) == 0;
+    if (whole) {
+      u64 length;
+      std::memcpy(&length, bytes->data() + 8, 8);
+      const auto rest = std::span<const u8>(*bytes).subspan(kHeader);
+      whole = length == rest.size() && std::memcmp(bytes->data() + 16, blake3_256(rest).data(), 16) == 0;
+    }
+    if (whole) {
+      found.kind = Found::Has;
+      found.blob = std::make_shared<const std::vector<u8>>(bytes->begin() + kHeader, bytes->end());
+    } else {
+      found.kind = Found::Damaged;
+    }
+  }
+  s.counts.read.add(Clock::now() - began);
+  return found;
+}
+
+// Publishes the blob for this process and, when scoped, for later runs; with
+// no folder for them, retained in process within a cap (retain).
+void keep(const detail::Store& store, std::string_view entry, Blob blob, bool replace) {
+  State& s = state();
+  std::unique_lock pending(store.pending->mu);
+  if (!store.entries) {
+    std::lock_guard retained(store.retained_mu);
+    detail::retain(store.pending->map, store.retained, entry, std::move(blob), store.retained_cap);
+    return;
+  }
+  store.pending->map.insert_or_assign(std::string(entry), blob);
   const u64 now = s.counts.queue.fetch_add(1, std::memory_order_relaxed) + 1;
   u64 peak = s.counts.queue_peak.load(std::memory_order_relaxed);
   while (peak < now && !s.counts.queue_peak.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {
   }
-  if (!send(Job{std::string(entry), std::move(blob), replace})) forget(std::string(entry));
+  if (!send(Job{*store.entries, store.pending, std::string(entry), std::move(blob), replace})) {
+    store.pending->map.erase(std::string(entry));
+    s.counts.queue.fetch_sub(1, std::memory_order_relaxed);
+  }
+}
+
+// Counts a creation towards the in-play split when this thread is in
+// `in_play`: with its blob or compiled without one, and the time in the
+// driver's creation call.
+void note_in_play(bool from_blob, Clock::duration driver) {
+  if (!t_in_play) return;
+  CountsState& c = state().counts;
+  (from_blob ? c.in_play_from_blob : c.in_play_compiled).add(driver);
+}
+
+// Whether compiled pipelines are kept on disk and loaded from there
+// (LARP_PIPELINE_BLOBS=0 turns that off). Off, every pipeline is made without
+// a blob and none is kept, while the lists of the title's creations are still
+// read and written. Under Wine with Mesa RADV on RDNA2, pipelines made from
+// their blobs drew corrupted geometry and hung the GPU where the same
+// pipelines made anew did not. (Called with `dir_mu` held.)
+bool blobs_on() {
+  State& s = state();
+  if (!s.blobs_on) {
+    const auto value = pipeline::detail::env("LARP_PIPELINE_BLOBS");
+    s.blobs_on = detail::blobs_switch(value ? std::optional<std::string_view>(*value) : std::nullopt);
+    if (!*s.blobs_on)
+      LARP_LOG(Info, "gpu", "pipeline blobs: off (LARP_PIPELINE_BLOBS=0), every pipeline is made anew");
+  }
+  return *s.blobs_on;
+}
+
+// The run's store: none without a cache folder, with the blobs off, or on
+// native Windows before the device's identity is told.
+std::shared_ptr<detail::Store> store() {
+  State& s = state();
+  std::lock_guard lock(s.dir_mu);
+  if (s.store != nullptr) return s.store;
+  if (!s.dir || !blobs_on()) return nullptr;
+  detail::Scope scope;
+  if (thread::under_wine()) {
+    scope.native = false;
+    scope.pix = pipeline_hooks().pix_capturing != nullptr && pipeline_hooks().pix_capturing();
+    if (!scope.pix) scope.vkd3d = vkd3d_host();
+  } else {
+    if (!s.windows_identity) return nullptr;
+    scope.native = true;
+    scope.identity = *s.windows_identity;
+  }
+  if (!s.retained_cap) {
+    const auto value = pipeline::detail::env("LARP_PIPELINE_BLOBS_MEMORY_MB");
+    s.retained_cap = detail::retained_cap(value ? std::optional<std::string_view>(*value) : std::nullopt);
+  }
+  s.store = detail::make_store(*s.dir, scope, *s.retained_cap);
+  if (s.store->entries)
+    LARP_LOG(Debug, "gpu", "pipeline blobs: scoped entries", log_arg("folder", s.store->entries->string()));
+  else
+    LARP_LOG(Warn, "gpu",
+             "pipeline blobs: the native adapter or driver identity is unavailable, blobs are kept in this process");
+  return s.store;
 }
 
 std::string hresult_text(Hresult hr) {
@@ -508,13 +703,68 @@ void label(std::string text) { t_label = std::move(text); }
 
 bool passed_over() { return t_warming.second; }
 
+void set_windows_identity(std::optional<WindowsIdentity> identity) {
+  State& s = state();
+  std::lock_guard lock(s.dir_mu);
+  if (!s.windows_identity) s.windows_identity = identity;
+}
+
+std::optional<std::string> take_last_name() { return std::exchange(t_last_name, std::nullopt); }
+
+std::optional<Path> entries_dir() {
+  const auto run = store();
+  return run != nullptr ? run->entries : std::nullopt;
+}
+
+bool on_disk(std::string_view entry) {
+  const auto run = store();
+  return run != nullptr && run->on_disk(entry);
+}
+
+std::pair<InPlay, InPlay> in_play_counts() noexcept {
+  const auto one = [](const Timed& timed) {
+    return InPlay{timed.n.load(std::memory_order_relaxed),
+                  static_cast<f64>(timed.total.load(std::memory_order_relaxed)) / 1e3,
+                  static_cast<f64>(timed.longest.load(std::memory_order_relaxed)) / 1e3};
+  };
+  const CountsState& c = state().counts;
+  return {one(c.in_play_from_blob), one(c.in_play_compiled)};
+}
+
+u64 queued_writes() noexcept { return state().counts.queue.load(std::memory_order_relaxed); }
+u64 queue_peak() noexcept { return state().counts.queue_peak.load(std::memory_order_relaxed); }
+
 Hresult pipeline(std::string_view entry, std::string_view kind_name, const Create& create, ID3D12PipelineState** out) {
+  const auto run = store();
+  return detail::pipeline_in(
+      run.get(), entry, kind_name,
+      [&](const std::vector<u8>* cached, void** pso) {
+        return create(cached, reinterpret_cast<ID3D12PipelineState**>(pso));
+      },
+      [](void* pso, std::shared_ptr<const std::vector<u8>>* blob) -> Hresult {
+        // A live pipeline; the blob is copied out before it is released.
+        ID3DBlob* host_blob = nullptr;
+        const Hresult got = static_cast<ID3D12PipelineState*>(pso)->GetCachedBlob(&host_blob);
+        if (got < 0) return got;
+        if (host_blob == nullptr) return object::kPointer;
+        const usize size = host_blob->GetBufferSize();
+        const u8* const bytes = size == 0 ? nullptr : static_cast<const u8*>(host_blob->GetBufferPointer());
+        *blob = size == 0 ? std::make_shared<const std::vector<u8>>()
+                          : std::make_shared<const std::vector<u8>>(bytes, bytes + size);
+        host_blob->Release();
+        return object::kOk;
+      },
+      reinterpret_cast<void**>(out));
+}
+
+Hresult detail::pipeline_in(const Store* run, std::string_view entry, std::string_view kind_name,
+                            const CreateAny& create, const BlobOf& cached_blob, void** out) {
   State& s = state();
   CountsState& c = s.counts;
   *out = nullptr;
-  if (t_warming.first && kind_name != "compute" && on_disk(entry)) {
+  t_last_name = std::string(entry);
+  if (t_warming.first && kind_name != "compute" && run != nullptr && run->on_disk(entry)) {
     t_warming = {true, true};
-    g_passed_over.fetch_add(1, std::memory_order_relaxed);
     return kAbort;
   }
   const auto position = std::ranges::find(kKinds, kind_name);
@@ -522,7 +772,7 @@ Hresult pipeline(std::string_view entry, std::string_view kind_name, const Creat
   const auto began = Clock::now();
   std::string found;
   bool replace = false;
-  const Found on_file = read(entry);
+  const Found on_file = run != nullptr ? read(*run, entry) : Found{};
   switch (on_file.kind) {
     case Found::Has: {
       const auto created = Clock::now();
@@ -533,7 +783,9 @@ Hresult pipeline(std::string_view entry, std::string_view kind_name, const Creat
         hr = create(on_file.blob.get(), out);
       }
       if (hr >= 0 && *out != nullptr) {
-        c.with_blob[kind].add(Clock::now() - created);
+        const auto driver = Clock::now() - created;
+        c.with_blob[kind].add(driver);
+        note_in_play(true, driver);
         c.blob_bytes[kind].fetch_add(on_file.blob->size(), std::memory_order_relaxed);
         g_loaded.fetch_add(1, std::memory_order_relaxed);
         if (pipeline_hooks().host_trail != nullptr) {
@@ -581,33 +833,27 @@ Hresult pipeline(std::string_view entry, std::string_view kind_name, const Creat
     *out = nullptr;
     return hr < 0 ? hr : object::kPointer;
   }
-  c.without[kind].add(Clock::now() - created);
+  const auto driver = Clock::now() - created;
+  c.without[kind].add(driver);
+  note_in_play(false, driver);
   g_made.fetch_add(1, std::memory_order_relaxed);
   if (pipeline_hooks().host_trail != nullptr) {
     char text[64];
     std::snprintf(text, sizeof text, " in %.1f ms (", ms_since(began));
     trail("pipeline blobs: made " + t_label + text + found + ")");
   }
-  if (!dir()) return object::kOk;
+  if (run == nullptr) return object::kOk;
   const auto asked = Clock::now();
   Blob blob;
   Hresult got;
   {
     LARP_ZONE("pipeline blob: get from the host");
-    // A live pipeline; the blob is copied out before it is let go.
-    ID3DBlob* host_blob = nullptr;
-    got = (*out)->GetCachedBlob(&host_blob);
-    if (got >= 0 && host_blob != nullptr) {
-      const u8* const bytes = static_cast<const u8*>(host_blob->GetBufferPointer());
-      blob = std::make_shared<const std::vector<u8>>(bytes, bytes + host_blob->GetBufferSize());
-      host_blob->Release();
-    } else if (got >= 0) {
-      got = object::kPointer;
-    }
+    got = cached_blob(*out, &blob);
+    if (got < 0) blob.reset();
   }
   c.get_blob.add(Clock::now() - asked);
   if (blob != nullptr && !blob->empty()) {
-    queue(entry, std::move(blob), replace);
+    keep(*run, entry, std::move(blob), replace);
   } else if (blob != nullptr) {
     c.blob_failed.fetch_add(1, std::memory_order_relaxed);
   } else if (c.blob_failed.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -620,16 +866,23 @@ Hresult pipeline(std::string_view entry, std::string_view kind_name, const Creat
 u64 made() noexcept { return g_made.load(std::memory_order_relaxed); }
 u64 loaded() noexcept { return g_loaded.load(std::memory_order_relaxed); }
 u64 passed_over_count() noexcept { return g_passed_over.load(std::memory_order_relaxed); }
+void count_passed_over() noexcept { g_passed_over.fetch_add(1, std::memory_order_relaxed); }
 
 void save_created() {
   const auto saved = created::save();
-  if (!saved) return;
-  if (!saved->has_value()) {
+  if (!saved) {
+  } else if (!saved->has_value()) {
     LARP_LOG(Warn, "gpu", "pipeline creations: the list for the next start is not saved",
              log_arg("error", saved->error()));
   } else if ((*saved)->count > 0) {
     LARP_LOG(Debug, "gpu", "pipeline creations: listed for the next start", log_arg("new", (*saved)->count),
              log_arg("listed", (*saved)->listed));
+  }
+  if (const auto flushed = manifest::flush()) {
+    if (flushed->has_value())
+      LARP_LOG(Debug, "gpu", "pipeline warm manifest: saved for the next start", log_arg("entries", **flushed));
+    else
+      LARP_LOG(Warn, "gpu", "pipeline warm manifest: not saved", log_arg("error", flushed->error()));
   }
 }
 
@@ -687,35 +940,14 @@ namespace detail {
 
 void set_warming(bool warming_now, bool passed) { t_warming = {warming_now, passed}; }
 std::pair<bool, bool> warming() { return t_warming; }
+bool set_in_play(bool now) noexcept { return std::exchange(t_in_play, now); }
 
-std::optional<Path> entries() {
-  State& s = state();
-  std::lock_guard lock(s.dir_mu);
-  if (!s.dir) return std::nullopt;
-  if (!s.entries) {
-    // One of its own with the GPU capture library in the process, which the
-    // host takes no other run's pipelines with, and under vkd3d-proton one
-    // for each host the blobs are made for.
-    if (pipeline_hooks().pix_capturing != nullptr && pipeline_hooks().pix_capturing())
-      s.entries = *s.dir / "blobs-pix";
-    else if (const auto host = vkd3d_host())
-      s.entries = *s.dir / ("blobs-" + *host);
-    else
-      s.entries = *s.dir / "blobs";
-  }
-  return s.entries;
-}
+std::optional<Path> entries() { return entries_dir(); }
 
 std::optional<std::string> with_app_cache(std::string_view config) {
   // The option of vkd3d-proton's VKD3D_CONFIG that has it keep compiled
   // pipelines in the application's library.
   static constexpr std::string_view kAppCache = "pipeline_library_app_cache";
-  const auto is_space = [](char ch) { return ch == ' ' || (ch >= '\t' && ch <= '\r'); };
-  const auto trim = [&](std::string_view text) {
-    while (!text.empty() && is_space(text.front())) text.remove_prefix(1);
-    while (!text.empty() && is_space(text.back())) text.remove_suffix(1);
-    return text;
-  };
   for (usize at = 0; at <= config.size();) {
     const usize end = std::min(config.find_first_of(",;", at), config.size());
     if (trim(config.substr(at, end - at)) == kAppCache) return std::nullopt;
@@ -741,7 +973,10 @@ void reset() {
   State& s = state();
   std::lock_guard lock(s.dir_mu);
   s.dir.reset();
-  s.entries.reset();
+  s.store.reset();
+  s.windows_identity.reset();
+  s.blobs_on.reset();
+  s.retained_cap.reset();
   s.vkd3d_host.reset();
 }
 

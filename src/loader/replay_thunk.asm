@@ -44,11 +44,17 @@ ENDM
 ; functions in the title's calling convention.
 larp_replay_thunk PROC FRAME
         mov     rax, gs:[58h]
+        test    rax, rax
+        jz      replay_as_it_was
         add     rax, larp_replay_tls_slot
         mov     rax, [rax]
+        test    rax, rax
+        jz      replay_as_it_was
         add     rax, larp_replay_flag_at
         cmp     byte ptr [rax], 0
-        je      replay_off_thread
+        jne     replay_as_it_was
+        jmp     replay_off_thread
+replay_as_it_was:
         jmp     qword ptr [r11]
 replay_off_thread:
         push    rbp

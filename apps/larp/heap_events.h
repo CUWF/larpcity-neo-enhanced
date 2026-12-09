@@ -10,6 +10,7 @@
 // without has none until set_feed, and places no hook.
 #pragma once
 
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -117,6 +118,16 @@ void release_freed(uptr batch);
 void enqueue_pages(uptr batch);
 // The line of what the detours saw.
 [[nodiscard]] std::string seen_line();
+// The key of `object` in the frame's instance map as the view's finish job
+// forms it with pool index `pool`; none when the pool has no descriptor.
+[[nodiscard]] std::optional<u32> instance_key(const game::hooks::ViewItems& v, uptr image, uptr object,
+                                              usize pool) noexcept;
+// Whether the frame's instance map holds `key`, probed as its inserter does.
+[[nodiscard]] bool map_holds(const game::hooks::ViewItems& v, uptr image, u32 key) noexcept;
+// The finish job `finish` for the view `vis`, with the entries whose object
+// the frame's instance map does not hold left out of the list it reads (the
+// title's list is put back at the return). By the table of set_table().
+u64 without_unheld(uptr vis, u64 (*finish)(uptr));
 // A detour's error in the words of the Rust's `DetourError`.
 [[nodiscard]] std::string error_text(const detour::Error& e);
 

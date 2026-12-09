@@ -3,16 +3,19 @@
 #include <windows.h>
 
 #include <atomic>
+#include <bit>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <expected>
 #include <mutex>
 #include <shared_mutex>
 #include <chrono>
 #include <thread>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
 #include "larp/core/crc32.h"
 #include "larp/core/hash.h"
@@ -36,6 +39,12 @@ constexpr usize kRecordHead = 4 + 4 + kKey;
 // Decoded bytes waiting for the writer.
 constexpr u64 kQueueBytes = u64{256} << 20;
 constexpr u64 kDefaultCapGb = 256;
+// Largest thread-local read/write scratch buffer retained between requests.
+constexpr usize kScratchRetainCap = usize{8} << 20;
+// Payloads up to this size are merged with their record header into one write.
+constexpr usize kWriteMergeMax = usize{16} << 10;
+// Records read per chunk when the index is loaded at the start (~64 KiB).
+constexpr usize kIndexChunkRecords = 910;
 
 // Not opened yet, being read, serving, or failed to open.
 enum : u8 { kOff, kLoading, kReady, kFailed };
@@ -77,12 +86,28 @@ struct Entry {
   Kept bytes;  // gives its room in the queue back when the entry goes
 };
 
+using Key = std::array<u8, kKey>;
+
+// The key is six words that are hashes and offsets already: mixed a word at
+// a time (the Rust's KeyHasher).
+struct KeyHash {
+  usize operator()(const Key& key) const noexcept {
+    u64 h = 0;
+    for (usize i = 0; i < kKey; i += 8) h = (std::rotl(h, 5) ^ get64(key.data() + i)) * 0x517c'c1b7'2722'0a95;
+    h ^= h >> 33;
+    h *= 0xff51'afd7'ed55'8ccd;
+    h ^= h >> 33;
+    return h;
+  }
+};
+using IndexMap = std::unordered_map<Key, Loc, KeyHash>;
+
 struct Store {
   Path data;
   u64 cap = 0;
-  // By the hash of the key: where the entry's data record is.
+  // By the exact 48-byte request key: where the entry's data record is.
   std::shared_mutex index_mu;
-  std::unordered_map<u64, Loc> index;
+  IndexMap index;
   std::mutex queue_mu;
   std::condition_variable wake;
   std::deque<Entry> queue;
@@ -187,24 +212,34 @@ std::optional<Files> load(Store& store, const Path& dir) {
   const auto data_len = file_len(files.data.h), index_len = file_len(files.index.h);
   if (!data_len || !index_len) return std::nullopt;
   const usize whole = static_cast<usize>((*index_len - kHeader) / kIndexRecord);
-  std::vector<u8> records(whole * kIndexRecord);
-  if (!records.empty() && !read_all_at(files.index.h, records.data(), records.size(), kHeader)) return std::nullopt;
-  std::unordered_map<u64, Loc> map;
+  IndexMap map;
   map.reserve(whole);
   u64 data_end = kHeader, bad = 0;
-  for (usize r = 0; r < whole; ++r) {
-    const u8* rec = records.data() + r * kIndexRecord;
-    const u32 own = get32(rec + kIndexRecord - 4);
-    const Loc loc{get64(rec + kKey), get32(rec + kKey + 8), get32(rec + kKey + 12), get32(rec + kKey + 16)};
-    const u64 end = loc.offset + loc.record_len();
-    if (crc32(0, std::span<const u8>(rec, kIndexRecord - 4)) != own || loc.offset < kHeader || end < loc.offset ||
-        end > *data_len) {
-      ++bad;
-      continue;
+  std::vector<u8> chunk(std::min(kIndexChunkRecords, std::max<usize>(whole, 1)) * kIndexRecord);
+  usize remaining = whole;
+  u64 at = kHeader;
+  while (remaining > 0) {
+    const usize take = std::min(remaining, kIndexChunkRecords);
+    const usize bytes = take * kIndexRecord;
+    if (!read_all_at(files.index.h, chunk.data(), bytes, at)) return std::nullopt;
+    for (usize r = 0; r < take; ++r) {
+      const u8* rec = chunk.data() + r * kIndexRecord;
+      const u32 own = get32(rec + kIndexRecord - 4);
+      const Loc loc{get64(rec + kKey), get32(rec + kKey + 8), get32(rec + kKey + 12), get32(rec + kKey + 16)};
+      const u64 end = loc.offset + loc.record_len();
+      if (crc32(0, std::span<const u8>(rec, kIndexRecord - 4)) != own || loc.offset < kHeader || end < loc.offset ||
+          end > *data_len) {
+        ++bad;
+        continue;
+      }
+      Key key;
+      std::memcpy(key.data(), rec, kKey);
+      // A later record of a key (one stored again after a bad read) wins.
+      map[key] = loc;
+      data_end = std::max(data_end, end);
     }
-    // A later record of a key (one stored again after a bad read) wins.
-    map[detail::fnv(std::span<const u8>(rec, kKey))] = loc;
-    data_end = std::max(data_end, end);
+    remaining -= take;
+    at += bytes;
   }
   const u64 index_end = kHeader + whole * kIndexRecord;
   if (*index_len > index_end && !set_len(files.index.h, index_end)) return std::nullopt;
@@ -223,86 +258,292 @@ std::optional<Files> load(Store& store, const Path& dir) {
   return files;
 }
 
+enum class WriteOutcome : u8 { Stored, Duplicate, OverCap, Oversized, Failed };
+
+// Appends one entry to `files` and publishes it into the store's index;
+// `write_buf` is reused across calls (no allocation per entry, and a small
+// payload goes out in one write with its record's head).
+WriteOutcome append_entry(Store& store, Files& files, const Key& key, std::string_view path, std::span<const u8> bytes,
+                          std::vector<u8>& write_buf) {
+  {
+    std::shared_lock lock(store.index_mu);
+    if (store.index.contains(key)) return WriteOutcome::Duplicate;
+  }
+  if (path.size() > 0xffff'ffffu || bytes.size() > 0xffff'ffffu) return WriteOutcome::Oversized;
+  const Loc loc{files.data_end, static_cast<u32>(path.size()), static_cast<u32>(bytes.size()), crc32(0, bytes)};
+  const u64 end = files.data_end + loc.record_len();
+  if (end < files.data_end || end > store.cap) return WriteOutcome::OverCap;
+  const usize head_len = kRecordHead + path.size();
+  const bool merge = bytes.size() <= kWriteMergeMax;
+  write_buf.clear();
+  write_buf.resize(head_len);
+  put32(write_buf.data(), kRecordMagic);
+  put32(write_buf.data() + 4, loc.path_len);
+  std::memcpy(write_buf.data() + 8, key.data(), kKey);
+  std::memcpy(write_buf.data() + kRecordHead, path.data(), path.size());
+  if (merge) write_buf.insert(write_buf.end(), bytes.begin(), bytes.end());
+  std::array<u8, kIndexRecord> record{};
+  std::memcpy(record.data(), key.data(), kKey);
+  put64(record.data() + kKey, loc.offset);
+  put32(record.data() + kKey + 8, loc.path_len);
+  put32(record.data() + kKey + 12, loc.len);
+  put32(record.data() + kKey + 16, loc.crc);
+  put32(record.data() + kIndexRecord - 4, crc32(0, std::span<const u8>(record.data(), kIndexRecord - 4)));
+  const bool written = write_all_at(files.data.h, write_buf.data(), write_buf.size(), loc.offset) &&
+                       (merge || write_all_at(files.data.h, bytes.data(), bytes.size(), loc.offset + head_len)) &&
+                       write_all_at(files.index.h, record.data(), record.size(), files.index_end);
+  if (!written) return WriteOutcome::Failed;
+  if (write_buf.capacity() > kScratchRetainCap) std::vector<u8>().swap(write_buf);
+  files.data_end += loc.record_len();
+  files.index_end += kIndexRecord;
+  usize entries;
+  {
+    std::unique_lock lock(store.index_mu);
+    store.index[key] = loc;
+    entries = store.index.size();
+  }
+  g_stored.fetch_add(1, std::memory_order_relaxed);
+  g_stored_bytes.fetch_add(loc.len, std::memory_order_relaxed);
+  g_entries.store(entries, std::memory_order_relaxed);
+  g_data_end.store(files.data_end, std::memory_order_relaxed);
+  return WriteOutcome::Stored;
+}
+
 // The writer: appends each queued entry not already stored, data record
-// first, then its index record, then makes it visible.
+// first, then its index record, then makes it visible. Stops after a write
+// error, so entries enqueued late neither overwrite anything nor fill the log.
 void write(Store& store, Files files) {
+  std::vector<u8> write_buf;
   for (;;) {
     std::optional<Entry> taken;
     {
       std::unique_lock lock(store.queue_mu);
       store.writing_one = false;
-      if (store.queue.empty()) store.idle.notify_all();
-      store.wake.wait(lock, [&] { return !store.queue.empty(); });
+      for (;;) {
+        if (!g_writing.load(std::memory_order_acquire)) {
+          store.queue.clear();
+          store.idle.notify_all();
+          return;
+        }
+        if (!store.queue.empty()) break;
+        store.idle.notify_all();
+        store.wake.wait(lock);
+      }
       taken.emplace(std::move(store.queue.front()));
       store.queue.pop_front();
       store.writing_one = true;
     }
-    Entry& entry = *taken;
-    const auto bytes = entry.bytes.bytes();
-    const usize n = bytes.size();
-    const u64 hash = detail::fnv(entry.key);
-    {
-      std::shared_lock lock(store.index_mu);
-      if (store.index.contains(hash)) {
+    const Entry& entry = *taken;
+    switch (append_entry(store, files, entry.key, entry.path, entry.bytes.bytes(), write_buf)) {
+      case WriteOutcome::Stored:
+        break;
+      case WriteOutcome::Duplicate:
         g_duplicates.fetch_add(1, std::memory_order_relaxed);
-        continue;
+        break;
+      case WriteOutcome::OverCap:
+        if (!g_full.exchange(true, std::memory_order_relaxed))
+          LARP_LOG(Debug, "dstorage", "dstorage store: full (LARP_DSTORAGE_CACHE_GB); nothing more is stored",
+                   log_arg("cap_gb", store.cap >> 30));
+        g_over_cap.fetch_add(1, std::memory_order_relaxed);
+        break;
+      case WriteOutcome::Oversized:
+        g_dropped.fetch_add(1, std::memory_order_relaxed);
+        break;
+      case WriteOutcome::Failed: {
+        LARP_LOG(Warn, "dstorage", "dstorage store: a write failed; nothing more is stored in this run",
+                 log_arg("os", static_cast<u32>(GetLastError())));
+        taken.reset();
+        std::lock_guard lock(store.queue_mu);
+        g_writing.store(false, std::memory_order_release);
+        store.queue.clear();
+        store.writing_one = false;
+        store.idle.notify_all();
+        return;
       }
     }
-    const Loc loc{files.data_end, static_cast<u32>(entry.path.size()), static_cast<u32>(n), crc32(0, bytes)};
-    if (files.data_end + loc.record_len() > store.cap) {
-      if (!g_full.exchange(true, std::memory_order_relaxed))
-        LARP_LOG(Debug, "dstorage", "dstorage store: full (LARP_DSTORAGE_CACHE_GB); nothing more is stored",
-                 log_arg("cap_gb", store.cap >> 30));
-      g_over_cap.fetch_add(1, std::memory_order_relaxed);
-      continue;
-    }
-    std::vector<u8> head(kRecordHead + entry.path.size());
-    put32(head.data(), kRecordMagic);
-    put32(head.data() + 4, loc.path_len);
-    std::memcpy(head.data() + 8, entry.key.data(), kKey);
-    std::memcpy(head.data() + kRecordHead, entry.path.data(), entry.path.size());
-    std::array<u8, kIndexRecord> record{};
-    std::memcpy(record.data(), entry.key.data(), kKey);
-    put64(record.data() + kKey, loc.offset);
-    put32(record.data() + kKey + 8, loc.path_len);
-    put32(record.data() + kKey + 12, loc.len);
-    put32(record.data() + kKey + 16, loc.crc);
-    put32(record.data() + kIndexRecord - 4, crc32(0, std::span<const u8>(record.data(), kIndexRecord - 4)));
-    const bool written = write_all_at(files.data.h, head.data(), head.size(), loc.offset) &&
-                         write_all_at(files.data.h, bytes.data(), n, loc.offset + head.size()) &&
-                         write_all_at(files.index.h, record.data(), record.size(), files.index_end);
-    if (!written) {
-      g_writing.store(false, std::memory_order_relaxed);
-      LARP_LOG(Warn, "dstorage", "dstorage store: a write failed; nothing more is stored in this run",
-               log_arg("os", static_cast<u32>(GetLastError())));
-      std::lock_guard lock(store.queue_mu);
-      store.queue.clear();
-      continue;
-    }
-    files.data_end += loc.record_len();
-    files.index_end += kIndexRecord;
-    usize entries;
-    {
-      std::unique_lock lock(store.index_mu);
-      store.index[hash] = loc;
-      entries = store.index.size();
-    }
-    g_stored.fetch_add(1, std::memory_order_relaxed);
-    g_stored_bytes.fetch_add(loc.len, std::memory_order_relaxed);
-    g_entries.store(entries, std::memory_order_relaxed);
-    g_data_end.store(files.data_end, std::memory_order_relaxed);
   }
 }
 
-// Each thread's own read handle on the data file.
+// Each thread's own read handle on the data file (opened again when the
+// store's file is another, or the last opening failed) and a scratch buffer
+// kept between hits.
 struct Reader {
-  std::optional<Handle> file;
+  std::optional<std::pair<Path, Handle>> open;
+  std::vector<u8> scratch;
+
+  HANDLE file_for(const Path& path) {
+    if (!open || open->first != path) {
+      Handle h(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr));
+      if (h.ok())
+        open.emplace(path, std::move(h));
+      else
+        open.reset();
+    }
+    return open ? open->second.h : INVALID_HANDLE_VALUE;
+  }
+
+  void return_scratch(std::vector<u8>&& buf) {
+    if (buf.capacity() <= kScratchRetainCap && buf.capacity() > scratch.capacity()) scratch = std::move(buf);
+  }
 };
 thread_local Reader t_reader;
 
+// Why a stored result was not served: this thread has no handle on the data
+// file, or the record is not what the index says.
+enum class Unread : u8 { NoReader, Bad };
+
+// Reads and checks the record at `loc`, through this thread's own handle on
+// the data file and its scratch buffer.
+std::expected<Stored, Unread> read_record(Store& store, const Key& key, const FileId& file, Loc loc) {
+  const usize need = static_cast<usize>(loc.record_len());
+  Reader& reader = t_reader;
+  const HANDLE f = reader.file_for(store.data);
+  if (f == INVALID_HANDLE_VALUE) return std::unexpected(Unread::NoReader);
+  std::vector<u8> record = std::exchange(reader.scratch, {});
+  if (record.size() < need) record.resize(need);
+  const bool read = read_all_at(f, record.data(), need, loc.offset);
+  const usize start = kRecordHead + loc.path_len;
+  const u8* r = record.data();
+  const bool ok = read && get32(r) == kRecordMagic && get32(r + 4) == loc.path_len &&
+                  std::memcmp(r + 8, key.data(), kKey) == 0 && loc.path_len == file.path.size() &&
+                  std::memcmp(r + kRecordHead, file.path.data(), loc.path_len) == 0 &&
+                  crc32(0, std::span<const u8>(r + start, need - start)) == loc.crc;
+  if (!ok) {
+    reader.return_scratch(std::move(record));
+    return std::unexpected(Unread::Bad);
+  }
+  Stored stored;
+  stored.record = std::move(record);
+  stored.start = start;
+  stored.end = need;
+  return stored;
+}
+
+std::optional<Stored> get_from(Store& store, const Key& key, const FileId& file) {
+  Loc loc;
+  {
+    std::shared_lock lock(store.index_mu);
+    const auto it = store.index.find(key);
+    if (it == store.index.end()) {
+      g_misses.fetch_add(1, std::memory_order_relaxed);
+      return std::nullopt;
+    }
+    loc = it->second;
+  }
+  auto stored = read_record(store, key, file, loc);
+  if (stored) {
+    g_hits.fetch_add(1, std::memory_order_relaxed);
+    g_hit_bytes.fetch_add(loc.len, std::memory_order_relaxed);
+    return std::move(*stored);
+  }
+  if (stored.error() == Unread::NoReader) {
+    g_unready.fetch_add(1, std::memory_order_relaxed);
+    return std::nullopt;
+  }
+  g_bad.fetch_add(1, std::memory_order_relaxed);
+  std::unique_lock lock(store.index_mu);
+  if (const auto it = store.index.find(key); it != store.index.end() && it->second == loc) store.index.erase(it);
+  return std::nullopt;
+}
+
 }  // namespace
 
+Stored::~Stored() {
+  if (record.capacity() <= kScratchRetainCap && !record.empty()) t_reader.return_scratch(std::move(record));
+}
+
 namespace detail {
+
+u64 parse_cap_bytes(std::optional<std::string_view> raw) noexcept {
+  u64 gb = kDefaultCapGb;
+  if (raw) {
+    std::string_view v = *raw;
+    const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    while (!v.empty() && space(v.front())) v.remove_prefix(1);
+    while (!v.empty() && space(v.back())) v.remove_suffix(1);
+    if (!v.empty() && v.front() == '+') v.remove_prefix(1);
+    u64 x = 0;
+    bool ok = !v.empty();
+    for (const char c : v) {
+      if (c < '0' || c > '9' || x > (~u64{0} - static_cast<u64>(c - '0')) / 10) {
+        ok = false;
+        break;
+      }
+      x = x * 10 + static_cast<u64>(c - '0');
+    }
+    if (ok) gb = x;
+  }
+  return gb > (~u64{0} >> 30) ? ~u64{0} : gb << 30;
+}
+
+struct Private::Impl {
+  Store store;
+  Path dir;
+  std::optional<Files> files;
+  std::vector<u8> write_buf;
+};
+
+Private::Private(const Path& dir, u64 cap) : impl_(new Impl) {
+  impl_->dir = dir;
+  impl_->store.data = dir / L"data-cpp.bin";
+  impl_->store.cap = cap;
+}
+Private::~Private() {
+  forget_reader_for_tests();
+  delete impl_;
+}
+bool Private::load() {
+  impl_->files.reset();
+  impl_->files = store::load(impl_->store, impl_->dir);
+  return impl_->files.has_value();
+}
+void Private::close_files() { impl_->files.reset(); }
+Private::Outcome Private::append(const FileId& file, const Request& request, std::span<const u8> payload) {
+  if (!impl_->files) return Outcome::Failed;
+  switch (append_entry(impl_->store, *impl_->files, key_of(file, request), file.path, payload, impl_->write_buf)) {
+    case WriteOutcome::Stored: return Outcome::Stored;
+    case WriteOutcome::Duplicate: return Outcome::Duplicate;
+    case WriteOutcome::OverCap: return Outcome::OverCap;
+    case WriteOutcome::Oversized: return Outcome::Oversized;
+    case WriteOutcome::Failed: break;
+  }
+  return Outcome::Failed;
+}
+std::optional<Stored> Private::get(const FileId& file, const Request& request) {
+  return get_from(impl_->store, key_of(file, request), file);
+}
+bool Private::no_reader(const FileId& file, const Request& request) {
+  const Loc loc{kHeader, static_cast<u32>(file.path.size()), 0, 0};
+  const auto read = read_record(impl_->store, key_of(file, request), file, loc);
+  return !read && read.error() == Unread::NoReader;
+}
+bool Private::holds(const FileId& file, const Request& request) {
+  std::shared_lock lock(impl_->store.index_mu);
+  return impl_->store.index.contains(key_of(file, request));
+}
+usize Private::entries() {
+  std::shared_lock lock(impl_->store.index_mu);
+  return impl_->store.index.size();
+}
+u64 Private::data_end() const { return impl_->files ? impl_->files->data_end : 0; }
+u64 Private::index_end() const { return impl_->files ? impl_->files->index_end : 0; }
+bool Private::write_data(u64 at, std::span<const u8> bytes) {
+  return impl_->files && write_all_at(impl_->files->data.h, bytes.data(), bytes.size(), at);
+}
+bool Private::write_index(u64 at, std::span<const u8> bytes) {
+  return impl_->files && write_all_at(impl_->files->index.h, bytes.data(), bytes.size(), at);
+}
+std::optional<u64> Private::payload_offset(const FileId& file, const Request& request) {
+  std::shared_lock lock(impl_->store.index_mu);
+  const auto it = impl_->store.index.find(key_of(file, request));
+  if (it == impl_->store.index.end()) return std::nullopt;
+  return it->second.offset + kRecordHead + it->second.path_len;
+}
+
+void forget_reader_for_tests() { t_reader.open.reset(); }
+void drop_reader_scratch_for_tests() { std::vector<u8>().swap(t_reader.scratch); }
+usize reader_scratch_capacity_for_tests() { return t_reader.scratch.capacity(); }
 
 u64 fnv(std::span<const u8> bytes) noexcept {
   u64 h = 0xcbf2'9ce4'8422'2325;
@@ -336,6 +577,9 @@ std::array<u8, 32> identity() noexcept {
   const u64 m = blob.size();
   h.pod(m);
   h.update(blob);
+  // The A/B switch changes what the decoder writes for BC7.
+  const u8 old_bc7 = bcpack::old_bc7_reading() ? 1 : 0;
+  h.update(&old_bc7, 1);
   return h.finish256();
 }
 
@@ -367,16 +611,11 @@ void open(const Path& dir) {
   bool first = false;
   std::call_once(g_once, [&] { first = true; });
   if (!first) return;
-  u64 cap_gb = kDefaultCapGb;
-  if (const char* v = std::getenv("LARP_DSTORAGE_CACHE_GB")) {
-    char* end = nullptr;
-    const unsigned long long x = std::strtoull(v, &end, 10);
-    if (end != v && *end == 0) cap_gb = x;
-  }
+  const char* const raw = std::getenv("LARP_DSTORAGE_CACHE_GB");
   g_store = new Store;
   g_store->data = dir / L"data-cpp.bin";
-  g_store->cap = cap_gb << 30;
-  g_state.store(kLoading, std::memory_order_relaxed);
+  g_store->cap = detail::parse_cap_bytes(raw ? std::optional<std::string_view>(raw) : std::nullopt);
+  g_state.store(kLoading, std::memory_order_release);
   struct Start {
     Path dir;
   };
@@ -385,10 +624,10 @@ void open(const Path& dir) {
     const std::unique_ptr<Start> start(static_cast<Start*>(p));
     SetThreadDescription(GetCurrentThread(), L"dstorage store");
     if (auto files = load(*g_store, start->dir)) {
-      g_state.store(kReady, std::memory_order_relaxed);
+      g_state.store(kReady, std::memory_order_release);
       write(*g_store, std::move(*files));
     } else {
-      g_state.store(kFailed, std::memory_order_relaxed);
+      g_state.store(kFailed, std::memory_order_release);
       LARP_LOG(Warn, "dstorage", "dstorage store: cannot be opened; nothing is stored or served",
                log_arg("dir", start->dir.string()), log_arg("os", static_cast<u32>(GetLastError())));
     }
@@ -397,7 +636,7 @@ void open(const Path& dir) {
   const HANDLE t = CreateThread(nullptr, 0, static_cast<LPTHREAD_START_ROUTINE>(body), start, 0, nullptr);
   if (t == nullptr) {
     delete start;
-    g_state.store(kFailed, std::memory_order_relaxed);
+    g_state.store(kFailed, std::memory_order_release);
     return;
   }
   CloseHandle(t);
@@ -420,7 +659,7 @@ Kept::~Kept() { g_pending.fetch_sub(bytes_.size(), std::memory_order_relaxed); }
 
 std::optional<Wanted> Wanted::of(const Request& request, const FileId* file) {
   if ((request.options & kBcpack) == 0) return std::nullopt;
-  const u8 s = g_state.load(std::memory_order_relaxed);
+  const u8 s = g_state.load(std::memory_order_acquire);
   if (s != kLoading && s != kReady) return std::nullopt;
   if ((request.options & kMemorySource) != 0) {
     g_memory.fetch_add(1, std::memory_order_relaxed);
@@ -434,52 +673,15 @@ std::optional<Wanted> Wanted::of(const Request& request, const FileId* file) {
 }
 
 std::optional<Stored> Wanted::get() const {
-  if (g_state.load(std::memory_order_relaxed) != kReady || g_store == nullptr) {
+  if (g_state.load(std::memory_order_acquire) != kReady || g_store == nullptr) {
     g_unready.fetch_add(1, std::memory_order_relaxed);
     return std::nullopt;
   }
-  Store& store = *g_store;
-  const u64 hash = detail::fnv(key_);
-  Loc loc;
-  {
-    std::shared_lock lock(store.index_mu);
-    const auto it = store.index.find(hash);
-    if (it == store.index.end()) {
-      g_misses.fetch_add(1, std::memory_order_relaxed);
-      return std::nullopt;
-    }
-    loc = it->second;
-  }
-  // This thread's own handle on the data file.
-  if (!t_reader.file)
-    t_reader.file.emplace(CreateFileW(store.data.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-  if (!t_reader.file->ok()) {
-    g_unready.fetch_add(1, std::memory_order_relaxed);
-    return std::nullopt;
-  }
-  Stored stored;
-  stored.record.resize(static_cast<usize>(loc.record_len()));
-  stored.start = kRecordHead + loc.path_len;
-  const bool read = read_all_at(t_reader.file->h, stored.record.data(), stored.record.size(), loc.offset);
-  const u8* r = stored.record.data();
-  const bool ok = read && get32(r) == kRecordMagic && get32(r + 4) == loc.path_len &&
-                  std::memcmp(r + 8, key_.data(), kKey) == 0 && loc.path_len == file_->path.size() &&
-                  std::memcmp(r + kRecordHead, file_->path.data(), loc.path_len) == 0 &&
-                  crc32(0, stored.bytes()) == loc.crc;
-  if (ok) {
-    g_hits.fetch_add(1, std::memory_order_relaxed);
-    g_hit_bytes.fetch_add(loc.len, std::memory_order_relaxed);
-    return stored;
-  }
-  g_bad.fetch_add(1, std::memory_order_relaxed);
-  std::unique_lock lock(store.index_mu);
-  if (const auto it = store.index.find(hash); it != store.index.end() && it->second == loc) store.index.erase(it);
-  return std::nullopt;
+  return get_from(*g_store, key_, *file_);
 }
 
 std::optional<Kept> Wanted::keep(std::span<const u8> bytes) const {
-  if (!g_writing.load(std::memory_order_relaxed) || g_state.load(std::memory_order_relaxed) == kFailed)
+  if (!g_writing.load(std::memory_order_acquire) || g_state.load(std::memory_order_acquire) == kFailed)
     return std::nullopt;
   if (g_full.load(std::memory_order_relaxed)) {
     g_over_cap.fetch_add(1, std::memory_order_relaxed);
@@ -498,6 +700,7 @@ void Wanted::put(Kept bytes) const {
   if (g_store == nullptr) return;
   {
     std::lock_guard lock(g_store->queue_mu);
+    if (!g_writing.load(std::memory_order_acquire)) return;
     g_store->queue.push_back(Entry{key_, file_->path, std::move(bytes)});
   }
   g_store->wake.notify_one();
@@ -526,7 +729,7 @@ void Wanted::checked(const Request& request, std::span<const u8> stored,
 
 void report() {
   const auto take = [](std::atomic<u64>& a) { return a.exchange(0, std::memory_order_relaxed); };
-  const u8 s = g_state.load(std::memory_order_relaxed);
+  const u8 s = g_state.load(std::memory_order_acquire);
   const char* state = s == kOff       ? "off"
                       : s == kLoading ? "being read"
                       : s == kReady   ? (g_full.load() ? "full" : !g_writing.load() ? "on, not writing" : "on")

@@ -243,6 +243,20 @@ void Module::replace_const(V old, V to) {
   if (old.index != to.index) consts_[old.index] = consts_[to.index];
 }
 
+std::optional<V> Module::existing_dx_op(std::string_view name, Ty ret, Ty opcode_ty, std::span<const V> args) const {
+  std::string full = "dx.op.";
+  full += name;
+  const auto it = func_ids_.find(full);
+  if (it == func_ids_.end()) return std::nullopt;
+  const TypeDef* def = type_def(funcs_[it->second].ty);
+  if (def == nullptr || def->kind != TypeDef::Func) return std::nullopt;
+  if (def->of != ret || def->list.size() != 1 + args.size() || def->list[0] != opcode_ty) return std::nullopt;
+  for (usize i = 0; i < args.size(); ++i) {
+    if (def->list[1 + i] != type_of(args[i])) return std::nullopt;
+  }
+  return V::func(it->second);
+}
+
 V Module::function(std::string_view name, Ty ty, std::optional<Attr> attr, bool body) {
   if (const auto it = func_ids_.find(name); it != func_ids_.end()) return V::func(it->second);
   const u32 i = static_cast<u32>(funcs_.size());

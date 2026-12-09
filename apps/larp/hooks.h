@@ -24,7 +24,25 @@ namespace larp::app::title_hooks {
 
 // ---- hooks.cpp
 void constant_uploads(std::string_view blake3_hex, uptr base);
+// The audio mix's early return gives the stream lock back, and the title's
+// mode without an audio output is said.
+void audio_mix_unlock(std::string_view blake3_hex, uptr base);
+// The Rust detours the title's spatial audio initializer here (larp-hle
+// spatial_fallback.rs, not ported): says so, places nothing.
+void spatial_audio_init(std::string_view blake3_hex, uptr base);
 void capacities(std::string_view blake3_hex, uptr base);
+// The 16-bit range allocator's slot ensure under the allocator's own lock,
+// and its free-node check made to reject the -1 link.
+void range_allocator(std::string_view blake3_hex, uptr base);
+// The UI memory pool's size for a custom output resolution (run.rs places it
+// right after the settings are loaded, where a resolution is asked for and
+// it is not one of the native ultrawide ones).
+void ui_pool_for_resolution(std::string_view blake3_hex, uptr base, bool series_s, std::pair<u32, u32> size);
+// The native ultrawide output profile: the display mode, the temporal scale,
+// the UI pool and the settings copy's three values, all checked before the
+// first is written. A text when refused (nothing is changed then).
+[[nodiscard]] std::optional<std::string> ultrawide_output(std::string_view blake3_hex, uptr base, bool series_s,
+                                                          std::pair<u32, u32> output, std::pair<u32, u32> legacy);
 // `budget`: the pool budget the launch asked for in the title's place, bytes.
 [[nodiscard]] std::optional<std::string> stream_pager(std::string_view blake3_hex, uptr base,
                                                       std::optional<u64> budget);
@@ -39,11 +57,21 @@ void wcheap_final(std::string_view blake3_hex, uptr base);
 void view_pool_free(std::string_view blake3_hex, uptr base);
 void stream_band_choice(std::string_view blake3_hex, uptr base);
 void settings(std::string_view blake3_hex, uptr base);
+// After `settings`: the world LOD scale held at the option's value.
+void lod_scale(std::string_view blake3_hex, uptr base);
+// The camera selector: the first-person option then switches the view.
+void first_person(std::string_view blake3_hex, uptr base);
+// The first-person option's value (larp-hle firstperson.rs `set`, `on`).
+void first_person_set(bool on) noexcept;
+[[nodiscard]] bool first_person_on() noexcept;
 void rain_height_range(std::string_view blake3_hex, uptr base);
 void video_planes(std::string_view blake3_hex, uptr base);
 // For run.cpp's upscaler and ray-tracing builder import hooks (the Rust's
 // run.rs `dlss` and `bvh_builder`): each says whether its detours are in.
 [[nodiscard]] bool upscaler_mode(uptr base, const game::hooks::UpscalerMode& mode);
+// Only the pick: a console's FidelityFX pick (7) falls back to the title's
+// own upscaler (6) while no PC upscaler answers. True when it is in.
+bool upscaler_mode_pick_only(uptr base, const game::hooks::UpscalerMode& mode);
 [[nodiscard]] bool camera_source(std::string_view blake3_hex, uptr base);
 [[nodiscard]] bool bvh_memory(std::string_view blake3_hex, uptr base);
 
@@ -65,12 +93,17 @@ namespace copyback {
 
 // ---- the layer's settings (larp-hle settings.rs), filled by its port.
 // Until `set_settings_calls` is called the settings hooks are not placed
-// (the title's settings are its own) and the back-buffer budget is the stock.
+// (the title's settings are its own).
 struct SettingsCalls {
-  // settings::output_size: the run's output size where the environment names it.
+  // Not read by the hooks any more (the released build sizes the UI pool
+  // from the asked resolution at the start: `ui_pool_for_resolution`).
   std::optional<std::pair<u32, u32>> (*output_size)() = nullptr;
-  // settings::on_output: `f(w, h)` at the title's first settings apply.
   void (*on_output)(void (*f)(u32 w, u32 h)) = nullptr;
+  // settings::live, lod_scale_at(address), lod_scale_once: the hold of the
+  // world LOD scale (`lod_scale`). Null: the settings of this build hold none.
+  bool (*live)() = nullptr;
+  void (*lod_scale_at)(uptr at) = nullptr;
+  void (*lod_scale_once)() = nullptr;
   // settings::applying(block), asking(manager), hooked(table, live).
   void (*applying)(u8* settings) = nullptr;
   void (*asking)(uptr manager) = nullptr;
@@ -89,8 +122,23 @@ void set_settings_calls(const SettingsCalls& calls) noexcept;
 [[nodiscard]] uptr title_tls_block() noexcept;
 
 // ---- pure parts, for the unit tests
-// The back-buffer block's budget for a `w` x `h` output; none at 4K (the stock).
-[[nodiscard]] std::optional<u32> backbuffer_budget_for(u32 w, u32 h) noexcept;
+// The 2 MiB-aligned UI memory pool for two 3840x2160 legacy UI surfaces plus
+// two `w` x `h` RGBA8 targets of 64 KiB tiles (128x128 texels a tile).
+[[nodiscard]] u32 ui_pool_bytes_for(u32 w, u32 h) noexcept;
+[[nodiscard]] u32 ui_pool_bytes_for_layout(std::pair<u32, u32> legacy, std::pair<u32, u32> output) noexcept;
+// The code for the settings copy's cave (`ultrawide_output`); none when a
+// displacement does not fit or the code is longer than the cave.
+[[nodiscard]] std::optional<std::vector<u8>> settings_cave_bytes(uptr base, std::pair<u32, u32> output,
+                                                                 std::pair<u32, u32> legacy,
+                                                                 std::optional<uptr> stage);
+// Offset in the image of the settings copy's cave.
+inline constexpr u32 kSettingsCave = 0x055f'f285;
+// The title's upscaler pick, by its caps byte and whether a PC upscaler answers.
+[[nodiscard]] u32 map_upscaler_mode(u32 picked, u8 caps, bool pc_upscaler_answers) noexcept;
+// At the entry of the title's camera selector: the view mode at `mode` is
+// made first person while the option is on, and the title's own again once
+// it is off (larp-hle firstperson.rs `selecting`).
+void first_person_selecting(u32* mode) noexcept;
 // (destination, size) of each physical chunk of a title resource map.
 [[nodiscard]] std::vector<std::pair<uptr, usize>> physical_chunks(const u8* map);
 // The title's band of a streamed texture less `drop` levels, at least 0.

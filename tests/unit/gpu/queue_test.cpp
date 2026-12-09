@@ -106,7 +106,7 @@ qu::QueueHooks fake_hooks() {
     said("late " + consumed(t) + " kind " + std::to_string(kind) + " after " + std::to_string(after[0]) + "," +
          std::to_string(after[1]));
   };
-  h.host_late_signal = [](uptr, u64 value) {
+  h.host_late_signal = [](ob::This, u64 value) {
     if (g_late_signal) said("late signal " + std::to_string(value));
     return g_late_signal.load();
   };
@@ -171,7 +171,20 @@ TEST(gpu_queue_tables_descriptions_and_layouts) {
   u64 frequency = 0;
   CHECK(at<ob::Hresult (*)(ob::This, u64*)>(q, 16)(q, &frequency) == ob::kOk && frequency == 100'000'000);
   CHECK(at<ob::Hresult (*)(ob::This, u64*)>(q, 16)(q, nullptr) == ob::kInvalidArg);
-  at<void (*)(ob::This)>(q, 11)(q);  // markers: nothing
+  // Markers and events: nothing with no PIX module behind them.
+  at<void (*)(ob::This, u32, const void*, u32)>(q, 11)(q, 0, nullptr, 0);
+  at<void (*)(ob::This, u32, const void*, u32)>(q, 12)(q, 0, nullptr, 0);
+  at<void (*)(ob::This)>(q, 13)(q);
+  // Suspend settles what was sent to the card; Resume has nothing to undo.
+  static int settled;
+  settled = 0;
+  qu::QueueHooks suspending;
+  suspending.host_settle_for_suspend = [] { ++settled; };
+  qu::set_queue_hooks(suspending);
+  CHECK(at<ob::Hresult (*)(ob::This)>(q, 21)(q) == ob::kOk && settled == 1);
+  CHECK(at<ob::Hresult (*)(ob::This)>(q, 22)(q) == ob::kOk && settled == 1);
+  qu::set_queue_hooks({});
+  CHECK(at<ob::Hresult (*)(ob::This)>(q, 21)(q) == ob::kOk);
   ob::This same = nullptr, parent = nullptr;
   const auto query = at<ob::Hresult (*)(ob::This, const ob::Iid*, ob::This*)>(q, 0);
   CHECK(query(q, &gpu::kPageableIids[2], &same) == ob::kOk && same == q);
@@ -204,9 +217,18 @@ TEST(gpu_queue_tables_descriptions_and_layouts) {
   REQUIRE(qn != nullptr);
   CHECK(qn->table() != older);
   for (const usize slot : {0u, 2u, 7u, 10u, 11u, 12u, 13u}) CHECK(qn->table()[slot] == older[slot]);
-  for (const usize slot : {14u, 15u, 16u, 26u, 30u, 32u, 33u}) CHECK(qn->table()[slot + 2] == older[slot]);
+  for (const usize slot : {14u, 15u, 16u, 21u, 22u, 26u, 30u, 32u, 33u})
+    CHECK(qn->table()[slot + 2] == older[slot]);
   CHECK(at<ob::Hresult (*)(ob::This, u64*)>(qn, 18)(qn, &frequency) == ob::kOk);
-  CHECK(at<ob::Hresult (*)()>(qn, 14)() == ob::kNotImpl && at<ob::Hresult (*)()>(qn, 37)() == ob::kNotImpl);
+  // Suspend and Resume at 0xb8 and 0xc0; the two methods only newer queues
+  // have at 0x70 and 0x78 (InsertGpuMarker, InsertTimingMarker): nothing
+  // with no PIX module behind them.
+  CHECK(at<ob::Hresult (*)(ob::This)>(qn, 0xb8 / 8)(qn) == ob::kOk);
+  CHECK(at<ob::Hresult (*)(ob::This)>(qn, 0xc0 / 8)(qn) == ob::kOk);
+  CHECK(qn->table()[14] != older[14] && qn->table()[15] != older[15] && qn->table()[14] != qn->table()[15]);
+  at<void (*)(ob::This, u8, const void*, u32)>(qn, 14)(qn, 1, nullptr, 0);
+  at<void (*)(ob::This, u8)>(qn, 15)(qn, 1);
+  CHECK(at<ob::Hresult (*)()>(qn, 37)() == ob::kNotImpl);
   CHECK(let_go(qn) == 0);
   gpu::device::detail::reset_newer();
 }
@@ -272,7 +294,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   g_dropped = 0;
   FakeList a('A'), b('B'), c('C'), d('D');
   std::atomic<u32> word{0};
-  c.waits.push_back({reinterpret_cast<u64>(&word), 3, 1, false});  // until the word is 1
+  c.waits.push_back({reinterpret_cast<u64>(&word), 3, 1, 0xFFFF'FFFFu});  // until the word is 1
   const ob::This abcd[4] = {&a.header, &b.header, &c.header, &d.header};
   const ob::This q = make_queue(2), g = make_fence(0);
   REQUIRE(q != nullptr && g != nullptr);
@@ -300,7 +322,7 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   auto report = report_of_held();
   REQUIRE(report.size() == 1);
   CHECK(report[0].find("kind 2 stands at ValueWait { address: " + std::to_string(reinterpret_cast<u64>(&word)) +
-                       ", comparison: 3, reference: 1, wide: false } (in memory now: Some(0)); behind it 0 fence "
+                       ", comparison: 3, reference: 1, mask: Some(4294967295) } (in memory now: Some(0)); behind it 0 fence "
                        "waits, 1 value waits, 1 submissions, 1 signals") != std::string::npos);
   // What it is given meanwhile goes behind, whole.
   execute(q, 2, abcd);
@@ -382,6 +404,15 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
   planes[3] = {1, 1, &abcd[3], nullptr, nullptr, 0, {}};  // no host copy
   CHECK(at<Present>(p, 30)(p, 4, planes, nullptr) == ob::kOk);
   CHECK(shown == std::vector<std::string>({"drew 12", "reflex begins", "present A over B", "reflex ends 77"}));
+  // The interface given first and the scene second, in the HDR10 colour
+  // space: the scene is the base, the others laid over it in their order.
+  shown.clear();
+  qu::Plane hdr[3] = {};
+  hdr[0] = {1, 1, &abcd[1], nullptr, nullptr, 0, {}};
+  hdr[1] = {1, 1, &abcd[0], nullptr, nullptr, 12, {}};
+  hdr[2] = {1, 1, &abcd[2], nullptr, nullptr, 0, {}};
+  CHECK(at<Present>(p, 30)(p, 3, hdr, nullptr) == ob::kOk);
+  CHECK(shown == std::vector<std::string>({"drew 12", "reflex begins", "present A over BC", "reflex ends 77"}));
   // A first resource with no host side, or no host device: nothing is shown.
   shown.clear();
   CHECK(at<Present>(p, 30)(p, 3, planes + 1, nullptr) == ob::kOk);
@@ -397,24 +428,46 @@ TEST(gpu_queue_submissions_cut_at_value_waits) {
 }
 
 TEST(gpu_queue_value_waits_and_bottom_of_pipe_writes) {
-  // The comparison functions, value against reference; 32-bit waits look at the low half.
-  const auto holds = [](u32 comparison, u64 value, u64 reference, bool wide) {
-    return qu::ValueWait{8, comparison, reference, wide}.holds_for(value);
+  // The comparison functions, value against reference; 32-bit waits look at
+  // the low half of the word read, masked, and at the whole reference.
+  constexpr std::optional<u32> kLow = 0xFFFF'FFFFu;
+  const auto holds = [=](u32 comparison, u64 value, u64 reference, bool wide) {
+    return qu::ValueWait{8, comparison, reference, wide ? std::nullopt : kLow}.holds_for(value);
   };
   CHECK(!holds(1, 5, 5, true) && holds(8, 5, 6, true) && holds(0, 5, 6, true) && holds(99, 5, 6, true));
   CHECK(holds(2, 4, 5, true) && !holds(2, 5, 5, true) && holds(3, 5, 5, true) && !holds(3, 4, 5, true));
   CHECK(holds(4, 5, 5, true) && !holds(4, 6, 5, true) && holds(5, 6, 5, true) && !holds(5, 5, 5, true));
   CHECK(holds(6, 4, 5, true) && !holds(6, 5, 5, true) && holds(7, 5, 5, true) && !holds(7, 4, 5, true));
-  CHECK(holds(3, 0x1'0000'0005, 0x2'0000'0005, false) && !holds(3, 0x1'0000'0005, 0x2'0000'0005, true));
+  CHECK(holds(3, 0x1'0000'0005, 5, false) && !holds(3, 0x1'0000'0005, 0x2'0000'0005, false) &&
+        !holds(3, 0x1'0000'0005, 5, true));
+  // list/wait_tests.rs's masks_the_observed_word_only.
+  {
+    const u64 seen = 0x0000'0002'ABCD'0001;
+    const qu::ValueWait masked{reinterpret_cast<u64>(&seen), 3, 1, 0xffffu};
+    CHECK(masked.met() && masked.holds_for(seen));
+    qu::ValueWait other = masked;
+    other.reference = 0xABCD'0001;
+    CHECK(!other.met() && !other.holds_for(seen));
+    other = masked;
+    other.mask = 0u;
+    CHECK(!other.holds_for(~u64{0}));
+    other.reference = 0;
+    CHECK(other.holds_for(~u64{0}));
+    CHECK(masked.text() == "ValueWait { address: " + std::to_string(reinterpret_cast<u64>(&seen)) +
+                               ", comparison: 3, reference: 1, mask: Some(65535) }");
+    other.mask = std::nullopt;
+    CHECK(other.text().ends_with("reference: 0, mask: None }") && other.place().second == 8 &&
+          masked.place().second == 4);
+  }
   // Memory: read through the kernel; no address or no memory counts as met.
   u64 word = 0x1'0000'0002;
   const u64 at_word = reinterpret_cast<u64>(&word);
-  CHECK((qu::ValueWait{at_word, 3, 2, false}.met() && !qu::ValueWait{at_word, 3, 2, true}.met()));
-  CHECK((qu::ValueWait{at_word, 3, 2, false}.now() == 2 && qu::ValueWait{at_word, 3, 2, true}.now() == word));
-  CHECK((qu::ValueWait{0, 1, 0, true}.met() && !qu::ValueWait{0, 1, 0, true}.now()));
+  CHECK((qu::ValueWait{at_word, 3, 2, kLow}.met() && !qu::ValueWait{at_word, 3, 2, std::nullopt}.met()));
+  CHECK((qu::ValueWait{at_word, 3, 2, kLow}.now() == 2 && qu::ValueWait{at_word, 3, 2, std::nullopt}.now() == word));
+  CHECK((qu::ValueWait{0, 1, 0, std::nullopt}.met() && !qu::ValueWait{0, 1, 0, std::nullopt}.now()));
   void* const reserved = VirtualAlloc(nullptr, 0x1000, MEM_RESERVE, PAGE_NOACCESS);
   REQUIRE(reserved != nullptr);
-  const qu::ValueWait nowhere{reinterpret_cast<u64>(reserved), 1, 0, true};
+  const qu::ValueWait nowhere{reinterpret_cast<u64>(reserved), 1, 0, std::nullopt};
   CHECK((nowhere.met() && !nowhere.now() && nowhere.place() == std::pair<uptr, usize>(reinterpret_cast<uptr>(reserved), 8)));
   VirtualFree(reserved, 0, MEM_RELEASE);
   // host::read_into, where it is there.
@@ -430,7 +483,7 @@ TEST(gpu_queue_value_waits_and_bottom_of_pipe_writes) {
     wrote_len = len;
   };
   qu::set_queue_hooks(h);
-  CHECK((qu::ValueWait{at_word, 3, 9, false}.met() && qu::ValueWait{at_word, 3, 9, false}.now() == 9));
+  CHECK((qu::ValueWait{at_word, 3, 9, kLow}.met() && qu::ValueWait{at_word, 3, 9, kLow}.now() == 9));
 
   using W = qu::Written;
   u8 title[16];
@@ -465,4 +518,185 @@ TEST(gpu_queue_value_waits_and_bottom_of_pipe_writes) {
   QueryPerformanceCounter(&after);
   CHECK(cpu >= static_cast<u64>(before.QuadPart) && cpu <= static_cast<u64>(after.QuadPart));
   qu::set_queue_hooks({});
+}
+
+// queue.rs's base plane tests.
+TEST(gpu_queue_base_plane) {
+  constexpr u32 kSrgb = 0, kHdr10 = 12;
+  static ob::Object object(nullptr);
+  const ob::This resource = &object;
+  const auto plane = [&](u32 colour_space, bool with_resource = true) {
+    return qu::Plane{1, with_resource ? 1u : 0u, with_resource ? &resource : nullptr, nullptr, nullptr, colour_space, {}};
+  };
+  // The first plane is the base in SDR.
+  const qu::Plane sdr[2] = {plane(kSrgb), plane(kSrgb)};
+  CHECK(qu::base_plane(sdr) == 0);
+  // The HDR10 scene is the base when the interface comes first; given first it stays the base.
+  const qu::Plane interface_first[2] = {plane(kSrgb), plane(kHdr10)};
+  CHECK(qu::base_plane(interface_first) == 1);
+  const qu::Plane scene_first[2] = {plane(kHdr10), plane(kSrgb)};
+  CHECK(qu::base_plane(scene_first) == 0);
+  // An HDR10 plane without a resource is not the base; no plane gives the first.
+  const qu::Plane no_resource[2] = {plane(kSrgb), plane(kHdr10, false)};
+  CHECK(qu::base_plane(no_resource) == 0);
+  qu::Plane no_list = plane(kHdr10);
+  no_list.resources = nullptr;
+  const qu::Plane counted_only[2] = {plane(kSrgb), no_list};
+  CHECK(qu::base_plane(counted_only) == 0);
+  CHECK(qu::base_plane({}) == 0);
+}
+
+namespace {
+// A stand-in PIX module: the payload is the marker's name.
+gpu::pix::PixHooks fake_pix() {
+  gpu::pix::PixHooks p;
+  p.enabled = [] { return true; };
+  p.forward_enabled = [] { return true; };
+  p.decode_marker_ptr = [](gpu::pix::EventKind kind, u32, const void* data, u32 size) {
+    gpu::pix::DecodedMarker m;
+    m.kind = kind;
+    m.name.assign(static_cast<const char*>(data), size);
+    return std::optional(m);
+  };
+  p.decode_gpu_marker_ptr = [](u8 opcode, const void* data, u32 size) {
+    gpu::pix::DecodedMarker m;
+    m.kind = opcode == 1 ? gpu::pix::EventKind::BeginEvent : gpu::pix::EventKind::SetMarker;
+    m.name.assign(static_cast<const char*>(data), size);
+    return std::optional(m);
+  };
+  p.log_marker = [](std::string_view source, const gpu::pix::DecodedMarker& m) {
+    said("log " + std::string(source) + " " + m.name);
+  };
+  p.log_timing_marker = [](std::string_view source, u8 opcode) {
+    said("timing " + std::string(source) + " " + std::to_string(opcode));
+  };
+  return p;
+}
+ob::This g_progress = nullptr;
+gpu::pix::BeginOutcome g_begin_outcome = gpu::pix::BeginOutcome::Pushed;
+// The host queue's side of the markers: each with the value of the fence
+// `g_progress` then, which tells what ran before it.
+qu::QueueHooks pix_host_hooks() {
+  qu::QueueHooks h;
+  h.host = [] { return g_host.load(); };
+  const auto now = [] { return g_progress != nullptr ? " at " + std::to_string(fe::value(g_progress)) : std::string(); };
+  static std::string (*const progress)() = now;
+  h.host_queue_pix_set_marker = [](u32 kind, std::string_view name) {
+    said("marker " + std::to_string(kind) + " " + std::string(name) + progress());
+  };
+  h.host_queue_pix_begin_event = [](u32 kind, u64, std::string_view name) {
+    said("begin " + std::to_string(kind) + " " + std::string(name) + progress());
+    return g_begin_outcome;
+  };
+  h.host_queue_pix_end_event = [](u32 kind, u64) { said("end " + std::to_string(kind) + progress()); };
+  h.host_queue_pix_drop_owner = [](u32 kind, u64) { said("drop owner " + std::to_string(kind)); };
+  return h;
+}
+using Marker = void (*)(ob::This, u32, const void*, u32);
+void marker(ob::This q, usize slot, const char* name) {
+  at<Marker>(q, slot)(q, 0, name, static_cast<u32>(std::strlen(name)));
+}
+u32 refs(ob::This o) {
+  ob::add_ref(o);
+  return let_go(o);
+}
+}  // namespace
+
+// queue.rs's held_pix_drains_in_strict_order_behind_fence_waits_and_signals:
+// a marker of a queue that holds something waits its turn.
+TEST(gpu_queue_pix_markers_keep_their_place) {
+  g_host = true;
+  take_log();
+  gpu::pix::set_pix_hooks(fake_pix());
+  qu::set_queue_hooks(pix_host_hooks());
+  qu::install();
+  const ob::This q = make_queue(0), gate1 = make_fence(0), gate2 = make_fence(0), progress = make_fence(0);
+  REQUIRE(q != nullptr && gate1 != nullptr && gate2 != nullptr && progress != nullptr);
+  g_progress = progress;
+  const auto wait = at<Signal>(q, 15), signal = at<Signal>(q, 14);
+  const auto end_event = at<void (*)(ob::This)>(q, 13);
+
+  // A queue that holds nothing: at once. An EndEvent with no scope of the
+  // queue's on the host queue is not passed on.
+  marker(q, 11, "Now");
+  end_event(q);
+  CHECK(logged(take_log(), {"log queue Now", "marker 0 Now at 0", "log queue "}));
+
+  // The queue stands at gate1 == 1: markers and signals wait in line.
+  CHECK(wait(q, gate1, 1) == ob::kOk);
+  marker(q, 12, "Frame");
+  CHECK(signal(q, progress, 10) == ob::kOk);
+  marker(q, 11, "AfterTen");
+  CHECK(wait(q, gate2, 2) == ob::kOk);
+  end_event(q);
+  CHECK(signal(q, progress, 20) == ob::kOk);
+  CHECK(logged(take_log(), {"log queue Frame", "log queue AfterTen", "log queue "}));
+  CHECK(fe::value(progress) == 0);
+  const auto report = qu::held_report();
+  REQUIRE(report.size() == 1);
+  CHECK(report[0].find("stands at a wait for the fence") != std::string::npos &&
+        report[0].find("behind it 2 fence waits, 0 value waits, 0 submissions, 2 signals") != std::string::npos);
+
+  // gate1 reached: BeginEvent (progress 0), the signal to 10, the marker
+  // (progress 10), and the queue stands at gate2.
+  CHECK(at<Signal>(q, 14)(nullptr, gate1, 1) == ob::kOk);
+  CHECK(logged(take_log(), {"begin 0 Frame at 0", "marker 0 AfterTen at 10"}));
+  CHECK(fe::value(progress) == 10);
+  CHECK(qu::held_report().size() == 1 && qu::held_report()[0].find("to reach 2 (now 0)") != std::string::npos);
+  // gate2 reached: EndEvent (progress 10), then the signal to 20; nothing is left.
+  CHECK(at<Signal>(q, 14)(nullptr, gate2, 2) == ob::kOk);
+  CHECK(logged(take_log(), {"end 0 at 10"}));
+  CHECK(fe::value(progress) == 20 && qu::held_report().empty());
+
+  // What stands first in a queue's line is said: a marker behind a wait.
+  CHECK(wait(q, gate1, 5) == ob::kOk);
+  marker(q, 12, "Open");
+  // The queue goes with a scope open on its host queue: the host is told,
+  // if there is one (the hook makes none).
+  CHECK(let_go(q) == 0);
+  CHECK(logged(take_log(), {"log queue Open", "drop owner 0"}));
+  CHECK(refs(gate1) == 1);  // the wait it held let its fence go
+
+  // Not forwarded: logged only.
+  gpu::pix::PixHooks quiet = fake_pix();
+  quiet.forward_enabled = [] { return false; };
+  gpu::pix::set_pix_hooks(quiet);
+  const ob::This q2 = make_queue(1);
+  marker(q2, 11, "Quiet");
+  CHECK(logged(take_log(), {"log queue Quiet"}));
+  CHECK(let_go(q2) == 0);
+  CHECK(take_log().empty());  // nothing of its own on the host queue: the host is not told
+
+  g_progress = nullptr;
+  for (const ob::This f : {gate1, gate2, progress}) CHECK(let_go(f) == 0);
+  gpu::pix::set_pix_hooks({});
+  qu::set_queue_hooks({});
+  fe::set_fence_hooks({});
+}
+
+// queue.rs's queued_wait_and_signal_retain_fence_until_drained_or_queue_released.
+TEST(gpu_queue_held_waits_and_signals_keep_their_fences) {
+  qu::set_queue_hooks({});
+  qu::install();
+  {
+    const ob::This q = make_queue(0), gate = make_fence(0), signalled = make_fence(0);
+    REQUIRE(q != nullptr && gate != nullptr && signalled != nullptr);
+    CHECK(refs(gate) == 1);
+    CHECK(at<Signal>(q, 15)(q, gate, 1) == ob::kOk && refs(gate) == 2);            // a held wait keeps its fence
+    CHECK(at<Signal>(q, 14)(q, signalled, 3) == ob::kOk && refs(signalled) == 2);  // and so does a held signal
+    // The title lets its own reference go while the wait is in line: the
+    // fence is there until the wait has run.
+    CHECK(let_go(gate) == 1 && fe::value(gate) == 0);
+    CHECK(fe::signal(gate, 1) == ob::kOk);  // the queues are looked at; the wait's reference was the last
+    CHECK(fe::value(signalled) == 3 && refs(signalled) == 1 && qu::held_report().empty());
+    CHECK(let_go(signalled) == 0 && let_go(q) == 0);
+  }
+  {
+    // A queue freed with a wait in line lets the fence go.
+    const ob::This q = make_queue(0), gate = make_fence(0);
+    CHECK(at<Signal>(q, 15)(q, gate, 1) == ob::kOk && refs(gate) == 2);
+    CHECK(let_go(q) == 0 && refs(gate) == 1);
+    CHECK(let_go(gate) == 0);
+  }
+  fe::set_fence_hooks({});
 }

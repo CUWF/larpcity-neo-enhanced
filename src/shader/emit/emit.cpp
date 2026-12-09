@@ -137,6 +137,14 @@ u32 shader_opt() {
   return passes;
 }
 
+u32 corner_index_mask() {
+  static const bool on = [] {
+    const auto v = env("LARP_MESH_EDGE_FLAGS");
+    return v && *v == "1";
+  }();
+  return on ? 0x1FF : 0x3FF;
+}
+
 std::array<u8, 16> container_digest(std::span<const u8> container) noexcept {
   return container::hash(container.size() >= 20 ? container.subspan(20) : std::span<const u8>{});
 }

@@ -44,6 +44,10 @@ struct BasicInfo {
 constexpr THREADINFOCLASS kThreadBasicInformation = static_cast<THREADINFOCLASS>(0);
 constexpr THREADINFOCLASS kThreadQuerySetWin32StartAddress = static_cast<THREADINFOCLASS>(9);
 
+// The most of a stack copied for a walk (frames_of), and the zeros after.
+constexpr usize kCopyBytes = usize{512} << 10;
+constexpr usize kCopySlack = usize{64} << 10;
+
 struct Frames {
   std::vector<u64> frames;
   i32 priority = 0;
@@ -54,6 +58,9 @@ struct Frames {
 Frames frames_of(HANDLE th) {
   Frames out;
   out.frames.reserve(crash::kMaxFrames);
+  // The copy's buffer is made now, before the suspend below (a suspended
+  // thread may hold the heap's lock).
+  thread_local std::vector<u8> copy(kCopyBytes + kCopySlack);
   BasicInfo info{};
   // Writes `info`, whose layout and size are the system's.
   const NTSTATUS status =
@@ -68,12 +75,30 @@ Frames frames_of(HANDLE th) {
   context.ContextFlags = CONTEXT_FULL;
   out.priority = info.priority;
   out.base = info.base_priority;
+  // The stack is copied while the thread is suspended and unwound after the
+  // resume, in the copy (crash::unwind_copy): unwinding the live stack can
+  // read pages the thread never committed and fault. The read goes through
+  // the kernel, which fails where memory is missing instead of faulting; the
+  // buffer was made before the suspend.
+  std::optional<usize> got;
   // Suspends, reads and resumes a thread that is not this one; nothing
   // between suspend and resume allocates or takes a lock the thread could
-  // hold besides the unwinder's own.
+  // hold.
   if (SuspendThread(th) == static_cast<DWORD>(-1)) return out;
-  if (GetThreadContext(th, &context) != 0) crash::unwind_into(context, low, high, out.frames);
+  if (GetThreadContext(th, &context) != 0) {
+    const uptr rsp = static_cast<uptr>(context.Rsp);
+    const usize want = std::min<usize>(high > rsp ? high - rsp : 0, kCopyBytes);
+    SIZE_T read = 0;
+    const bool ok = rsp >= low && want > 0 &&
+                    ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(rsp), copy.data(), want,
+                                      &read) != 0;
+    got = ok ? want : static_cast<usize>(read);
+  }
   ResumeThread(th);
+  if (got) {
+    std::fill(copy.begin() + static_cast<std::ptrdiff_t>(*got), copy.end(), u8{0});
+    crash::unwind_copy(context, copy, *got, out.frames);
+  }
   return out;
 }
 
@@ -110,30 +135,20 @@ std::optional<double> parse_seconds(std::string_view s) noexcept {
   return value;
 }
 
-// f64::total_cmp's order, as a key.
-i64 total_key(double v) noexcept {
-  i64 bits = std::bit_cast<i64>(v);
-  bits ^= static_cast<i64>(static_cast<u64>(bits >> 63) >> 1);
-  return bits;
-}
-
 struct Schedule {
-  std::vector<double> times;
+  std::vector<u64> times;  // nanoseconds from the start
   u64 start_ns = 0;
 };
 
 DWORD WINAPI run_schedule(void* param) {
   Schedule* schedule = static_cast<Schedule*>(param);
-  for (const double t : schedule->times) {
-    const double at = t > 0.0 ? t : 0.0;  // NaN counts as 0, as f64::max does
-    // A time no Duration holds ended the Rust thread (a panic): so here.
-    if (!(at < 18446744073709551616.0)) break;
+  for (const u64 at : schedule->times) {
     for (;;) {
-      const double elapsed = static_cast<double>(thread::now_ns() - schedule->start_ns) / 1e9;
-      const double left = at - elapsed;
-      if (!(left > 0.0)) break;
-      const double ms = std::ceil(left * 1000.0);
-      Sleep(ms >= 2147483647.0 ? 0x7fffffffu : static_cast<DWORD>(ms));
+      const u64 elapsed = thread::now_ns() - schedule->start_ns;
+      if (at != detail::kNever && elapsed >= at) break;
+      // kNever: sleeps for good, as the Rust thread does on Duration::MAX.
+      const u64 ms = at == detail::kNever ? 0x7fffffffu : (at - elapsed + 999'999) / 1'000'000;
+      Sleep(ms >= 0x7fffffffu ? 0x7fffffffu : static_cast<DWORD>(ms));
     }
     dump_stacks();
   }
@@ -142,6 +157,39 @@ DWORD WINAPI run_schedule(void* param) {
 }
 
 }  // namespace
+
+namespace detail {
+
+std::vector<u64> parse_times(std::string_view list) {
+  std::vector<u64> times;
+  std::string_view rest = list;
+  for (;;) {
+    const usize comma = rest.find(',');
+    if (const auto t = parse_seconds(rest.substr(0, comma))) {
+      const double v = *t;
+      u64 ns;
+      if (!std::isfinite(v)) {
+        ns = kNever;
+      } else if (v <= 0.0) {
+        ns = 0;
+      } else if (v >= 18446744073709551616.0) {  // u64::MAX as f64
+        ns = kNever;
+      } else {
+        // Duration::from_secs_f64 holds it; as nanoseconds a u64 holds 584
+        // years of it, and what is beyond never comes.
+        const double as_ns = v * 1e9;
+        ns = as_ns >= 18446744073709551615.0 ? kNever - 1 : static_cast<u64>(as_ns);
+      }
+      times.push_back(ns);
+    }
+    if (comma == std::string_view::npos) break;
+    rest.remove_prefix(comma + 1);
+  }
+  std::sort(times.begin(), times.end());
+  return times;
+}
+
+}  // namespace detail
 
 void dump_stacks_on_schedule() {
   const DWORD need = GetEnvironmentVariableA("LARP_STACKS", nullptr, 0);
@@ -153,15 +201,7 @@ void dump_stacks_on_schedule() {
 
   Schedule* schedule = new (std::nothrow) Schedule;
   if (schedule == nullptr) return;
-  std::string_view rest = list;
-  for (;;) {
-    const usize comma = rest.find(',');
-    if (const auto t = parse_seconds(rest.substr(0, comma))) schedule->times.push_back(*t);
-    if (comma == std::string_view::npos) break;
-    rest.remove_prefix(comma + 1);
-  }
-  std::stable_sort(schedule->times.begin(), schedule->times.end(),
-                   [](double a, double b) { return total_key(a) < total_key(b); });
+  schedule->times = detail::parse_times(list);
   schedule->start_ns = thread::now_ns();
   const HANDLE th = CreateThread(nullptr, 0, &run_schedule, schedule, 0, nullptr);
   if (th == nullptr) {

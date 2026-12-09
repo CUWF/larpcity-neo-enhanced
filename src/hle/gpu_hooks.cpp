@@ -116,6 +116,10 @@ bool alt_enter(void* hwnd, u32 message, uptr wparam, iptr lparam) noexcept {
 void save_pipeline_cache() noexcept {
   if (auto f = gpu_hooks().save_pipeline_cache) f();
 }
+bool hdr_display_info(f32 out[3]) noexcept {
+  auto f = gpu_hooks().hdr_display_info;
+  return f && f(out);
+}
 
 void on_frame_thread(void (*start)()) noexcept {
   State& s = state();

@@ -86,18 +86,22 @@ struct Side {
 [[nodiscard]] constexpr Side side(u32 layout, u32 access, u32 sync, bool depth_unordered) noexcept {
   // (ALL names every stage: no other bit goes with it. NONE goes with no access.)
   const auto with_copy = [](u32 s) { return ((s & kSyncAll) != 0 || s == kSyncNone) ? s : (s | kSyncCopy); };
-  if (layout == kLayoutDisplayed) return {kLayoutCommon, kAccessCommon, kSyncAll};
-  if (layout == kLayoutUnorderedAccess && depth_unordered) {
-    if (access == kAccessNoAccess) return {kLayoutCommon, access, sync};
-    return {kLayoutCommon, kAccessCommon, with_copy(sync)};
-  }
-  if (layout == kLayoutShaderResource || layout == kLayoutGenericRead || layout == kLayoutDirectGenericRead) {
+  Side out{layout, access, sync};
+  if (layout == kLayoutDisplayed) {
+    out = {kLayoutCommon, kAccessCommon, kSyncAll};
+  } else if (layout == kLayoutUnorderedAccess && depth_unordered) {
+    out = access == kAccessNoAccess ? Side{kLayoutCommon, access, sync}
+                                    : Side{kLayoutCommon, kAccessCommon, with_copy(sync)};
+  } else if (layout == kLayoutShaderResource || layout == kLayoutGenericRead || layout == kLayoutDirectGenericRead) {
     const u32 l = layout == kLayoutShaderResource ? kLayoutGenericRead : layout;
-    if (access != kAccessNoAccess && (access & kAccessShaderResource) != 0)
-      return {l, access | kAccessCopySource, with_copy(sync)};
-    return {l, access, sync};
+    out = access != kAccessNoAccess && (access & kAccessShaderResource) != 0
+              ? Side{l, access | kAccessCopySource, with_copy(sync)}
+              : Side{l, access, sync};
   }
-  return {layout, access, sync};
+  // The enhanced barriers specification requires NONE to pair with NO_ACCESS
+  // and ALL to stand alone. Malformed title scopes are widened.
+  if ((out.sync & kSyncAll) != 0 || (out.sync == kSyncNone && out.access != kAccessNoAccess)) out.sync = kSyncAll;
+  return out;
 }
 
 // The layout a title texture's host texture is made in for the layout the

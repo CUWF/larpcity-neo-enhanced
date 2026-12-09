@@ -12,9 +12,8 @@
 // call returns a placeholder, and `write` returns nothing. A module the Rust
 // builds without a panic is built the same here, byte for byte.
 //
-// bitcode/pairs.rs is here too (pair_lanes, src/shader/emit/pairs.cpp). Not
-// ported yet: the submodule bitcode/opt.rs (needs emit/shader), but for
-// `Effect` and `effect`, which pairs reads.
+// bitcode/pairs.rs is here too (pair_lanes, src/shader/emit/pairs.cpp), and
+// bitcode/opt.rs (optimise, usage, int_k; src/shader/emit/opt.cpp).
 #pragma once
 
 #include <compare>
@@ -242,6 +241,49 @@ enum class Effect : u8 {
 };
 [[nodiscard]] Effect effect(const Func& f) noexcept;
 
+// The clean-up passes of a finished module (bitcode/opt.rs; see opt.cpp).
+namespace opt {
+// Dead-code elimination.
+inline constexpr u32 kDead = 1;
+// Constants folded, identities removed.
+inline constexpr u32 kFold = 2;
+// One instruction for one value.
+inline constexpr u32 kReuse = 4;
+// What a branch taken says about its condition.
+inline constexpr u32 kFacts = 8;
+// One read for one place within a block, while nothing is stored.
+inline constexpr u32 kLoads = 16;
+// One read for one place of a buffer the program cannot change, over the
+// blocks above it.
+inline constexpr u32 kFixed = 64;
+// Not a pass over the module: the lowering of a first-lane read in a wave64
+// program run as two host waves skips the exchange that asks which half has
+// a lane where every lane is in EXEC (the lowering, `v_readfirstlane_b32`).
+inline constexpr u32 kFirst = 32;
+// The passes over the module.
+inline constexpr u32 kModule = kDead | kFold | kReuse | kFacts | kLoads | kFixed;
+// Every pass.
+inline constexpr u32 kAll = kModule | kFirst;
+
+// What the instructions a module writes use, of the features a shader
+// declares by flag (the validator's "flags must match usage").
+struct Usage {
+  // A wave or quad operation.
+  bool wave_ops = false;
+  // A 64-bit integer, as a result or an operand.
+  bool int64 = false;
+  // A typed load of several components from a UAV.
+  bool typed_uav_loads = false;
+  // A handle from the view heap.
+  bool heap_views = false;
+  // A handle from the sampler heap.
+  bool heap_samplers = false;
+  // A 64-bit atomic.
+  bool atomic64 = false;
+  friend constexpr bool operator==(const Usage&, const Usage&) = default;
+};
+}  // namespace opt
+
 struct MdDef {
   enum Kind : u8 { Str, Value, Node };
   Kind kind = Str;
@@ -341,6 +383,7 @@ struct Succs {
 inline constexpr const char* kPairsPanicked = "lane pairs: panicked";
 
 struct Pairing;
+struct Optimiser;
 
 class Module {
  public:
@@ -368,6 +411,12 @@ class Module {
 
   // Gives constant `old` the content of `to` (both stay valid).
   void replace_const(V old, V to);
+
+  // A `dx.op.<name>` function already declared with the signature (`ret`,
+  // [`opcode_ty`, the types of `args`...]); none otherwise. Makes no type
+  // and no function, so a caller that finds none declares it as before.
+  [[nodiscard]] std::optional<V> existing_dx_op(std::string_view name, Ty ret, Ty opcode_ty,
+                                                std::span<const V> args) const;
 
   // A function declaration (or `main` with `body`), found by name.
   V function(std::string_view name, Ty ty, std::optional<Attr> attr, bool body);
@@ -444,6 +493,17 @@ class Module {
   // kPairsPanicked where the Rust panics, the module failed.
   [[nodiscard]] const char* pair_lanes(std::optional<Counter> counter);
 
+  // Runs the clean-up passes named in `passes` (opt::kAll: every one;
+  // bitcode/opt.rs, opt.cpp). Every pass is exact: the module computes the
+  // same values and has the same effects for every input. Where the Rust
+  // panics (an index out of range) the module fails, left as far as the
+  // passes came.
+  void optimise(u32 passes);
+  // See opt::Usage: over the blocks reached from the entry.
+  [[nodiscard]] opt::Usage usage() const;
+  // An integer constant's width and value (the bits of that width).
+  [[nodiscard]] std::optional<std::pair<u32, u64>> int_k(V v) const;
+
   // The `dx.op` code of instruction `i`, if it is such a call.
   [[nodiscard]] std::optional<i64> dx_code(u32 i) const;
 
@@ -471,6 +531,9 @@ class Module {
   [[nodiscard]] bool analyze(Analysis& out) const;
   void split_shared_latches();
   void unify_latches();
+
+  // opt.cpp
+  friend struct Optimiser;
 
   // pairs.cpp
   friend struct Pairing;

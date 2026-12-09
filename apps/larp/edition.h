@@ -17,10 +17,10 @@ inline constexpr std::string_view kWhat = "LarpCity Neo (the C++ edition, not th
 inline constexpr std::string_view kNote =
     "LarpCity Neo is the C++ edition, separate from the regular LarpCity 1.2.x builds";
 
-// `neo-t1 (61a7212)`: the build's name and the commit it was configured at.
+// `neo-t2 (61a7212)`: the build's name and the commit it was configured at.
 inline std::string build() { return std::format("{} ({})", LARP_BUILD_NAME, LARP_BUILD_COMMIT); }
 
-// `LarpCity Neo`, and for a named release `LarpCity Neo · Test 1`.
+// `LarpCity Neo`, and for a named release `LarpCity Neo · Test 2` (CMakeLists.txt: NEO_TEST, NEO_RELEASE).
 inline std::wstring window_title() {
   std::wstring title(kName.begin(), kName.end());
   const std::string_view release = LARP_BUILD_TITLE;

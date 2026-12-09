@@ -23,6 +23,7 @@
 
 struct _CONTEXT;
 struct _EXCEPTION_POINTERS;
+struct _EXCEPTION_RECORD;
 
 namespace larp::crash {
 
@@ -61,6 +62,15 @@ void report_unhandled(const _EXCEPTION_POINTERS* info);
 // capacity (another thread may be suspended holding the heap).
 void unwind_into(const _CONTEXT& context, uptr low, uptr high, std::vector<u64>& frames);
 
+// unwind_into() over a copy of a thread's stack: `copy` holds the bytes from
+// `context.Rsp` up (`len` of them, then zeros), taken while the thread was
+// suspended. Every address the unwind data makes it read is then in the
+// copy, never in a live stack the thread may have grown or left (walking
+// live threads read reserved stack pages and faulted). Registers that point
+// into the copied range are moved into the copy; a frame register that
+// points elsewhere ends the walk.
+void unwind_copy(const _CONTEXT& context, std::span<const u8> copy, usize len, std::vector<u64>& frames);
+
 // `module+rva`, or the bare address.
 [[nodiscard]] std::string locate(uptr address);
 
@@ -93,6 +103,25 @@ struct ClwbLoop {
 // The status flags `cmp a, b` leaves (CF, PF, AF, ZF, SF, OF) as EFLAGS bits.
 [[nodiscard]] u32 cmp_flags(u64 a, u64 b) noexcept;
 inline constexpr u32 kCmpFlags = 0x8d5;
+
+// What a C++ throw threw (the decorated type name, then an integer's value
+// or a standard exception's message); nullopt where the throw's metadata is
+// missing or its catchable-type count is 0 or above 64. `parameters`: the
+// exception record's, of a live MSVC throw.
+[[nodiscard]] std::optional<std::string> thrown(std::span<const uptr> parameters);
+
+// The report's detail of an access violation: " (read 0x..: ...)", or that
+// the record has fewer than two parameters.
+[[nodiscard]] std::string access_violation_detail(const _EXCEPTION_RECORD& record);
+
+// The AMD-only instructions done in the handler (clzero, monitorx, mwaitx,
+// a clwb or a whole clwb loop, extrq/insertq): whether `info` was one, the
+// context then being past it (for tests).
+bool emulate_amd_only(_EXCEPTION_POINTERS* info) noexcept;
+
+// The vectored handler itself (for tests): EXCEPTION_CONTINUE_SEARCH (0)
+// without a look when the pointers, the record or the context is null.
+long handler(_EXCEPTION_POINTERS* info);
 
 // UTF-16 as UTF-8, lossy (for module and thread names).
 [[nodiscard]] std::string utf8(std::wstring_view wide);

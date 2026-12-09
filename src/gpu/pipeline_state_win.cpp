@@ -425,12 +425,36 @@ std::string GraphicsState::describe() const {
   return out;
 }
 
-std::string GraphicsState::target_set() const {
-  std::string out;
-  targets_desc(out, targets);
-  out += ' ';
-  num(out, static_cast<i32>(depth_format));
-  return out;
+bool GraphicsState::takes_quad_mask() const noexcept {
+  return depth.DepthEnable != 0 && static_cast<i32>(depth_format) == 20 && static_cast<i32>(topology) == 3 &&
+         samples.Count == 1;
+}
+
+void GraphicsState::set_input_layout(std::span<const std::string> semantic_names,
+                                     std::span<const std::array<u32, 6>> fields) {
+  names.clear();
+  inputs.clear();
+  names.reserve(semantic_names.size());
+  for (const std::string& text : semantic_names) {
+    auto name = std::make_unique<char[]>(text.size() + 1);
+    std::memcpy(name.get(), text.data(), text.size());
+    name[text.size()] = '\0';
+    names.push_back(std::move(name));
+  }
+  const usize count = std::min(names.size(), fields.size());
+  inputs.reserve(count);
+  for (usize i = 0; i < count; ++i) {
+    const auto& f = fields[i];
+    D3D12_INPUT_ELEMENT_DESC e{};
+    e.SemanticName = names[i].get();
+    e.SemanticIndex = f[0];
+    e.Format = static_cast<DXGI_FORMAT>(static_cast<i32>(formats::pc_format(f[1])));
+    e.InputSlot = f[2];
+    e.AlignedByteOffset = f[3];
+    e.InputSlotClass = static_cast<D3D12_INPUT_CLASSIFICATION>(static_cast<i32>(f[4]));
+    e.InstanceDataStepRate = f[5];
+    inputs.push_back(e);
+  }
 }
 
 D3D12_DEPTH_STENCIL_DESC1 GraphicsState::depth1() const noexcept {
@@ -463,7 +487,8 @@ std::vector<Input> GraphicsState::elements() const {
     const u32 offset = e.AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT ? next[slot] : e.AlignedByteOffset;
     const auto element = formats::element(format);
     const u32 bytes = element ? static_cast<u32>(element->first) : 0;
-    next[slot] = offset + bytes;  // wraps as the Rust's release build
+    // Saturating: a catalog record can name an offset near the u32's end.
+    next[slot] = bytes > ~u32{0} - offset ? ~u32{0} : offset + bytes;
     out.push_back(Input{static_cast<u32>(slot), offset, format,
                         e.InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA});
   }

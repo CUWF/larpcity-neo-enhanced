@@ -2,6 +2,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
+#include <thread>
 
 #include "check.h"
 #include "larp/gpu/device.h"
@@ -52,10 +54,9 @@ TEST(gpu_fence_values_events_and_signals) {
   CHECK(signaled(at7) && !signaled(at9) && completed(f) == 8 && g_reached == 8 && g_held == 1);
   fe::set(f, 9);  // the layer's own move: no queue release
   CHECK(signaled(at9) && fe::value(f) == 9 && g_held == 1);
-  // A blocking wait (no event) for a value not reached: refused, unless the
-  // host's late submissions reach it when settled.
-  CHECK(on_completion(f, 9, nullptr) == ob::kOk);
-  CHECK(on_completion(f, 10, nullptr) == ob::kNotImpl);
+  // A blocking wait (no event) for a value reached returns at once, settling
+  // nothing; for one not reached the host's late submissions are settled
+  // first (here they reach it).
   g_settle_fence = f;
   hooks.host_late = [] { return true; };
   hooks.host_settle_for_fence = [] {
@@ -63,14 +64,126 @@ TEST(gpu_fence_values_events_and_signals) {
     fe::set(g_settle_fence, 10);
   };
   fe::set_fence_hooks(hooks);
+  CHECK(on_completion(f, 9, nullptr) == ob::kOk && on_completion(f, 3, nullptr) == ob::kOk && g_settled == 0);
   CHECK(on_completion(f, 10, nullptr) == ob::kOk && g_settled == 1);
-  CHECK(on_completion(f, 11, nullptr) == ob::kNotImpl && g_settled == 2);
   fe::set_fence_hooks({});
+  // A reference of ours keeps the fence past the title's last release.
+  {
+    const fe::FenceRef kept = fe::FenceRef::retain(f);
+    CHECK(kept.as_this() == f && kept.addr() == reinterpret_cast<uptr>(f));
+    ob::add_ref(f);
+    CHECK(at<u32 (*)(ob::This)>(f, 2)(f) == 2);
+    fe::FenceRef moved;
+    CHECK(!moved);
+  }
   // Queries and release.
   ob::This same = nullptr;
   CHECK(at<ob::Hresult (*)(ob::This, const ob::Iid*, ob::This*)>(f, 0)(f, &gpu::kPageableIids[1], &same) == ob::kOk);
   CHECK(at<u32 (*)(ob::This)>(f, 2)(f) == 1 && at<u32 (*)(ob::This)>(f, 2)(f) == 0);
   for (const HANDLE h : {now, at7, at9}) CloseHandle(h);
+}
+
+namespace {
+// How long a waiter may take to return once its value is reached before the
+// test calls it hung (fence.rs's HANG_GUARD; only a guard against a hang).
+constexpr auto kHangGuard = std::chrono::seconds(120);
+
+ob::This new_fence(u64 initial) {
+  ob::This f = nullptr;
+  CHECK(fe::create(nullptr, initial, 0, &fe::kFenceIids[0], &f) == ob::kOk);
+  return f;
+}
+
+// Waits until exactly `count` callers with no event are blocked in the wait.
+bool wait_until_blocked(ob::This f, usize count) {
+  const auto start = std::chrono::steady_clock::now();
+  while (fe::detail::blocked(f) != count) {
+    if (std::chrono::steady_clock::now() - start > kHangGuard) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return true;
+}
+
+// A thread blocked in SetEventOnCompletion(target, null).
+struct Waiter {
+  std::atomic<int> returned{0};  // 0 not yet, 1 with S_OK, 2 with anything else
+  std::thread thread;
+  Waiter(ob::This f, u64 target)
+      : thread([this, f, target] {
+          const auto on_completion = at<ob::Hresult (*)(ob::This, u64, HANDLE)>(f, 9);
+          returned.store(on_completion(f, target, nullptr) == ob::kOk ? 1 : 2);
+        }) {}
+  ~Waiter() { thread.join(); }
+  [[nodiscard]] bool blocked() const { return returned.load() == 0; }
+  [[nodiscard]] bool returns_ok() {
+    const auto start = std::chrono::steady_clock::now();
+    while (returned.load() == 0) {
+      if (std::chrono::steady_clock::now() - start > kHangGuard) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return returned.load() == 1;
+  }
+};
+// Time for a waiter woken too early to return, before `blocked()` is asked.
+void short_while() { std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+}  // namespace
+
+// fence.rs's null_event_blocks_until_set_reaches_target_value and
+// null_event_wakes_multiple_waiters_at_their_respective_thresholds.
+TEST(gpu_fence_null_event_blocks_until_reached) {
+  const ob::This f = new_fence(0);
+  REQUIRE(f != nullptr);
+  {
+    Waiter w(f, 5);
+    REQUIRE(wait_until_blocked(f, 1));
+    // A value below the target does not wake it.
+    fe::set(f, 3);
+    short_while();
+    CHECK(w.blocked());
+    fe::set(f, 5);
+    CHECK(w.returns_ok());
+  }
+  {
+    Waiter w8(f, 8), w10a(f, 10), w10b(f, 10);
+    REQUIRE(wait_until_blocked(f, 3));
+    fe::set(f, 8);
+    CHECK(w8.returns_ok());
+    short_while();
+    CHECK(w10a.blocked() && w10b.blocked());
+    fe::set(f, 10);
+    CHECK(w10a.returns_ok() && w10b.returns_ok());
+  }
+  CHECK(fe::detail::blocked(f) == 0);
+  CHECK(at<u32 (*)(ob::This)>(f, 2)(f) == 0);
+}
+
+// fence.rs's null_event_does_not_lose_signal_between_initial_check_and_wait:
+// the settling runs without the fence's lock (a `set` inside it neither
+// deadlocks nor is lost), and a signal racing the waiter into its wait wakes it.
+TEST(gpu_fence_null_event_loses_no_signal) {
+  const ob::This f = new_fence(0);
+  REQUIRE(f != nullptr);
+  struct Ctx {
+    ob::This fence;
+    int calls;
+  } ctx{f, 0};
+  CHECK(fe::detail::wait_null_event_with(
+            f, 7,
+            [](void* c) {
+              auto* x = static_cast<Ctx*>(c);
+              ++x->calls;
+              fe::set(x->fence, 7);
+            },
+            &ctx) == ob::kOk);
+  CHECK(ctx.calls == 1);
+  for (u64 round = 1; round <= 64; ++round) {
+    const u64 target = 10 + round;
+    std::thread signaller([f, target] { fe::set(f, target); });
+    CHECK(fe::detail::wait_null_event_with(f, target, [](void*) { std::this_thread::yield(); }, nullptr) ==
+          ob::kOk);
+    signaller.join();
+  }
+  CHECK(at<u32 (*)(ob::This)>(f, 2)(f) == 0);
 }
 
 TEST(gpu_command_signature_keeps_its_layout) {

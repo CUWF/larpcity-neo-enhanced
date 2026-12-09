@@ -1,6 +1,7 @@
 #include "larp/loader/hooks.h"
 
 #include <array>
+#include <cstring>
 #include <string_view>
 
 namespace larp::hooks {
@@ -20,18 +21,42 @@ constexpr std::string_view kBuild_1_0_2_1 = "b99f876b74d4a77f";
 // title advancing.
 constexpr uptr kHeartbeat = 0x71b6338;
 
-}  // namespace
+// The watchdog's quit flag (bit 0 of the byte at title+0x71b6340): set, its
+// thread leaves before it counts.
+constexpr uptr kWatchdogQuit = 0x71b6340;
 
-std::optional<uptr> watchdog_heartbeat(uptr base, std::span<const u8, 32> blake3) noexcept {
-  // The hash as lowercase hex (as blake3's to_hex), as far as the prefix goes.
+// Where the watchdog kills the process (title+0x23cf683):
+// `mov dword ptr [0], 0x4d8bd421`.
+constexpr uptr kWatchdogTrap = 0x23cf683;
+constexpr u8 kWatchdogTrapBytes[11] = {0xc7, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0x21, 0xd4, 0x8b, 0x4d};
+
+// Whether the hash's lowercase hex (as blake3's to_hex) starts with the
+// build's prefix.
+bool is_build_1_0_2_1(std::span<const u8, 32> blake3) noexcept {
   static constexpr char kDigits[] = "0123456789abcdef";
   std::array<char, 16> hex{};
   for (usize i = 0; i < hex.size() / 2; ++i) {
     hex[2 * i] = kDigits[blake3[i] >> 4];
     hex[2 * i + 1] = kDigits[blake3[i] & 0xf];
   }
-  if (std::string_view(hex.data(), hex.size()) != kBuild_1_0_2_1) return std::nullopt;
+  return std::string_view(hex.data(), hex.size()) == kBuild_1_0_2_1;
+}
+
+}  // namespace
+
+std::optional<uptr> watchdog_heartbeat(uptr base, std::span<const u8, 32> blake3) noexcept {
+  if (!is_build_1_0_2_1(blake3)) return std::nullopt;
   return base + kHeartbeat;
+}
+
+std::optional<uptr> watchdog_quit_flag(uptr base, std::span<const u8, 32> blake3) noexcept {
+  if (!is_build_1_0_2_1(blake3)) return std::nullopt;
+  // Inside the mapped image of the build the offsets were read from; code
+  // is readable.
+  if (std::memcmp(reinterpret_cast<const void*>(base + kWatchdogTrap), kWatchdogTrapBytes,
+                  sizeof kWatchdogTrapBytes) != 0)
+    return std::nullopt;
+  return base + kWatchdogQuit;
 }
 
 }  // namespace larp::hooks

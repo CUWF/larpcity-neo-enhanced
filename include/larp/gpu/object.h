@@ -113,10 +113,12 @@ Hresult hand_out(usize kind, T* object, const Iid* iid, std::span<const Iid> kno
 Hresult get_private_data(This self, const Iid* id, u32* size, u8* data);
 // Null data removes the entry.
 Hresult set_private_data(This self, const Iid* id, u32 size, const u8* data);
-// Names reach our log, and the host copy made after it where host objects are named.
+// Names reach our log, and the host copy made after it where host objects are
+// named; with neither (no host names, no trace lines) the name is not read.
 Hresult set_name(This self, const char16_t* name);
-// The name the title gave `self`, once (taken: an object that ends with its
-// name still here would hand it to the next one made at its address).
+// The name the title gave `self`, once (taken; an object that ends with its
+// name still here loses it at its release, so that the next one made at its
+// address is not given it).
 [[nodiscard]] std::optional<std::string> title_name(This self);
 // The device-child method: the device that made the object, as any of the
 // interfaces the device answers to.
@@ -136,6 +138,7 @@ void set_object_hooks(const ObjectHooks& hooks) noexcept;
 [[nodiscard]] ObjectHooks object_hooks() noexcept;
 
 namespace detail {
+// What a freed object leaves behind: its private data and a name not taken.
 void forget_private_data(This self);
 // Logs a slot nobody filled, once per kind and slot, with the caller's offset
 // in its module. Returns E_NOTIMPL.

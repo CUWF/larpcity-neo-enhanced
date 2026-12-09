@@ -250,8 +250,15 @@ std::expected<std::wstring, Refusal> local(std::wstring_view url) {
       if (!host.empty() && !equals_ignore_ascii_case(host, "localhost")) return refuse(scheme, host);
       p = authority.substr(host.size());
     }
-    while (!p.empty() && (p.front() == '/' || p.front() == '\\')) p.remove_prefix(1);
-    path = percent_decode(p);
+    // Decoded first, so an escaped separator counts; two or more leading
+    // separators make a network path (`file:////server/share`).
+    const std::string decoded = percent_decode(p);
+    usize leading_seps = 0;
+    while (leading_seps < decoded.size() && (decoded[leading_seps] == '/' || decoded[leading_seps] == '\\')) {
+      ++leading_seps;
+    }
+    if (leading_seps >= 2) return refuse("unc", host_of(std::string_view(decoded).substr(leading_seps)));
+    path = decoded.substr(leading_seps);
     for (char& c : path) {
       if (c == '/') c = '\\';
     }

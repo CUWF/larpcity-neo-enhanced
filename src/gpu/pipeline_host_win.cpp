@@ -10,7 +10,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <format>
+#include <functional>
+#include <map>
 #include <mutex>
+#include <shared_mutex>
 
 #include "larp/core/log.h"
 #include "larp/core/prof.h"
@@ -127,6 +130,45 @@ struct alignas(8) Sub {
   T value;
 };
 
+// The host device's ID3D12Device2, asked of it once rather than at each
+// stream pipeline (mesh pipelines and those with the depth bounds test).
+// Shared between threads: D3D12 devices are free-threaded. Null for any
+// device but the one the first stream pipeline was made on (a test's second
+// device), whose caller asks it afresh, and for one that has none. The kept
+// interface holds a reference on that device, so its address is never reused
+// by another.
+struct KeptDevice2 {
+  std::mutex mu;
+  bool asked = false;
+  ID3D12Device* device = nullptr;
+  ID3D12Device2* device2 = nullptr;
+};
+KeptDevice2& kept_device2() {
+  static KeptDevice2& kept = *new KeptDevice2;
+  return kept;
+}
+ID3D12Device2* device2_of(ID3D12Device* device) {
+  KeptDevice2& kept = kept_device2();
+  std::lock_guard lock(kept.mu);
+  if (!kept.asked) {
+    kept.asked = true;
+    kept.device = device;
+    if (device->QueryInterface(__uuidof(ID3D12Device2), reinterpret_cast<void**>(&kept.device2)) < 0)
+      kept.device2 = nullptr;
+  }
+  return kept.device == device ? kept.device2 : nullptr;
+}
+
+// The root signatures `cached_root` keeps.
+struct Roots {
+  std::shared_mutex mu;
+  std::map<std::pair<ID3D12Device*, std::vector<u8>>, ID3D12RootSignature*> kept;
+};
+Roots& kept_roots() {
+  static Roots& roots = *new Roots;
+  return roots;
+}
+
 // A pipeline from the stream `stream` (whole subobjects pointing at live
 // data), with a cached pipeline after its subobjects when there is one.
 template <class S>
@@ -137,9 +179,14 @@ Hresult stream_pipeline(ID3D12Device* device, S& stream, std::string_view name, 
     Sub<D3D12_CACHED_PIPELINE_STATE> cached;
   };
   static_assert(sizeof(Cached) == sizeof(S) + sizeof(Sub<D3D12_CACHED_PIPELINE_STATE>));
-  ID3D12Device2* device2 = nullptr;
-  const Hresult asked = device->QueryInterface(__uuidof(ID3D12Device2), reinterpret_cast<void**>(&device2));
-  if (asked < 0 || device2 == nullptr) return asked < 0 ? asked : object::kNoInterface;
+  // The kept interface, or one asked of another device afresh (released below).
+  ID3D12Device2* cast = nullptr;
+  ID3D12Device2* device2 = device2_of(device);
+  if (device2 == nullptr) {
+    const Hresult asked = device->QueryInterface(__uuidof(ID3D12Device2), reinterpret_cast<void**>(&cast));
+    if (asked < 0 || cast == nullptr) return asked < 0 ? asked : object::kNoInterface;
+    device2 = cast;
+  }
   const Hresult made = blobs::pipeline(
       name, kind,
       [&](const std::vector<u8>* cached, ID3D12PipelineState** pso) -> Hresult {
@@ -154,7 +201,7 @@ Hresult stream_pipeline(ID3D12Device* device, S& stream, std::string_view name, 
         return device2->CreatePipelineState(&desc, __uuidof(ID3D12PipelineState), reinterpret_cast<void**>(pso));
       },
       out);
-  device2->Release();
+  if (cast != nullptr) cast->Release();
   return made;
 }
 
@@ -294,8 +341,7 @@ Hresult root_signature(ID3D12Device* device, std::span<const D3D12_ROOT_PARAMETE
   const u8* const data = static_cast<const u8*>(blob->GetBufferPointer());
   bytes->assign(data, data + blob->GetBufferSize());
   blob->Release();
-  return device->CreateRootSignature(0, bytes->data(), bytes->size(), __uuidof(ID3D12RootSignature),
-                                     reinterpret_cast<void**>(out));
+  return detail::cached_root(device, *bytes, out);
 }
 
 const char* truth(bool v) { return v ? "true" : "false"; }
@@ -303,6 +349,76 @@ const char* truth(bool v) { return v ? "true" : "false"; }
 }  // namespace
 
 const Translated& Stage::translated() const { return *translation(*shader, quad); }
+
+// A root signature shared by every host pipeline whose serialized root
+// signature is the same: many title pipelines translate to the same few, and
+// the host makes each anew otherwise. Made once per device and bytes, never
+// changed after, and only read (D3D12 root signatures are free-threaded
+// immutable objects). A failure is not kept. Keyed by the device's address as
+// well, so a second device (a test's) never gets the first one's.
+//
+// Keying by the raw address is sound although the map holds no reference to
+// the device itself: every root signature kept under an address is a child of
+// that device, and a D3D12 device child holds a reference on the device that
+// made it. The entries are never removed (but by a test's `forget_host`), so
+// a device with an entry here stays alive for the process, and its address
+// can never be freed and reused.
+Hresult detail::cached_root(ID3D12Device* device, std::span<const u8> bytes, ID3D12RootSignature** out) {
+  Roots& roots = kept_roots();
+  *out = nullptr;
+  std::pair<ID3D12Device*, std::vector<u8>> key(device, std::vector<u8>(bytes.begin(), bytes.end()));
+  {
+    std::shared_lock lock(roots.mu);
+    if (const auto at = roots.kept.find(key); at != roots.kept.end()) {
+      at->second->AddRef();
+      *out = at->second;
+      return object::kOk;
+    }
+  }
+  // Made outside the lock: the driver may take a while.
+  ID3D12RootSignature* made = nullptr;
+  const Hresult hr = device->CreateRootSignature(0, bytes.data(), bytes.size(), __uuidof(ID3D12RootSignature),
+                                                 reinterpret_cast<void**>(&made));
+  if (hr < 0 || made == nullptr) return hr < 0 ? hr : object::kPointer;
+  std::unique_lock lock(roots.mu);
+  // Another thread may have made the same one meanwhile: every caller takes
+  // the one kept first.
+  const auto [at, inserted] = roots.kept.try_emplace(std::move(key), made);
+  if (!inserted) made->Release();
+  at->second->AddRef();
+  *out = at->second;
+  return object::kOk;
+}
+
+void detail::forget_host() {
+  {
+    Roots& roots = kept_roots();
+    std::unique_lock lock(roots.mu);
+    for (const auto& [key, root] : roots.kept) root->Release();
+    roots.kept.clear();
+  }
+  KeptDevice2& kept = kept_device2();
+  std::lock_guard lock(kept.mu);
+  if (kept.device2 != nullptr) kept.device2->Release();
+  kept.device = nullptr;
+  kept.device2 = nullptr;
+  kept.asked = false;
+}
+
+detail::Fallback detail::with_rect_fallback(bool gs, const std::function<Hresult(bool with_gs)>& make,
+                                            const std::function<bool()>& passed_over,
+                                            const std::function<void()>& retrying) {
+  Hresult made = make(gs);
+  if (made < 0 && passed_over()) return {Fallback::PassedOver, false, made};
+  if (made < 0 && gs) {
+    retrying();
+    made = make(false);
+    gs = false;
+  }
+  if (made >= 0) return {Fallback::Made, gs, made};
+  if (passed_over()) return {Fallback::PassedOver, false, made};
+  return {Fallback::Refused, false, made};
+}
 
 std::unique_ptr<HostPipeline> HostPipeline::make(std::span<const std::shared_ptr<Shader>> shaders,
                                                  const GraphicsState* g, bool quad) {
@@ -367,6 +483,8 @@ std::unique_ptr<HostPipeline> HostPipeline::make(std::span<const std::shared_ptr
   // The ranges table parameters point at, alive until the root signature is made.
   std::vector<std::unique_ptr<D3D12_DESCRIPTOR_RANGE1>> ranges;
   std::vector<D3D12_STATIC_SAMPLER_DESC> samplers;
+  // Where the driver keeps the static samplers (`samplers`).
+  std::vector<u8> places;
   auto out = std::make_unique<HostPipeline>();
   for (const Source& source : stages) {
     const Translated& translated = *translation(*source.shader, source.quad);
@@ -431,6 +549,10 @@ std::unique_ptr<HostPipeline> HostPipeline::make(std::span<const std::shared_ptr
         params.push_back(p);
       }
     }
+    {
+      const std::vector<u8> stage_places = samplers::places(device, t.static_samplers);
+      places.insert(places.end(), stage_places.begin(), stage_places.end());
+    }
     for (usize n = 0; n < t.static_samplers.size(); ++n) {
       const auto& s = t.static_samplers[n];
       D3D12_STATIC_SAMPLER_DESC d{};
@@ -458,6 +580,8 @@ std::unique_ptr<HostPipeline> HostPipeline::make(std::span<const std::shared_ptr
              log_arg("shaders", shaders_text));
     return nullptr;
   }
+  // Only names the cached blobs from here on.
+  root_blob.insert(root_blob.end(), places.begin(), places.end());
   ID3D12RootSignature* const root = out->root;
   const auto code = [&](usize i) -> D3D12_SHADER_BYTECODE {
     if (i >= stages.size()) return {};
@@ -603,23 +727,30 @@ std::unique_ptr<HostPipeline> HostPipeline::make(std::span<const std::shared_ptr
         &out->pso);
   };
   LARP_LOG(Trace, "gpu", "host pipeline: creating", log_arg("shaders", shaders_text));
-  Hresult made = create(name_of(rect_gs ? &*rect_gs : nullptr));
-  // Its blob is on disk: not made now (blobs::unless_on_disk).
-  if (made < 0 && blobs::passed_over()) return nullptr;
-  if (made < 0 && rect_gs) {
-    // The host refused the geometry stage: once more without it.
-    LARP_LOG(Warn, "gpu", "host pipeline: refused with the rectangle geometry stage, made again without it",
-             log_arg("shaders", shaders_text));
-    log_messages();
-    desc.GS = {};
-    rect_gs.reset();
-    made = create(name_of(nullptr));
-  }
-  if (made < 0 || out->pso == nullptr) {
-    LARP_LOG(Warn, "gpu", "host pipeline: refused", log_arg("error", hresult_text(made)),
-             log_arg("shaders", shaders_text));
-    log_messages();
-    return nullptr;
+  const detail::Fallback made = detail::with_rect_fallback(
+      rect_gs.has_value(),
+      [&](bool with_gs) -> Hresult {
+        if (!with_gs) desc.GS = {};
+        const Hresult hr = create(name_of(with_gs && rect_gs ? &*rect_gs : nullptr));
+        return hr >= 0 && out->pso == nullptr ? object::kPointer : hr;
+      },
+      [] { return blobs::passed_over(); },
+      [&] {
+        LARP_LOG(Warn, "gpu", "host pipeline: refused with the rectangle geometry stage, made again without it",
+                 log_arg("shaders", shaders_text));
+        log_messages();
+      });
+  switch (made.how) {
+    case detail::Fallback::Made:
+      if (!made.with_gs) rect_gs.reset();
+      break;
+    // Its blob is on disk: not made now (blobs::unless_on_disk).
+    case detail::Fallback::PassedOver: return nullptr;
+    case detail::Fallback::Refused:
+      LARP_LOG(Warn, "gpu", "host pipeline: refused", log_arg("error", hresult_text(made.error)),
+               log_arg("shaders", shaders_text));
+      log_messages();
+      return nullptr;
   }
   LARP_LOG(Trace, "gpu", "host pipeline: made", log_arg("shaders", shaders_text));
   name_host(out->pso, shaders);

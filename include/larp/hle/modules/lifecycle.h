@@ -6,8 +6,12 @@
 // gone.
 #pragma once
 
+#include <condition_variable>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -22,6 +26,10 @@ using Routine = void(u8 quiesced, void* context);
 
 u32 RegisterAppStateChangeNotification(Routine* routine, void* context, usize* registration);
 void UnregisterAppStateChangeNotification(usize registration);
+// The constrained notification, delivered before the suspend routines when
+// the title is ended (a desktop host does not deliver it on a window close).
+u32 RegisterAppConstrainedChangeNotification(Routine* routine, void* context, usize* registration);
+void UnregisterAppConstrainedChangeNotification(usize registration);
 
 // The title's window: fitted to the host's screen, and our procedure put in
 // front of the title's.
@@ -52,6 +60,49 @@ struct Area {
 // `width` x `height` scaled down to fit `area`, or unchanged if it fits (or
 // is `CW_USEDEFAULT`).
 [[nodiscard]] std::pair<i32, i32> fit_into(const Area& area, i32 width, i32 height) noexcept;
+
+// The routines of one notification. A routine may unregister any routine
+// (its own too) while it runs; unregistering from another thread waits until
+// a running call of that routine has returned.
+class Notifications {
+ public:
+  u32 add(Routine* routine, void* context, usize* out);
+  void remove(usize id);
+  // Calls each routine registered when the call began and still registered
+  // when its turn comes, with `quiesced` 1.
+  void notify();
+
+ private:
+  struct Entry {
+    usize id;
+    Routine* routine;
+    void* context;
+  };
+  struct Running {
+    usize id;
+    std::thread::id thread;
+  };
+  std::mutex mu_;
+  std::condition_variable done_;
+  std::vector<Entry> entries_;
+  std::vector<Running> running_;
+};
+// Constrained first, then quiesced.
+void constrain_then_suspend(Notifications& constrained, Notifications& suspend);
+
+// Whether a window's earlier procedure is kept for `hwnd` (while it is
+// subclassed by ours; removed at WM_NCDESTROY).
+[[nodiscard]] bool keeps_title_proc(void* hwnd);
+// Puts our procedure in front of the window's; a second call does nothing.
+void hook_window(void* hwnd);
+
+// The title bar's theme (larp-hle modules/theme.rs). `LARP_DARK_TITLE`:
+// unset or `auto` follows the system theme, `1` is always dark, `0` leaves
+// the window alone.
+enum class ThemeMode : u8 { Auto, Dark, Off };
+[[nodiscard]] ThemeMode theme_mode(std::optional<std::string_view> text) noexcept;
+// Whether the title bar is made dark; none: left alone.
+[[nodiscard]] std::optional<bool> wants_dark(ThemeMode mode, std::optional<u32> apps_use_light_theme) noexcept;
 }  // namespace detail
 
 [[nodiscard]] HleModule module();

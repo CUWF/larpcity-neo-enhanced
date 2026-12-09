@@ -20,6 +20,10 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
 
 #include "larp/core/base.h"
 #include "larp/core/platform.h"
@@ -106,16 +110,86 @@ namespace detail {
   len = r.destination_size;
   return true;
 }
-// Staging bytes a request holds while it runs: what it buffers between the
-// file and the destination. Raw reads and memory sources need none.
-[[nodiscard]] inline u64 staging_bytes(const Request& r) noexcept {
-  const bool buffered = (r.options & (kZlib | kBcpack)) != 0;
-  return buffered && (r.options & kMemorySource) == 0 ? u64{r.source_size} : 0;
+[[nodiscard]] inline std::optional<std::pair<uptr, usize>> destination_range(const Request& r) noexcept {
+  uptr at;
+  usize len;
+  if (!address_destination(r, at, len)) return std::nullopt;
+  return std::pair{at, len};
 }
+// Staging bytes a request holds while it runs: what it buffers between the
+// file and the destination. Plain file reads have a bounce buffer too; zlib
+// before BCPack also holds the inflated source alongside the input.
+[[nodiscard]] inline u64 staging_bytes(const Request& r) noexcept {
+  const bool file = (r.options & kMemorySource) == 0;
+  const bool two_stages = (r.options & kZlib) != 0 && (r.options & kBcpack) != 0;
+  return (file ? u64{r.source_size} : 0) + (two_stages ? u64{r.intermediate_size} : 0);
+}
+// The most smaller requests that go before a winner by virtual time whose
+// request does not fit the staging left, before nothing starts until the
+// staging in flight has drained.
+inline constexpr usize kMaxHolBypass = 4;
+// The default count of workers for a machine with `ram_gib` of memory (the
+// tiers of the GPU layer's pipeline workers: 4 up to 16 GiB, 6 up to 24, 12
+// up to 32, 16 up to 64, 24 above, 8 if unknown) and `parallelism` threads.
+[[nodiscard]] usize memory_cap(std::optional<u64> ram_gib) noexcept;
+[[nodiscard]] usize workers_for(std::optional<u64> ram_gib, usize parallelism) noexcept;
 // The queue class of a priority (-1 low ... 1 high and above).
 [[nodiscard]] inline usize class_of(i8 priority) noexcept {
   return static_cast<usize>((priority < -1 ? -1 : priority > 1 ? 1 : priority) + 1);
 }
+
+// For tests. The queue's method table; a scheduler's lanes of their own (no
+// workers: the test starts and finishes the reads); and the process's
+// scheduler held still around one read.
+[[nodiscard]] std::span<const void* const> queue_table_for_tests() noexcept;
+class TestLanes {
+ public:
+  struct Started {
+    u64 lane = 0;
+    u64 seq = 0;
+    u64 staging = 0;
+    usize handle = 0;
+  };
+  explicit TestLanes(u64 staging);
+  ~TestLanes();
+  TestLanes(const TestLanes&) = delete;
+  TestLanes& operator=(const TestLanes&) = delete;
+  void add_lane(u64 id, i8 priority, u16 capacity);
+  // An unsubmitted read of `source_size` bytes from a file (no destination).
+  void push(u64 id, u32 source_size, u64 options = 0, u64 tag = 0);
+  // An unsubmitted status entry of a status array the factory made.
+  void push_status(u64 id, void* array, u32 index);
+  void submit(u64 id);
+  void push_read(u64 id, u32 source_size) {
+    push(id, source_size);
+    submit(id);
+  }
+  [[nodiscard]] std::optional<Started> start();
+  void release_staging(usize handle);
+  [[nodiscard]] u64 staging_of(usize handle) const;
+  void finish(usize handle, std::optional<Hresult> failed = std::nullopt);
+  [[nodiscard]] u64 staged() const;
+  [[nodiscard]] bool starved() const;
+  [[nodiscard]] u64 next_seq() const;
+  // Every submitted read not started: (sequence number, tag), sorted.
+  [[nodiscard]] std::vector<std::pair<u64, u64>> reads() const;
+  [[nodiscard]] usize unsubmitted_capacity(u64 id) const;
+  [[nodiscard]] usize unsubmitted_count(u64 id) const;
+  [[nodiscard]] usize statuses(u64 id) const;
+  [[nodiscard]] usize running(u64 id) const;
+
+ private:
+  struct Impl;
+  Impl* impl_;
+};
+// Submits the queue's commands and starts its first read under one hold of
+// the scheduler, keeping the job: no worker runs it. False if another
+// lane's read started instead. Then its end.
+[[nodiscard]] bool submit_and_start_for_tests(void* queue_object);
+void finish_for_tests(std::optional<Hresult> failed);
+// Holds one byte of staging (or gives it back); the staging limit.
+u64 hold_staging_for_tests(bool hold);
+[[nodiscard]] usize submitted_reads_for_tests(void* queue_object);
 }  // namespace detail
 
 }  // namespace larp::hle::dstorage

@@ -2,10 +2,14 @@
 #include "larp/hle/modules/files.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <limits>
 #include <mutex>
+#include <optional>
+#include <shared_mutex>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -30,21 +34,30 @@ constexpr usize kLong = 248;
 
 bool is_separator(wchar_t c) noexcept { return c == L'\\' || c == L'/'; }
 
-// Mounted drives: upper-case letter and host root (no trailing separator).
-// Never destroyed.
-struct Drive {
-  wchar_t letter;
-  std::wstring root;
-};
-
+// Mounted drives by `letter - 'A'`: the host root (no trailing separator
+// except for a bare drive root). Never destroyed.
 struct Drives {
-  std::mutex lock;
-  std::vector<Drive> list;
+  std::shared_mutex lock;
+  std::array<std::optional<std::wstring>, 26> roots;
 };
 
 Drives& drives() {
   static Drives* const all = new Drives;
   return *all;
+}
+
+// The mounted letters, bit `letter - 'A'`: read without a lock, so that a
+// host path (`C:\...`) takes no lock and no decoding.
+std::atomic<u32> g_mounted_mask{0};
+
+std::optional<usize> drive_index(wchar_t letter) noexcept {
+  if (letter >= L'a' && letter <= L'z') return static_cast<usize>(letter - L'a');
+  if (letter >= L'A' && letter <= L'Z') return static_cast<usize>(letter - L'A');
+  return std::nullopt;
+}
+
+bool is_mounted(usize index) noexcept {
+  return (g_mounted_mask.load(std::memory_order_acquire) & (u32{1} << index)) != 0;
 }
 
 // `root` as UTF-16, absolute, without trailing separators (a drive root
@@ -93,6 +106,9 @@ std::wstring verbatim(std::wstring_view root, std::wstring_view tail) {
     out.push_back(L'\\');
     out += part;
   }
+  // A bare drive root (`\\?\C:`) names the volume's device; with the
+  // separator it names the root directory (`\\?\C:\`).
+  if (!out.empty() && out.back() == L':') out.push_back(L'\\');
   return out;
 }
 
@@ -184,11 +200,15 @@ std::optional<char> pick_letter(u32 host_drives, std::wstring_view mounted) noex
 std::optional<std::wstring> narrow_host_path(const char* path) {
   if (path == nullptr) return std::nullopt;
   const std::string_view bytes(path);
-  // The drive part is ASCII in every code page; decode only candidates.
+  // The drive part is ASCII in every code page; nothing is decoded unless
+  // the letter is mounted.
   std::string_view rest = bytes;
   if (rest.starts_with("\\\\?\\")) rest.remove_prefix(4);
-  const bool candidate = rest.size() >= 2 && rest[1] == ':' &&
-                         ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z'));
+  bool candidate = false;
+  if (rest.size() >= 2 && rest[1] == ':') {
+    const std::optional<usize> index = drive_index(static_cast<wchar_t>(static_cast<unsigned char>(rest[0])));
+    candidate = index && is_mounted(*index);
+  }
   if (!candidate) {
     trace_narrow(bytes);
     return std::nullopt;
@@ -205,16 +225,29 @@ std::optional<std::wstring> narrow_host_path(const char* path) {
   return host;
 }
 
+std::wstring rewrite_with_root(std::wstring_view root, bool is_verbatim, std::wstring_view tail) {
+  const bool needs_sep = tail.empty() || !is_separator(tail.front());
+  if (is_verbatim || root.size() + (needs_sep ? 1 : 0) + tail.size() >= kLong) return verbatim(root, tail);
+  std::wstring out;
+  out.reserve(root.size() + 1 + tail.size());
+  out += root;
+  // `X:` and `X:name` are relative to the root.
+  if (needs_sep && (root.empty() || !is_separator(root.back()))) out.push_back(L'\\');
+  out += tail;
+  return out;
+}
+
 }  // namespace detail
 
 std::optional<char> mount(const Path& root) {
   std::wstring wide_root = root_wide(root);
   Drives& all = drives();
-  const std::scoped_lock lock(all.lock);
+  const std::unique_lock lock(all.lock);
   std::wstring mounted;
-  for (const Drive& d : all.list) {
-    if (d.root == wide_root) return static_cast<char>(d.letter);
-    mounted.push_back(d.letter);
+  for (usize i = 0; i < all.roots.size(); ++i) {
+    if (!all.roots[i]) continue;
+    if (*all.roots[i] == wide_root) return static_cast<char>('A' + i);
+    mounted.push_back(static_cast<wchar_t>(L'A' + i));
   }
   const std::optional<char> letter = detail::pick_letter(::GetLogicalDrives(), mounted);
   if (!letter) return std::nullopt;
@@ -224,7 +257,9 @@ std::optional<char> mount(const Path& root) {
     LARP_LOG(Debug, "hle.files", "virtual drive: mounted", log_arg("drive", std::string_view(drive, 1)),
              log_arg("root", shown));
   }
-  all.list.push_back(Drive{static_cast<wchar_t>(*letter), std::move(wide_root)});
+  const usize index = static_cast<usize>(*letter - 'A');
+  all.roots[index] = std::move(wide_root);
+  g_mounted_mask.fetch_or(u32{1} << index, std::memory_order_release);
   return letter;
 }
 
@@ -242,37 +277,22 @@ void mount_at(char letter, const Path& root) {
   }
   std::wstring wide_root = root_wide(root);
   Drives& all = drives();
-  const std::scoped_lock lock(all.lock);
-  const wchar_t wide_letter = static_cast<wchar_t>(upper);
-  std::erase_if(all.list, [wide_letter](const Drive& d) { return d.letter == wide_letter; });
-  all.list.push_back(Drive{wide_letter, std::move(wide_root)});
+  const std::unique_lock lock(all.lock);
+  all.roots[index] = std::move(wide_root);
+  g_mounted_mask.fetch_or(u32{1} << index, std::memory_order_release);
 }
 
 std::optional<std::wstring> translate(std::wstring_view path) {
-  const bool has_prefix = path.starts_with(kVerbatim);
-  const std::wstring_view rest = has_prefix ? path.substr(kVerbatim.size()) : path;
+  const bool is_verbatim = path.starts_with(kVerbatim);
+  const std::wstring_view rest = is_verbatim ? path.substr(kVerbatim.size()) : path;
   if (rest.size() < 2 || rest[1] != L':') return std::nullopt;
-  wchar_t letter = rest[0];
-  if (letter >= L'a' && letter <= L'z') {
-    letter = static_cast<wchar_t>(letter - L'a' + L'A');
-  } else if (letter < L'A' || letter > L'Z') {
-    return std::nullopt;
-  }
+  const std::optional<usize> index = drive_index(rest[0]);
+  if (!index || !is_mounted(*index)) return std::nullopt;
   Drives& all = drives();
-  const std::scoped_lock lock(all.lock);
-  const auto drive = std::find_if(all.list.begin(), all.list.end(),
-                                  [letter](const Drive& d) { return d.letter == letter; });
-  if (drive == all.list.end()) return std::nullopt;
-  const std::wstring& root = drive->root;
-  const std::wstring_view tail = rest.substr(2);
-  if (!has_prefix && root.size() + tail.size() >= kLong) return verbatim(root, tail);
-  std::wstring out;
-  if (has_prefix) out.assign(kVerbatim);
-  out += root;
-  // `X:` and `X:name` are relative to the root.
-  if (tail.empty() || !is_separator(tail.front())) out.push_back(L'\\');
-  for (const wchar_t c : tail) out.push_back(has_prefix && c == L'/' ? L'\\' : c);
-  return out;
+  const std::shared_lock lock(all.lock);
+  const std::optional<std::wstring>& root = all.roots[*index];
+  if (!root) return std::nullopt;
+  return detail::rewrite_with_root(*root, is_verbatim, rest.substr(2));
 }
 
 // kernel32 and its file API sets.
@@ -356,7 +376,11 @@ i32 GetDiskFreeSpaceExW(const wchar_t* path, u64* available, u64* total, u64* fr
 i32 GetDiskFreeSpaceW(const wchar_t* root, u32* sectors_per_cluster, u32* bytes_per_sector, u32* free_clusters,
                       u32* clusters) {
   Wide p = wide(root);
-  if (p.host && p.host->size() >= 3 && (*p.host)[1] == L':' && is_separator((*p.host)[2])) p.host->resize(3);
+  if (p.host) {
+    std::wstring_view slice = *p.host;
+    if (slice.starts_with(kVerbatim)) slice.remove_prefix(kVerbatim.size());
+    if (slice.size() >= 3 && slice[1] == L':' && is_separator(slice[2])) *p.host = std::wstring(slice.substr(0, 3));
+  }
   return LARP_HLE_HOST("kernel32.dll", "GetDiskFreeSpaceW", i32(const wchar_t*, u32*, u32*, u32*, u32*))(
       p.ptr(), sectors_per_cluster, bytes_per_sector, free_clusters, clusters);
 }
@@ -468,24 +492,39 @@ usize fread(u8* buffer, usize size, usize count, void* stream) {
     return read(buffer, size, count, stream);
   }
   constexpr usize kChunk = usize{1} << 20;
-  std::vector<u8> beside(std::min(total, kChunk));
-  usize done = 0;
-  while (done < total) {
-    const usize want = std::min(total - done, kChunk);
-    const usize n = read(beside.data(), 1, want, stream);
-    if (n > 0) {
-      // Opened before the copy; the consumers are told once the bytes are in.
-      const uptr at = reinterpret_cast<uptr>(buffer) + done;
-      kernel_write_begins(at, n);
-      // The caller's buffer holds `size * count` bytes, and `done + n` is at
-      // most that.
-      std::copy_n(beside.data(), n, buffer + done);
-      kernel_wrote(at, n);
-      done += n;
+  // One buffer for each thread, kept between calls (never above a chunk).
+  thread_local std::vector<u8> t_beside;
+  thread_local bool t_beside_taken = false;
+  const usize cap = std::min(total, kChunk);
+  const auto read_into = [&](std::vector<u8>& beside) {
+    if (beside.size() < cap) beside.resize(cap);
+    usize done = 0;
+    while (done < total) {
+      const usize want = std::min(total - done, kChunk);
+      const usize n = read(beside.data(), 1, want, stream);
+      if (n > 0) {
+        // Opened before the copy; the consumers are told once the bytes are in.
+        const uptr at = reinterpret_cast<uptr>(buffer) + done;
+        kernel_write_begins(at, n);
+        // The caller's buffer holds `size * count` bytes, and `done + n` is
+        // at most that.
+        std::copy_n(beside.data(), n, buffer + done);
+        kernel_wrote(at, n);
+        done += n;
+      }
+      if (n < want) break;
     }
-    if (n < want) break;
+    return done / size;
+  };
+  if (t_beside_taken) {
+    // (A read inside a read on this thread: its own buffer.)
+    std::vector<u8> own(cap);
+    return read_into(own);
   }
-  return done / size;
+  t_beside_taken = true;
+  const usize items = read_into(t_beside);
+  t_beside_taken = false;
+  return items;
 }
 
 void* fopen(const char* path, const char* mode) {

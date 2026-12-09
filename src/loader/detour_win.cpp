@@ -132,10 +132,29 @@ Res<> detour(uptr target, std::span<const u8> displaced, std::span<const usize> 
   const auto jump = rel32(relay, target + 5);
   if (!jump) return std::unexpected(Error{Errc::Reach, relay});
 
-  if (auto w = write_ours(relay, relay, code); !w) return std::unexpected(w.error());
+  // The function's first bytes are made writable before anything is
+  // written: when that fails, no relay slot is used and `original` is as it
+  // was.
+  void* const entry = reinterpret_cast<void*>(target);
+  DWORD target_old = 0;
+  if (VirtualProtect(entry, len, PAGE_EXECUTE_READWRITE, &target_old) == 0)
+    return std::unexpected(Error{Errc::Protect, target});
+  if (auto w = write_ours(relay, relay, code); !w) {
+    VirtualProtect(entry, len, target_old, &target_old);
+    return std::unexpected(w.error());
+  }
+  // The slot is taken and `original` published once both protections
+  // succeeded, and before the entry is patched.
   p.pages[index].second += kSlot;
   original.store(copy, std::memory_order_release);
-  return write_entry(target, len, *jump);
+  // The jump, and traps over what is left of the last instruction.
+  u8* const e = static_cast<u8*>(entry);
+  e[0] = 0xE9;
+  std::memcpy(e + 1, &*jump, 4);
+  std::memset(e + 5, 0xCC, len - 5);
+  VirtualProtect(entry, len, target_old, &target_old);
+  FlushInstructionCache(GetCurrentProcess(), entry, len);
+  return {};
 }
 
 Res<> replace(uptr target, std::span<const u8> entry, uptr hook) noexcept {

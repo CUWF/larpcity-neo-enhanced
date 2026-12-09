@@ -8,21 +8,31 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <expected>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "larp/core/log.h"
+#include "larp/core/perf_log.h"
 #include "larp/core/prof.h"
 #include "larp/formats/bcpack.h"
 #include "larp/formats/deflate.h"
 #include "larp/hle/gpu_hooks.h"
+#include "larp/hle/modules/dstorage/destinations.h"
 #include "larp/hle/modules/dstorage/store.h"
 #include "larp/hle/modules/files.h"
 #include "larp/hle/modules/xasync.h"
@@ -130,11 +140,14 @@ struct Status {
 struct Read {
   Request request;
   std::optional<MipDestination> into;
+  // perf::stamp() at the title's submit (0 without LARP_PERF_LOG).
+  u64 submitted = 0;
   Read(const Request& r, std::optional<MipDestination> d) : request(r), into(d) {}
-  Read(Read&& o) noexcept : request(o.request), into(std::exchange(o.into, std::nullopt)) {}
+  Read(Read&& o) noexcept : request(o.request), into(std::exchange(o.into, std::nullopt)), submitted(o.submitted) {}
   Read& operator=(Read&& o) noexcept {
     request = o.request;
     std::swap(into, o.into);
+    submitted = o.submitted;
     return *this;
   }
   ~Read() {
@@ -149,6 +162,46 @@ using Command = std::variant<Read, Status>;
 constexpr u64 kCost[3] = {100, 10, 1};
 // The console's default staging buffer.
 constexpr u64 kStaging = u64{32} << 20;
+
+// A whole number in an environment variable (the first of `names` that is
+// set), surrounding whitespace ignored; none if unset or not a number.
+std::optional<u64> env_number(std::initializer_list<const char*> names) {
+  for (const char* name : names) {
+    const char* raw = std::getenv(name);
+    if (raw == nullptr) continue;
+    std::string_view v(raw);
+    const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+    while (!v.empty() && space(v.front())) v.remove_prefix(1);
+    while (!v.empty() && space(v.back())) v.remove_suffix(1);
+    if (!v.empty() && v.front() == '+') v.remove_prefix(1);
+    if (v.empty()) return std::nullopt;
+    u64 x = 0;
+    for (const char c : v) {
+      if (c < '0' || c > '9' || x > (~u64{0} - static_cast<u64>(c - '0')) / 10) return std::nullopt;
+      x = x * 10 + static_cast<u64>(c - '0');
+    }
+    return x;
+  }
+  return std::nullopt;
+}
+
+// `LARP_DSTORAGE_STAGING_MB` (16 to 512): the staging buffer's size whatever
+// the title asks for.
+std::optional<u64> staging_override() {
+  static const std::optional<u64> bytes = [] {
+    const auto mb = env_number({"LARP_DSTORAGE_STAGING_MB", "DARNER_DSTORAGE_STAGING_MB"});
+    return mb ? std::optional<u64>(std::clamp<u64>(*mb, 16, 512) << 20) : std::nullopt;
+  }();
+  return bytes;
+}
+
+// The winner by virtual time whose front request does not fit the staging
+// left, and how many smaller requests have gone before it since.
+struct BlockedWinner {
+  u64 lane = 0;
+  u64 seq = 0;
+  usize bypasses = 0;
+};
 
 // A queue's requests in the scheduler.
 struct Lane {
@@ -199,10 +252,15 @@ struct Job {
   // Its destination, taken when it has run.
   std::optional<MipDestination> into;
   u64 staging = 0;
+  // perf::stamp() at the title's submit and at this start (0 without LARP_PERF_LOG).
+  u64 submitted = 0;
+  u64 started = 0;
 };
 
 struct Lanes {
   std::unordered_map<u64, Lane> lanes;
+  // The address destinations of every read held, unsubmitted to running.
+  Destinations destinations;
   u64 next_id = 0;
   // Submission order over all queues.
   u64 next_seq = 0;
@@ -211,6 +269,8 @@ struct Lanes {
   u64 staging = kStaging;
   // A start waited for staging space since the last finish.
   bool starved = false;
+  // The blocked winner and its bypass count, for fairness at the head of the line.
+  std::optional<BlockedWinner> blocked;
   // Weighted round robin: each class's virtual time (bytes x cost), and the
   // time of the last start; within a class, the lane clock of the last start.
   u64 clock[3] = {};
@@ -219,51 +279,95 @@ struct Lanes {
 
   // Starts the next read of the class with the least virtual time, from its
   // lane that has started the fewest bytes, if the staging buffer has room
-  // for it (or nothing else holds any).
+  // for it (or nothing else holds any). If the winning lane's front request
+  // exceeds the staging left, up to kMaxHolBypass smaller front requests of
+  // other lanes go first; then nothing starts until the staging in flight
+  // has drained enough for the blocked winner (or all of it, for a request
+  // larger than the buffer).
   std::optional<Job> start() {
-    std::optional<std::pair<u64, usize>> best_class;
-    for (const auto& [id, l] : lanes)
-      if (!l.reads.empty()) {
-        const std::pair<u64, usize> c{clock[l.klass], l.klass};
-        if (!best_class || c < *best_class) best_class = c;
-      }
-    if (!best_class) return std::nullopt;
-    const usize klass = best_class->second;
-    std::optional<std::tuple<u64, u64, u64>> best;
-    for (const auto& [id, l] : lanes)
-      if (l.klass == klass && !l.reads.empty()) {
-        const std::tuple<u64, u64, u64> c{l.clock, l.reads.front().first, id};
-        if (!best || c < *best) best = c;
-      }
-    if (!best) return std::nullopt;
-    const u64 id = std::get<2>(*best);
-    Lane& lane = lanes.at(id);
-    const u64 staging_need = detail::staging_bytes(lane.reads.front().second.request);
-    if (staged > 0 && staged + staging_need > staging) {
-      starved = true;
-      return std::nullopt;
+    if (blocked) {
+      const auto it = lanes.find(blocked->lane);
+      const bool still_front =
+          it != lanes.end() && !it->second.reads.empty() && it->second.reads.front().first == blocked->seq;
+      if (!still_front) blocked.reset();
     }
+    using Key = std::tuple<u64, usize, u64, u64>;
+    const auto key = [&](const Lane& l, u64 seq) { return Key{clock[l.klass], l.klass, l.clock, seq}; };
+    const auto fits = [&](u64 bytes) { return staged == 0 || (staged + bytes >= staged && staged + bytes <= staging); };
+
+    std::optional<Key> best;
+    u64 winner_id = 0, winner_seq = 0, winner_staging = 0;
+    for (const auto& [id, l] : lanes) {
+      if (l.reads.empty()) continue;
+      const auto& [seq, read] = l.reads.front();
+      const Key k = key(l, seq);
+      if (!best || k < *best) {
+        best = k;
+        winner_id = id;
+        winner_seq = seq;
+        winner_staging = detail::staging_bytes(read.request);
+      }
+    }
+    if (!best) return std::nullopt;
+
+    u64 id;
+    if (fits(winner_staging)) {
+      if (blocked && blocked->seq == winner_seq) blocked.reset();
+      id = winner_id;
+    } else {
+      // The bypasses counted stay if another blocked leader takes over while
+      // staging is held, so alternating leaders cannot starve.
+      const usize bypasses = blocked ? blocked->bypasses : 0;
+      if (!blocked || blocked->seq != winner_seq) blocked = BlockedWinner{winner_id, winner_seq, bypasses};
+      if (bypasses >= detail::kMaxHolBypass) {
+        starved = true;
+        return std::nullopt;
+      }
+      std::optional<Key> bypass;
+      u64 bypass_id = 0;
+      for (const auto& [lane_id, l] : lanes) {
+        if (l.reads.empty()) continue;
+        const auto& [seq, read] = l.reads.front();
+        if (!fits(detail::staging_bytes(read.request))) continue;
+        const Key k = key(l, seq);
+        if (!bypass || k < *bypass) {
+          bypass = k;
+          bypass_id = lane_id;
+        }
+      }
+      if (!bypass) {
+        starved = true;
+        return std::nullopt;
+      }
+      ++blocked->bypasses;
+      id = bypass_id;
+    }
+    Lane& lane = lanes.at(id);
+    const usize klass = lane.klass;
     auto [seq, read] = std::move(lane.reads.front());
     lane.reads.pop_front();
-    uptr at;
-    usize len;
-    lane.running.emplace(seq, detail::address_destination(read.request, at, len)
-                                  ? std::optional<std::pair<uptr, usize>>(std::pair{at, len})
-                                  : std::nullopt);
+    const u64 staging_need = detail::staging_bytes(read.request);
+    lane.running.emplace(seq, detail::destination_range(read.request));
     staged += staging_need;
     const u64 size = std::max<u64>(std::max(read.request.destination_size, read.request.source_size), 1);
     now = clock[klass];
     clock[klass] += size * kCost[klass];
     lane_now[klass] = lane.clock;
     lane.clock += size;
-    Job job{id, seq, read.request, std::exchange(read.into, std::nullopt), staging_need};
+    Job job{id, seq, read.request, std::exchange(read.into, std::nullopt), staging_need, read.submitted, perf::stamp()};
     return job;
   }
+
+  // Gives the job's staging back before it has finished.
+  void release_staging(Job& job) { staged -= std::exchange(job.staging, 0); }
 
   void finish(const Job& job, std::optional<Hresult> failed) {
     staged -= job.staging;
     if (const auto it = lanes.find(job.lane); it != lanes.end()) {
-      it->second.running.erase(job.seq);
+      if (const auto running = it->second.running.find(job.seq); running != it->second.running.end()) {
+        destinations.remove(running->second);
+        it->second.running.erase(running);
+      }
       if (failed) it->second.failures.emplace(job.seq, *failed);
       it->second.flush();
     }
@@ -282,14 +386,17 @@ struct Lanes {
     if (!waiting) clock[klass] = std::max(clock[klass], now);
     Lane& lane = it->second;
     if (lane.reads.empty()) lane.clock = std::max(lane.clock, lane_now[klass]);
-    std::vector<Command> commands = std::exchange(lane.unsubmitted, {});
-    for (Command& c : commands) {
+    // Emptied in place: the list keeps its room for the next batch.
+    const u64 submitted = perf::stamp();
+    for (Command& c : lane.unsubmitted) {
       const u64 seq = next_seq++;
-      if (auto* r = std::get_if<Read>(&c))
+      if (auto* r = std::get_if<Read>(&c)) {
+        r->submitted = submitted;
         lane.reads.emplace_back(seq, std::move(*r));
-      else
+      } else
         lane.statuses.emplace_back(seq, std::move(std::get<Status>(c)));
     }
+    lane.unsubmitted.clear();
     lane.flush();
   }
 };
@@ -315,7 +422,18 @@ void work(Scheduler* s);
 Scheduler* scheduler() {
   static Scheduler* const s = [] {
     auto* sch = new Scheduler;  // lives until exit: workers wait on it
-    const usize workers = std::max<usize>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1);
+    sch->lanes.staging = staging_override().value_or(kStaging);
+    const usize parallelism = std::max<usize>(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS), 1);
+    // Without `LARP_DSTORAGE_WORKERS` the workers share the machine's memory
+    // with the host's pipeline compiles: bounded by the installed memory
+    // (detail::memory_cap). A number given is taken as it is (1 to 64).
+    MEMORYSTATUSEX mem{};
+    mem.dwLength = sizeof mem;
+    const std::optional<u64> ram_gib =
+        GlobalMemoryStatusEx(&mem) != 0 ? std::optional<u64>(mem.ullTotalPhys >> 30) : std::nullopt;
+    const auto asked = env_number({"LARP_DSTORAGE_WORKERS", "DARNER_DSTORAGE_WORKERS"});
+    const usize workers = asked ? static_cast<usize>(std::clamp<u64>(*asked, 1, 64))
+                                : detail::workers_for(ram_gib, parallelism);
     usize started = 0;
     for (usize i = 0; i < workers; ++i) {
       const HANDLE t = CreateThread(
@@ -343,20 +461,33 @@ Scheduler* scheduler() {
 void close_lane(u64 id) {
   Scheduler* s = scheduler();
   if (s == nullptr) return;
-  std::unique_lock lock(s->mu);
-  auto it = s->lanes.lanes.find(id);
-  if (it == s->lanes.lanes.end()) return;
-  Lane& lane = it->second;
-  lane.closed = true;
-  lane.unsubmitted.clear();
-  lane.reads.clear();
-  lane.statuses.clear();  // releases their arrays
-  s->finished.wait(lock, [&] {
-    const auto f = s->lanes.lanes.find(id);
-    return f == s->lanes.lanes.end() || f->second.running.empty();
-  });
-  s->lanes.lanes.erase(id);
-  s->finished.notify_all();
+  // Reads dropped unrun: their transient mip buffers are told failed once
+  // the scheduler's lock is released.
+  std::vector<MipDestination> dropped;
+  {
+    std::unique_lock lock(s->mu);
+    auto it = s->lanes.lanes.find(id);
+    if (it == s->lanes.lanes.end()) return;
+    Lane& lane = it->second;
+    lane.closed = true;
+    const auto drop = [&](Read& r) {
+      s->lanes.destinations.remove(detail::destination_range(r.request));
+      if (r.into) dropped.push_back(*std::exchange(r.into, std::nullopt));
+    };
+    for (Command& c : lane.unsubmitted)
+      if (auto* r = std::get_if<Read>(&c)) drop(*r);
+    lane.unsubmitted.clear();
+    for (auto& [seq, r] : lane.reads) drop(r);
+    lane.reads.clear();
+    lane.statuses.clear();  // releases their arrays
+    s->finished.wait(lock, [&] {
+      const auto f = s->lanes.lanes.find(id);
+      return f == s->lanes.lanes.end() || f->second.running.empty();
+    });
+    s->lanes.lanes.erase(id);
+    s->finished.notify_all();
+  }
+  for (const MipDestination& into : dropped) mips_landed(into, false);
 }
 
 // Queues.
@@ -546,19 +677,25 @@ Res<> execute(const Request& r, const std::optional<MipDestination>& into) {
     if (r.source_size > r.destination_size)
       return std::unexpected(fail(r, kInvalidArg, "source larger than destination"));
     const usize n = r.source_size;
+    if (!into || into->kind == MipDestination::Kind::Refused) return std::unexpected(fail(r, kInvalidArg, "copying"));
     // A file read into a title address is the kernel's write, which does not
     // fault into the GPU side's guard (a block guarded again meanwhile made
     // the read fail with ERROR_INVALID_USER_BUFFER): read beside and copied
     // in, so the copy faults into the guard like the title's own writes.
-    const bool bounce = (options & kMemorySource) == 0;
+    // The file is read before the title's pages are opened: opened first,
+    // they stayed exposed throughout the disk wait, and a write was reported
+    // even when no bytes could be read.
+    std::optional<std::vector<u8>> bytes;
+    if ((options & kMemorySource) == 0) {
+      bytes.emplace(n);
+      if (auto ok = read_into(r, *bytes); !ok) return std::unexpected(fail(r, ok.error(), "reading the plain source"));
+    }
     auto done = into_destination(r, into, n, [&](std::span<u8> out) -> Res<usize> {
-      if (!bounce) {
-        if (auto ok = read_into(r, out); !ok) return std::unexpected(ok.error());
-        return n;
+      if (bytes) {
+        std::memcpy(out.data(), bytes->data(), n);
+      } else if (auto ok = read_into(r, out); !ok) {
+        return std::unexpected(ok.error());
       }
-      std::vector<u8> data(n);
-      if (auto ok = read_into(r, data); !ok) return std::unexpected(ok.error());
-      std::memcpy(out.data(), data.data(), n);
       return n;
     });
     if (!done) return std::unexpected(fail(r, done.error(), "copying"));
@@ -610,6 +747,8 @@ Res<> execute(const Request& r, const std::optional<MipDestination>& into) {
 
 // A worker: runs the next read of the most deserving queue.
 void work(Scheduler* s) {
+  // Decompression stays below the title's threads.
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
   std::unique_lock lock(s->mu);
   for (;;) {
     std::optional<Job> job = s->lanes.start();
@@ -619,6 +758,16 @@ void work(Scheduler* s) {
     }
     lock.unlock();
     const auto result = execute(job->request, job->into);
+    perf::dstorage_done(job->submitted, job->started, job->request.destination_size);
+    // The source's staging is given back before the mip buffer lands, so
+    // another queued read can enter staging without waiting for the GPU
+    // side's upload.
+    if (job->into && job->into->kind == MipDestination::Kind::Buffer && job->staging > 0) {
+      lock.lock();
+      s->lanes.release_staging(*job);
+      if (std::exchange(s->lanes.starved, false)) s->work.notify_all();
+      lock.unlock();
+    }
     // A read into a mip handle's transient buffer: its bytes are in (or
     // failed), and the buffer it completes is detiled and its copy queued
     // here, before the status entry after it is written. Its hold goes with it.
@@ -637,12 +786,22 @@ void work(Scheduler* s) {
 // could otherwise wait for room forever.
 void queue(QueueRef* self, Command command) {
   const u64 id = self->state.id;
+  // A read that will not run: its transient mip buffer is told failed, so
+  // the buffer and its open mip change are released. Never under the
+  // scheduler's lock.
+  const auto drop_unrun = [&] {
+    if (auto* r = std::get_if<Read>(&command); r && r->into) mips_landed(*std::exchange(r->into, std::nullopt), false);
+  };
   Scheduler* s = scheduler();
-  if (s == nullptr) return;
+  if (s == nullptr) return drop_unrun();
   std::unique_lock lock(s->mu);
   for (;;) {
     const auto it = s->lanes.lanes.find(id);
-    if (it == s->lanes.lanes.end() || it->second.closed) return;  // closed: dropped (a status releases its array)
+    if (it == s->lanes.lanes.end() || it->second.closed) {
+      // Closed: dropped (a status releases its array; a mip read lands failed).
+      lock.unlock();
+      return drop_unrun();
+    }
     Lane& lane = it->second;
     // One slot stays free, as the console's count of empty slots says.
     if (lane.entries() + 1 < std::max<usize>(lane.capacity, 2)) break;
@@ -655,6 +814,7 @@ void queue(QueueRef* self, Command command) {
     }
     s->finished.wait(lock);
   }
+  if (const auto* r = std::get_if<Read>(&command)) s->lanes.destinations.add(detail::destination_range(r->request));
   s->lanes.lanes.at(id).unsubmitted.push_back(std::move(command));
 }
 
@@ -702,7 +862,7 @@ void close(QueueRef* self) { close_lane(self->state.id); }
 
 extern const xgameruntime::Methods<8> kFileVtable;
 extern const xgameruntime::Methods<5> kStatusVtable;
-extern const xgameruntime::Methods<12> kQueueVtable;
+extern const xgameruntime::Methods<16> kQueueVtable;
 
 // The factory.
 
@@ -761,10 +921,12 @@ Hresult create_queue(Factory, const QueueDesc* desc, const Guid* iid, Out out) {
 
 // The title asks for 32 MiB and stops if this fails.
 Hresult set_staging_buffer_size(Factory, u32 size) {
-  LARP_LOG(Debug, "dstorage", "dstorage: staging buffer size", log_arg("size", size));
+  const u64 effective = staging_override().value_or(size);
+  LARP_LOG(Debug, "dstorage", "dstorage: staging buffer size", log_arg("requested", size),
+           log_arg("effective", effective));
   if (Scheduler* s = scheduler()) {
     std::lock_guard lock(s->mu);
-    s->lanes.staging = size;
+    s->lanes.staging = effective;
   }
   return kOk;
 }
@@ -799,7 +961,9 @@ const xgameruntime::Methods<5> kStatusVtable{{
     SLOT(status_result),  // 0x20
 }};
 
-const xgameruntime::Methods<12> kQueueVtable{{
+// Spare slots follow, as on the factory: a method a newer interface adds logs
+// its offset instead of jumping into whatever lies past the table.
+const xgameruntime::Methods<16> kQueueVtable{{
     MISSING(0),
     SLOT(add_ref_instance<Queue>),
     SLOT(release<Queue>),
@@ -812,6 +976,7 @@ const xgameruntime::Methods<12> kQueueVtable{{
     MISSING(9),             // 0x48 (2020: error event)
     MISSING(10),            // 0x50 (2020: error record)
     MISSING(11),            // 0x58 (2020: queue info)
+    MISSING(12), MISSING(13), MISSING(14), MISSING(15),
 }};
 
 const Object kFactoryObject{kFactoryVtable.slots, "dstorage factory"};
@@ -829,27 +994,126 @@ void use_cache(const Path& dir) { store::open(dir); }
 bool destination_in_flight(uptr at, usize len) {
   Scheduler* s = scheduler();
   if (s == nullptr) return false;
-  const uptr end = at + std::max<usize>(len, 1) < at ? ~uptr{0} : at + std::max<usize>(len, 1);
-  const auto meets = [&](uptr a, usize n) {
-    const uptr e = a + std::max<usize>(n, 1) < a ? ~uptr{0} : a + std::max<usize>(n, 1);
-    return a < end && at < e;
-  };
-  const auto read_meets = [&](const Request& r) {
-    uptr a;
-    usize n;
-    return detail::address_destination(r, a, n) && meets(a, n);
-  };
   std::lock_guard lock(s->mu);
-  for (const auto& [id, l] : s->lanes.lanes) {
-    for (const Command& c : l.unsubmitted)
-      if (const auto* r = std::get_if<Read>(&c); r && read_meets(r->request)) return true;
-    for (const auto& [seq, r] : l.reads)
-      if (read_meets(r.request)) return true;
-    for (const auto& [seq, d] : l.running)
-      if (d && meets(d->first, d->second)) return true;
-  }
-  return false;
+  return s->lanes.destinations.meets(at, len);
 }
+
+namespace detail {
+
+usize memory_cap(std::optional<u64> ram_gib) noexcept {
+  if (!ram_gib) return 8;
+  return *ram_gib <= 16 ? 4 : *ram_gib <= 24 ? 6 : *ram_gib <= 32 ? 12 : *ram_gib <= 64 ? 16 : 24;
+}
+
+usize workers_for(std::optional<u64> ram_gib, usize parallelism) noexcept {
+  return std::min(std::max<usize>(parallelism, 1), memory_cap(ram_gib));
+}
+
+std::span<const void* const> queue_table_for_tests() noexcept { return kQueueVtable.slots; }
+
+struct TestLanes::Impl {
+  Lanes lanes;
+  std::vector<std::optional<Job>> jobs;
+};
+
+TestLanes::TestLanes(u64 staging) : impl_(new Impl) { impl_->lanes.staging = staging; }
+TestLanes::~TestLanes() { delete impl_; }
+void TestLanes::add_lane(u64 id, i8 priority, u16 capacity) { impl_->lanes.lanes.emplace(id, Lane(priority, capacity)); }
+void TestLanes::push(u64 id, u32 source_size, u64 options, u64 tag) {
+  Request r{};
+  r.options = options;
+  r.destination_size = source_size;
+  r.source_size = source_size;
+  r.tag = tag;
+  impl_->lanes.lanes.at(id).unsubmitted.emplace_back(std::in_place_type<Read>, r, std::nullopt);
+}
+void TestLanes::push_status(u64 id, void* array, u32 index) {
+  auto* a = static_cast<Array*>(array);
+  add_ref_instance(a);
+  a->state.entries[index].store(kPending, std::memory_order_release);
+  impl_->lanes.lanes.at(id).unsubmitted.emplace_back(std::in_place_type<Status>, a, index);
+}
+void TestLanes::submit(u64 id) { impl_->lanes.submit(id); }
+std::optional<TestLanes::Started> TestLanes::start() {
+  std::optional<Job> job = impl_->lanes.start();
+  if (!job) return std::nullopt;
+  const Started started{job->lane, job->seq, job->staging, impl_->jobs.size()};
+  impl_->jobs.push_back(std::move(job));
+  return started;
+}
+void TestLanes::release_staging(usize handle) { impl_->lanes.release_staging(*impl_->jobs.at(handle)); }
+u64 TestLanes::staging_of(usize handle) const { return impl_->jobs.at(handle)->staging; }
+void TestLanes::finish(usize handle, std::optional<Hresult> failed) {
+  impl_->lanes.finish(*impl_->jobs.at(handle), failed);
+  impl_->jobs.at(handle).reset();
+}
+u64 TestLanes::staged() const { return impl_->lanes.staged; }
+bool TestLanes::starved() const { return impl_->lanes.starved; }
+u64 TestLanes::next_seq() const { return impl_->lanes.next_seq; }
+std::vector<std::pair<u64, u64>> TestLanes::reads() const {
+  std::vector<std::pair<u64, u64>> out;
+  for (const auto& [id, lane] : impl_->lanes.lanes)
+    for (const auto& [seq, read] : lane.reads) out.emplace_back(seq, read.request.tag);
+  std::ranges::sort(out);
+  return out;
+}
+usize TestLanes::unsubmitted_capacity(u64 id) const { return impl_->lanes.lanes.at(id).unsubmitted.capacity(); }
+usize TestLanes::unsubmitted_count(u64 id) const { return impl_->lanes.lanes.at(id).unsubmitted.size(); }
+usize TestLanes::statuses(u64 id) const { return impl_->lanes.lanes.at(id).statuses.size(); }
+usize TestLanes::running(u64 id) const { return impl_->lanes.lanes.at(id).running.size(); }
+
+namespace {
+std::optional<Job>& held_job() {
+  static std::optional<Job> job;
+  return job;
+}
+}  // namespace
+
+bool submit_and_start_for_tests(void* queue_object) {
+  Scheduler* s = scheduler();
+  if (s == nullptr) return false;
+  const u64 id = static_cast<QueueRef*>(queue_object)->state.id;
+  std::lock_guard lock(s->mu);
+  s->lanes.submit(id);
+  // The test's queues are the only ones with reads waiting; another lane's read starting is a failed test.
+  std::optional<Job> job = s->lanes.start();
+  if (!job || job->lane != id) return false;
+  held_job() = std::move(job);
+  return true;
+}
+
+void finish_for_tests(std::optional<Hresult> failed) {
+  Scheduler* s = scheduler();
+  if (s == nullptr || !held_job()) return;
+  std::lock_guard lock(s->mu);
+  s->lanes.finish(*held_job(), failed);
+  held_job().reset();
+  if (std::exchange(s->lanes.starved, false)) s->work.notify_all();
+  s->finished.notify_all();
+}
+
+u64 hold_staging_for_tests(bool hold) {
+  Scheduler* s = scheduler();
+  if (s == nullptr) return 0;
+  std::lock_guard lock(s->mu);
+  if (hold) {
+    s->lanes.staged += 1;
+  } else {
+    s->lanes.staged -= 1;
+    s->work.notify_all();
+  }
+  return s->lanes.staging;
+}
+
+usize submitted_reads_for_tests(void* queue_object) {
+  Scheduler* s = scheduler();
+  if (s == nullptr) return 0;
+  std::lock_guard lock(s->mu);
+  const auto it = s->lanes.lanes.find(static_cast<QueueRef*>(queue_object)->state.id);
+  return it == s->lanes.lanes.end() ? 0 : it->second.reads.size();
+}
+
+}  // namespace detail
 
 HleModule module() {
   HleModule m;

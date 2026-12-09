@@ -21,6 +21,7 @@
 #include "larp/game/builds.h"
 #include "larp/hle/host.h"
 #include "larp/hle/modules/gameinput/bound_keys.h"
+#include "larp/hle/modules/gameinput/mouse.h"
 
 namespace larp::app::prompts {
 namespace {
@@ -111,7 +112,8 @@ bool xinput_pad_present() {
 
 /// The prompt style `LARP_PROMPTS=auto` picks, once at start.
 std::optional<Style> auto_prompt_style() {
-  const ControlsMode mode = hle::gameinput::controls::parse_mode(env_text(L"LARP_CONTROLS").value_or(std::string()));
+  // `LARP_CONTROLS`, or `DARNER_CONTROLS`, as the mouse and keyboard engine read it.
+  const ControlsMode mode = hle::gameinput::mouse::controls_mode();
   const std::optional<Style> style = pick_prompt_style(mode, &playstation_pad_present, &xinput_pad_present);
   const std::string_view controls = mode == ControlsMode::Mnk ? "mnk" : mode == ControlsMode::Pad ? "pad" : "auto";
   const std::string_view picked = !style                       ? "Xbox"

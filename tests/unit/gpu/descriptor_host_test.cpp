@@ -4,11 +4,18 @@
 #include <d3d12.h>
 
 #include <algorithm>
+#include <atomic>
+#include <barrier>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <expected>
+#include <memory>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -359,7 +366,7 @@ TEST(gpu_descriptor_host_view_heap_on_the_host) {
   }
   heap->make_null(*single);
   int ran = 0;
-  heap->apart([](void* context) { ++*static_cast<int*>(context); }, &ran);
+  heap->apart(0, [](void* context) { ++*static_cast<int*>(context); }, &ran);
   CK(ran == 1 && !dh::device_removed());
   CK(drop_ref(title) == 0);
   heap.reset();
@@ -368,4 +375,603 @@ TEST(gpu_descriptor_host_view_heap_on_the_host) {
   ds::set_view_title_limit(title_before);
   dh::detail::reset();
   dh::set_host_hooks({});
+}
+
+// ---- The release's own tests of descriptor/host.rs (at 06c7b857) ----
+
+namespace {
+// An unordered buffer view of the title's: format, dimension (buffer), first
+// element, count, stride, counter, flags.
+ds::View buffer_uav(u32 format, u32 stride, u32 flags) {
+  return ds::Unordered{0, 0, std::array<u32, 10>{format, 1, 0, 0, 64, stride, 0, 0, flags, 0}};
+}
+// An unordered view of the title's: format, dimension, then zeros (a typed
+// buffer view, or a texture view of mip 0).
+ds::View unordered(u32 format, u32 dimension) {
+  return ds::Unordered{0, 0, std::array<u32, 10>{format, dimension, 0, 0, 0, 0, 0, 0, 0, 0}};
+}
+ds::View placed_uav(u32 resource_dimension, u32 resource_format, u32 format, u32 dimension) {
+  ds::Placed p;
+  p.unordered = true;
+  p.resource[0] = resource_dimension;
+  p.resource[8] = resource_format;
+  p.desc[0] = format;
+  p.desc[1] = dimension;
+  return p;
+}
+// The null unordered view standing for `view`, as null_for makes it: its
+// description as dwords, without the last, which no member of its union reaches.
+std::array<u32, 9> null_unordered(const ds::View& view) {
+  bool buffer = false;
+  std::optional<u32> dimension;
+  if (const auto* const u = std::get_if<ds::Unordered>(&view)) {
+    buffer = u->desc && (*u->desc)[1] == 1;
+    if (u->desc) dimension = (*u->desc)[1];
+  } else {
+    const auto& p = std::get<ds::Placed>(view);
+    buffer = p.resource[0] == 1;
+    dimension = p.desc[1];
+  }
+  const std::array<u32, 10> words =
+      buffer ? dh::null_uav_buffer_words(view) : dh::null_uav_words(dimension, dh::unordered_format(view));
+  std::array<u32, 9> nine;
+  std::copy_n(words.begin(), 9, nine.begin());
+  return nine;
+}
+// The raw null unordered buffer view: R32_TYPELESS, a buffer, one element, raw.
+constexpr std::array<u32, 9> kRawNull = {39, 1, 0, 0, 1, 0, 0, 0, 1};
+constexpr u32 kR32Float = 41, kR32Uint = 42, kR32Typeless = 39;
+}  // namespace
+
+TEST(gpu_descriptor_host_only_a_view_the_title_made_empty_has_no_elements) {
+  // The world-entry view: raw, 0 elements, well inside its 182452224-byte host copy.
+  const u64 first = 10891968;
+  CK(dh::raw_window(0, first, 0, 4) == dh::RawWindow{first, 0, 0});
+  CK(dh::elements_inside(first, 0, 4, 182452224) == 0);
+  // Clipping to the copy never makes a view empty: one past the end keeps the
+  // title's count (and is refused as past the end).
+  CK(dh::elements_inside(182452224 / 4, 16, 4, 182452224) == 16);
+  CK(dh::elements_inside(182452224 / 4 - 1, 16, 4, 182452224) == 1);
+}
+
+TEST(gpu_descriptor_host_integer_typed_buffer_views_marked_in_the_strides) {
+  const auto srv = [](u32 format) {
+    return ds::View(ds::Shader{0, std::array<u32, 10>{format, 1, 0x1688, 0, 0, 0, 64, 0, 0, 0}});
+  };
+  CK(dh::view_kind(buffer_uav(12, 0, 0)) == dh::kViewInteger);                    // R16G16B16A16_UINT
+  CK(dh::view_kind(buffer_uav(57, 0, 0)) == dh::kViewInteger);                    // R16_UINT
+  CK(dh::view_kind(buffer_uav(59, 0, 0)) == (dh::kViewInteger | dh::kViewSigned));  // R16_SINT
+  CK(dh::view_kind(buffer_uav(10, 0, 0)) == 0);                                   // R16G16B16A16_FLOAT
+  CK(dh::view_kind(buffer_uav(58, 0, 0)) == 0);                                   // R16_SNORM
+  CK(dh::view_kind(buffer_uav(39, 0, 1)) == 0);                                   // raw
+  CK(dh::view_kind(buffer_uav(0, 16, 0)) == 0);                                   // structured
+  CK(dh::view_kind(ds::Constant{0, 256}) == 0);
+  CK(dh::view_stride(buffer_uav(12, 0, 0)) == 8u);
+  CK(dh::view_kind(srv(12)) == dh::kViewInteger && dh::view_stride(srv(12)) == 8u);
+  // What a shader reads of the stride.
+  const u32 word = dh::view_stride(buffer_uav(59, 0, 0)).value_or(0) | dh::view_kind(buffer_uav(59, 0, 0));
+  CK((word & dh::kViewStrideBits) == 2);
+  static_assert((dh::kViewStrideBits & (dh::kViewInteger | dh::kViewSigned)) == 0);
+  static_assert(dh::kShiftStructure == 0x80);
+}
+
+TEST(gpu_descriptor_host_a_null_unordered_buffer_view_is_raw_where_its_view_is) {
+  const auto placed = [](u32 format, u32 stride, u32 flags) {
+    ds::Placed p;
+    p.unordered = true;
+    p.resource[0] = 1;
+    const std::array<u32, 10> d{format, 1, 0, 0, 64, stride, 0, 0, flags, 0};
+    std::copy_n(d.begin(), 10, p.desc.begin());
+    return ds::View(p);
+  };
+  bool shaped = true;
+  const auto is_raw = [&](const ds::View& v) {
+    const std::array<u32, 10> d = dh::null_uav_buffer_words(v);
+    shaped = shaped && d[1] == 1;  // a buffer view
+    const bool raw = (d[8] & 1) != 0;
+    // A raw view is R32_TYPELESS and has elements; a typed view has a format.
+    shaped = shaped && (raw ? d[0] == kR32Typeless && d[4] > 0 : d[0] != 0);
+    return raw;
+  };
+  CK(is_raw(buffer_uav(39, 0, 1)) && is_raw(buffer_uav(0, 16, 0)));
+  CK(is_raw(placed(39, 0, 1)) && is_raw(placed(0, 8, 0)));
+  CK(!is_raw(buffer_uav(42, 0, 0)) && !is_raw(buffer_uav(2, 0, 0)));
+  // The slot's null kind tells raw and typed apart, so a slot holding one is
+  // made again when the title writes the other there.
+  CK(dh::null_kind_for(buffer_uav(39, 0, 1)) != dh::null_kind_for(buffer_uav(42, 0, 0)));
+  CK(dh::null_kind_for(buffer_uav(0, 16, 0)) == dh::null_kind_for(buffer_uav(39, 0, 1)));
+  CK(dh::null_kind_for(buffer_uav(12, 0, 0)) == dh::null_kind_for(buffer_uav(42, 0, 0)));
+  // A view with no description is taken as raw, its null and its slot's null kind both.
+  const ds::View bare = ds::Unordered{0, 0, std::nullopt};
+  CK(is_raw(bare) && shaped);
+  CK(dh::null_kind_buf_uav(bare) == dh::kNullKindBufUavRaw);
+  CK(dh::null_kind_buf_uav(buffer_uav(39, 0, 1)) == dh::kNullKindBufUavRaw);
+  CK(dh::null_kind_buf_uav(buffer_uav(42, 0, 0)) == dh::kNullKindBufUav);
+}
+
+TEST(gpu_descriptor_host_a_view_format_has_the_channel_class_shaders_take_it_in) {
+  using enum dh::Channels;
+  const auto all = [](std::initializer_list<u32> formats, std::optional<dh::Channels> c) {
+    for (const u32 f : formats)
+      if (dh::channels(f) != c) {
+        std::printf("  format %u\n", f);
+        return false;
+      }
+    return true;
+  };
+  // FLOAT, UNORM, SNORM, then sRGB.
+  CK(all({2, 6, 10, 16, 26, 34, 41, 54, 67, 116, 117}, Float));
+  CK(all({11, 24, 28, 35, 49, 56, 61, 65, 85, 86, 87, 88, 115}, Float));
+  CK(all({13, 31, 37, 51, 58, 63}, Float) && all({29, 91, 93}, Float));
+  // UINT, then SINT.
+  CK(all({3, 7, 12, 17, 25, 30, 36, 42, 50, 57, 62}, Unsigned));
+  CK(all({4, 8, 14, 18, 32, 38, 43, 52, 59, 64}, Signed));
+  // Depth, as the colour a shader reads it as; the stencil planes.
+  CK(all({20, 21, 40, 45, 46, 55, 118, 119}, Float) && all({22, 47, 120}, Unsigned));
+  // Typeless: read as floats.
+  CK(all({1, 5, 9, 15, 19, 23, 27, 33, 39, 44, 48, 53, 60, 90, 92}, Float));
+  // None, R1, the packed 4:2:2 pair, block-compressed, video, and numbers past the formats.
+  CK(all({0, 66, 68, 69}, std::nullopt));
+  bool none = true;
+  for (u32 f = 70; f <= 300; ++f)
+    if ((f <= 84 || (f >= 94 && f <= 114) || f >= 121) && dh::channels(f)) none = false;
+  CK(none);
+  // The integer formats are those the table of strides marks, but for the
+  // stencil planes, which no buffer view has.
+  bool marked = true;
+  for (u32 f = 0; f <= 255; ++f) {
+    if (f == 22 || f == 47 || f == 120) continue;
+    const auto c = dh::channels(f);
+    const u32 marks = c == Unsigned ? dh::kViewInteger : c == Signed ? dh::kViewInteger | dh::kViewSigned : 0;
+    if (dh::view_kind(unordered(f, 1)) != marks) {
+      std::printf("  format %u\n", f);
+      marked = false;
+    }
+  }
+  CK(marked);
+}
+
+TEST(gpu_descriptor_host_a_null_unordered_view_has_its_views_dimension_and_class) {
+  // The description's words past the format, by dimension: a typed buffer of
+  // no elements; one slice of an array; every slice of a 3D texture.
+  const auto rest = [](u32 dimension) -> std::array<u32, 8> {
+    if (dimension == 3 || dimension == 5) return {dimension, 0, 0, 1, 0, 0, 0, 0};
+    if (dimension == 8) return {dimension, 0, 0, ~u32{0}, 0, 0, 0, 0};
+    return {dimension, 0, 0, 0, 0, 0, 0, 0};
+  };
+  bool ok = true;
+  for (const u32 dimension : {1u, 2u, 3u, 4u, 5u, 8u}) {
+    const auto expect = [&](std::initializer_list<u32> formats, u32 null) {
+      for (const u32 format : formats) {
+        const std::array<u32, 9> desc = null_unordered(unordered(format, dimension));
+        const std::array<u32, 8> want = rest(dimension);
+        if (desc[0] != null || !std::equal(want.begin(), want.end(), desc.begin() + 1)) {
+          std::printf("  format %u, dimension %u\n", format, dimension);
+          ok = false;
+        }
+      }
+    };
+    // Float, normalized, depth and typeless (not raw): R32_FLOAT. Integers,
+    // a stencil plane, and the signed ones (no handle is signed): R32_UINT.
+    expect({10, 26, 28, 29, 58, 86, 40, 39, 27}, kR32Float);
+    expect({42, 12, 62, 47, 43, 14}, kR32Uint);
+  }
+  CK(ok);
+  // A view the title placed: its description's format, or the resource
+  // description's where it names none. (Resource dimensions: 1 a buffer, 3 a
+  // 2D texture, 4 a 3D one.)
+  CK(null_unordered(placed_uav(3, 10, 0, 4))[0] == kR32Float);
+  CK(null_unordered(placed_uav(3, 10, 42, 4))[0] == kR32Uint);
+  CK(null_unordered(placed_uav(4, 42, 10, 8))[0] == kR32Float && null_unordered(placed_uav(4, 42, 10, 8))[1] == 8);
+  CK(null_unordered(placed_uav(1, 0, 2, 1))[0] == kR32Float && null_unordered(placed_uav(1, 0, 2, 1))[1] == 1);
+}
+
+TEST(gpu_descriptor_host_a_null_unordered_view_of_no_known_class_is_unsigned) {
+  using Nine = std::array<u32, 9>;
+  const auto nine = [](const std::array<u32, 10>& w) {
+    Nine n;
+    std::copy_n(w.begin(), 9, n.begin());
+    return n;
+  };
+  // No description: of a texture, of a buffer.
+  CK(!dh::unordered_format(ds::Unordered{0, 0, std::nullopt}));
+  CK(nine(dh::null_uav_words(std::nullopt, std::nullopt)) == Nine{kR32Uint, 4, 0, 0, 0, 0, 0, 0, 0});
+  CK(nine(dh::null_uav_buffer_words(ds::Unordered{0, 0, std::nullopt})) == kRawNull);
+  // A description that names no format, in every dimension.
+  CK(null_unordered(unordered(0, 2)) == Nine{kR32Uint, 2, 0, 0, 0, 0, 0, 0, 0});
+  CK(null_unordered(unordered(0, 3)) == Nine{kR32Uint, 3, 0, 0, 1, 0, 0, 0, 0});
+  CK(null_unordered(unordered(0, 4)) == Nine{kR32Uint, 4, 0, 0, 0, 0, 0, 0, 0});
+  CK(null_unordered(unordered(0, 5)) == Nine{kR32Uint, 5, 0, 0, 1, 0, 0, 0, 0});
+  CK(null_unordered(unordered(0, 8)) == Nine{kR32Uint, 8, 0, 0, ~u32{0}, 0, 0, 0, 0});
+  // A dimension that is none of a texture's: 2D.
+  CK(null_unordered(unordered(0, 0)) == Nine{kR32Uint, 4, 0, 0, 0, 0, 0, 0, 0});
+  // Block-compressed, video and numbers that are no format: no class, the unsigned null.
+  bool ok = true;
+  for (const u32 format : {71u, 77u, 95u, 98u, 103u, 200u, ~u32{0}}) {
+    for (const u32 dimension : {1u, 2u, 3u, 4u, 5u, 8u})
+      ok = ok && null_unordered(unordered(format, dimension))[0] == kR32Uint;
+    ok = ok && dh::null_kind_buf_uav(unordered(format, 1)) == dh::kNullKindBufUav;
+  }
+  CK(ok);
+  // Raw and structured buffer views: raw, whatever is looked at.
+  CK(null_unordered(buffer_uav(39, 0, 1)) == kRawNull && null_unordered(buffer_uav(0, 16, 0)) == kRawNull);
+}
+
+TEST(gpu_descriptor_host_a_null_unordered_view_is_in_no_format_the_host_refuses) {
+  bool ok = true;
+  const auto one = [&](u32 format) {
+    for (u32 dimension = 0; dimension <= 12; ++dimension) {
+      const std::array<u32, 9> desc = null_unordered(unordered(format, dimension));
+      // (A buffer view that names no format is no typed one.)
+      const bool raw = dimension == 1 && desc == kRawNull;
+      ok = ok && (raw || desc[0] == kR32Float || desc[0] == kR32Uint);
+    }
+    for (const auto& [stride, flags] : std::array<std::pair<u32, u32>, 3>{{{0, 1}, {16, 0}, {16, 1}}})
+      ok = ok && null_unordered(buffer_uav(format, stride, flags)) == kRawNull;
+  };
+  for (u32 format = 0; format <= 300; ++format) one(format);
+  one(~u32{0});
+  CK(ok);
+}
+
+TEST(gpu_descriptor_host_null_kinds_are_distinct_and_tell_float_from_unsigned) {
+  const std::set<u8> kinds = {dh::kNullKindOther,      dh::kNullKindCbv,       dh::kNullKindBufSrv, dh::kNullKindBufUav,
+                              dh::kNullKindDefaultSrv, dh::kNullKindBufUavRaw, dh::kNullKindBufUavFloat};
+  CK(kinds.size() == 7);
+  CK(dh::null_kind_for(unordered(10, 1)) == dh::kNullKindBufUavFloat);
+  CK(dh::null_kind_for(unordered(28, 1)) == dh::kNullKindBufUavFloat);
+  CK(dh::null_kind_for(unordered(12, 1)) == dh::kNullKindBufUav);
+  CK(dh::null_kind_for(unordered(43, 1)) == dh::kNullKindBufUav);
+  CK(dh::null_kind_for(buffer_uav(39, 0, 1)) == dh::kNullKindBufUavRaw);
+  // A placed view's likewise.
+  CK(dh::null_kind_for(placed_uav(1, 0, 10, 1)) == dh::kNullKindBufUavFloat);
+  CK(dh::null_kind_for(placed_uav(1, 0, 12, 1)) == dh::kNullKindBufUav);
+  // The other kinds.
+  CK(dh::null_kind_for(ds::Constant{0, 256}) == dh::kNullKindCbv);
+  CK(dh::null_kind_for(ds::Shader{0, std::array<u32, 10>{28, 1}}) == dh::kNullKindBufSrv);
+  CK(dh::null_kind_for(ds::Shader{0, std::array<u32, 10>{28, 4}}) == dh::kNullKindOther);
+  CK(dh::null_kind_for(ds::Sampler{}) == dh::kNullKindOther);
+  // Every buffer view's kind names the null made for it.
+  bool ok = true;
+  for (u32 format = 0; format <= 300; ++format)
+    for (const auto& [stride, flags] : std::array<std::pair<u32, u32>, 3>{{{0, 0}, {0, 1}, {16, 0}}}) {
+      const ds::View view = buffer_uav(format, stride, flags);
+      const u32 null = dh::null_uav_buffer_words(view)[0];
+      const u8 kind = null == kR32Typeless ? dh::kNullKindBufUavRaw
+                      : null == kR32Float  ? dh::kNullKindBufUavFloat
+                                           : dh::kNullKindBufUav;
+      ok = ok && dh::null_kind_for(view) == kind;
+    }
+  CK(ok);
+  // A texture view's null is made at every making: no kind is kept.
+  CK(dh::null_kind_for(unordered(10, 4)) == dh::kNullKindOther);
+}
+
+// The three GPU-based validation reports the nulls' channel classes answer.
+TEST(gpu_descriptor_host_null_views_have_the_channel_class_their_handles_expect) {
+  const auto cls = [](const ds::View& view) { return dh::channels(null_unordered(view)[0]); };
+  bool ok = true;
+  // "Expected: FLOAT/UNORM/SNORM, In Descriptor: UINT": typed buffer views of
+  // floats, 2D targets a dispatch writes, their arrays, a 3D one, and a depth
+  // texture's (its colour twin's).
+  for (const u32 format : {2u, 10u, 41u}) ok = ok && cls(unordered(format, 1)) == dh::Channels::Float;
+  for (const u32 format : {10u, 26u, 28u, 86u})
+    for (const u32 dimension : {4u, 5u, 8u}) ok = ok && cls(unordered(format, dimension)) == dh::Channels::Float;
+  ok = ok && cls(unordered(40, 4)) == dh::Channels::Float;
+  CK(ok);
+  // "Expected: UINT, In Descriptor: SINT" is not made in its place: the null
+  // of an integer view, signed or not, stays unsigned.
+  for (const u32 format : {42u, 17u, 12u, 57u, 43u, 14u})
+    for (const u32 dimension : {1u, 2u, 3u, 4u, 5u, 8u})
+      ok = ok && cls(unordered(format, dimension)) == dh::Channels::Unsigned;
+  CK(ok);
+  // No null shader view has integer channels: a texture view of normalized
+  // channels in the title's dimension, or a raw buffer view.
+  CK(dh::channels(dh::null_view_words()[0]) == dh::Channels::Float);
+  for (const u32 format : {28u, 42u, 14u, 62u, 0u, 98u}) {
+    for (u32 dimension = 2; dimension <= 10; ++dimension) {
+      const auto desc = dh::null_like_words({format, dimension, 0, 0, 0, 0, 0, 0, 0, 0});
+      ok = ok && desc && dh::channels((*desc)[0]) == dh::Channels::Float && (*desc)[1] == dimension;
+    }
+    // No dimension, a buffer, a structure: the 2D null of null_view.
+    for (const u32 dimension : {0u, 1u, 11u})
+      ok = ok && !dh::null_like_words({format, dimension, 0, 0, 0, 0, 0, 0, 0, 0});
+  }
+  CK(ok);
+  const std::array<u32, 10> buffer = dh::null_buffer_view_words();
+  CK(buffer[0] == kR32Typeless && (buffer[8] & 1) != 0);
+}
+
+TEST(gpu_descriptor_host_copy_memo_defaults_off_and_honors_enable_values) {
+  CK(!dh::parse_copy_memo(std::nullopt) && !dh::parse_copy_memo("") && !dh::parse_copy_memo("0"));
+  CK(!dh::parse_copy_memo("off") && !dh::parse_copy_memo("FALSE") && !dh::parse_copy_memo(" no "));
+  CK(!dh::parse_copy_memo("invalid"));
+  CK(dh::parse_copy_memo("1") && dh::parse_copy_memo("on") && dh::parse_copy_memo("TRUE"));
+  CK(dh::parse_copy_memo(" yes "));
+}
+
+TEST(gpu_descriptor_host_copy_memo_weak_does_not_pin_and_falls_back_after_eviction) {
+  dh::CopyMemo<u64> memo;
+  auto owner = std::make_shared<u64>(42);
+  u32 misses = 0, hits = 0;
+  const auto one = [] { return u64{1}; };
+  const auto ten = [] { return u64{10}; };
+  const auto hit = [&](const std::shared_ptr<u64>&) { ++hits; };
+  // The first lookup keeps a weak pointer; once the caller drops its own, the count is 1.
+  {
+    const auto v1 = memo.get_or_insert_with(0x1000, 1, 10, 0xA000, 64, one, ten, hit, [&](u64, u64) {
+      ++misses;
+      return owner;
+    });
+    RQ(v1 != nullptr);
+    CK(*v1 == 42 && owner.use_count() == 2);
+  }
+  CK(owner.use_count() == 1 && misses == 1 && hits == 0);
+  // A hit takes the weak pointer, runs on_hit, and again leaves the count at 1.
+  {
+    const auto v2 = memo.get_or_insert_with(0x1000, 1, 10, 0xA000, 64, one, ten, hit, [&](u64, u64) {
+      ++misses;
+      return std::make_shared<u64>(999);
+    });
+    CK(v2 == owner);
+  }
+  CK(owner.use_count() == 1 && misses == 1 && hits == 1);
+  // The copy goes (an idle window reclaimed on another thread): the lookup
+  // sees a dead entry, clears it and looks up afresh.
+  owner.reset();
+  auto replacement = std::make_shared<u64>(99);
+  {
+    const auto v3 = memo.get_or_insert_with(0x1000, 1, 10, 0xA000, 64, one, ten, hit, [&](u64, u64) {
+      ++misses;
+      return replacement;
+    });
+    CK(v3 == replacement);
+  }
+  CK(replacement.use_count() == 1 && misses == 2 && hits == 1 && memo.filled() == 1);
+  // If the replacement goes and the lookup finds nothing, the dead slot stays cleared.
+  replacement.reset();
+  const auto gone = memo.get_or_insert_with(0x1000, 1, 10, 0xA000, 64, one, ten, hit, [&](u64, u64) {
+    ++misses;
+    return std::shared_ptr<u64>();
+  });
+  CK(gone == nullptr && memo.filled() == 0 && misses == 3 && hits == 1);
+}
+
+TEST(gpu_descriptor_host_copy_memo_invalidates_on_list_seq_frame_clear_and_scope) {
+  dh::CopyMemo<u64> memo;
+  const auto a = std::make_shared<u64>(10), b = std::make_shared<u64>(20), c = std::make_shared<u64>(30),
+             d = std::make_shared<u64>(40);
+  u32 misses = 0, hits = 0;
+  const auto hit = [&](const std::shared_ptr<u64>&) { ++hits; };
+  const auto look = [&](usize list, u64 seq, u64 frame, u64 address, std::shared_ptr<u64> found) {
+    return memo.get_or_insert_with(
+        list, seq, frame, address, 64, [=] { return seq; }, [=] { return frame; }, hit, [&](u64, u64) {
+          ++misses;
+          return found;
+        });
+  };
+  CK(look(0x1000, 1, 10, 0xA000, a) == a);
+  // Nothing found is never kept.
+  CK(look(0x1000, 1, 10, 0xB000, nullptr) == nullptr);
+  // A change of the stage sequence, of the frame and of the list each empty the memo.
+  CK(look(0x1000, 2, 10, 0xA000, b) == b);
+  CK(look(0x1000, 2, 11, 0xA000, c) == c);
+  CK(look(0x2000, 2, 11, 0xA000, d) == d);
+  CK(misses == 5 && hits == 0);
+  // clear_for leaves other lists' entries and clears the named list's.
+  memo.clear_for(0x1000);
+  CK(memo.filled() == 1);
+  memo.clear_for(0x2000);
+  CK(memo.filled() == 0);
+  // A scope that is off does not touch the thread's list.
+  CK(dh::memo_list() == 0);
+  {
+    const dh::MemoScope off = dh::memo_scope_with(0x9999, false);
+    CK(dh::memo_list() == 0);
+  }
+  CK(dh::memo_list() == 0);
+  // Nested scopes that are on give back the list before them.
+  {
+    const dh::MemoScope outer = dh::memo_scope_with(0x1111, true);
+    CK(dh::memo_list() == 0x1111);
+    {
+      const dh::MemoScope inner = dh::memo_scope_with(0x2222, true);
+      CK(dh::memo_list() == 0x2222);
+    }
+    CK(dh::memo_list() == 0x1111);
+  }
+  CK(dh::memo_list() == 0);
+}
+
+TEST(gpu_descriptor_host_copy_memo_rejects_a_stale_hit_after_a_stage_change) {
+  std::atomic<u64> seq{1};
+  const auto old_copy = std::make_shared<u64>(100), new_copy = std::make_shared<u64>(200);
+  std::mutex mapping_mu;
+  std::shared_ptr<u64> mapping = old_copy;
+  dh::CopyMemo<u64> memo;
+  u32 hits = 0, misses = 0;
+  const auto read_seq = [&] { return seq.load(); };
+  const auto ten = [] { return u64{10}; };
+  const auto hit = [&](const std::shared_ptr<u64>&) { ++hits; };
+  const auto lookup = [&](u64, u64) {
+    ++misses;
+    std::lock_guard lock(mapping_mu);
+    return mapping;
+  };
+  // Prime the memo at sequence 1.
+  CK(memo.get_or_insert_with(0x1000, seq.load(), 10, 0xA000, 64, read_seq, ten, hit, lookup) == old_copy);
+  CK(misses == 1 && hits == 0 && memo.filled() == 1);
+  // The reader samples the sequence, then a writer remaps and advances it.
+  const u64 seq_before = seq.load();
+  std::thread([&] {
+    std::lock_guard lock(mapping_mu);
+    mapping = new_copy;
+    seq.fetch_add(1);
+  }).join();
+  // The old copy is still alive (held here), yet the check after the hit
+  // finds sequence 2: the stale copy is dropped, the memo cleared, and a
+  // fresh lookup gives the new one.
+  const auto got = memo.get_or_insert_with(0x1000, seq_before, 10, 0xA000, 64, read_seq, ten, hit, lookup);
+  CK(got == new_copy && hits == 0 && misses == 2 && memo.filled() == 0);
+  CK(old_copy.use_count() == 1);
+  // Lookups at the new sequence fill the memo and hit.
+  CK(memo.get_or_insert_with(0x1000, 2, 10, 0xA000, 64, read_seq, ten, hit, lookup) == new_copy);
+  const auto cached = memo.get_or_insert_with(0x1000, 2, 10, 0xA000, 64, read_seq, ten, hit, [&](u64, u64) {
+    ++misses;
+    return std::shared_ptr<u64>();
+  });
+  CK(cached == new_copy && misses == 3 && hits == 1 && memo.filled() == 1);
+}
+
+TEST(gpu_descriptor_host_copy_memo_does_not_keep_a_miss_a_stage_change_overtook) {
+  std::atomic<u64> seq{1};
+  const auto old_copy = std::make_shared<u64>(10), new_copy = std::make_shared<u64>(20);
+  std::shared_ptr<u64> mapping = old_copy;
+  dh::CopyMemo<u64> memo;
+  u32 hits = 0, misses = 0;
+  const auto read_seq = [&] { return seq.load(); };
+  const auto ten = [] { return u64{10}; };
+  const auto hit = [&](const std::shared_ptr<u64>&) { ++hits; };
+  // The reader misses at sequence 1; the sequence moves to 2 while its lookup runs.
+  const auto got = memo.get_or_insert_with(0x1000, 1, 10, 0xA000, 64, read_seq, ten, hit, [&](u64, u64) {
+    ++misses;
+    const std::shared_ptr<u64> snapshot = mapping;
+    std::thread([&] {
+      mapping = new_copy;
+      seq.fetch_add(1);
+    }).join();
+    return snapshot;
+  });
+  CK(got == old_copy && memo.filled() == 0);
+  // The next lookup at sequence 2 misses and gives the new copy.
+  const auto next = memo.get_or_insert_with(0x1000, 2, 10, 0xA000, 64, read_seq, ten, hit, [&](u64, u64) {
+    ++misses;
+    return mapping;
+  });
+  CK(next == new_copy && misses == 2 && hits == 0 && memo.filled() == 1);
+}
+
+// A slot given back and taken again at once keeps what its new taker put
+// there: the release takes the old resource before the slot reads free, never
+// the new one after (one slot, two threads, many rounds).
+TEST(gpu_descriptor_host_a_released_slot_taken_again_keeps_the_new_takers_resource) {
+  constexpr usize kRounds = 20'000;
+  std::mutex next_mu;
+  std::vector<bool> taken = {true};
+  std::mutex kept_mu;
+  usize kept = 0;  // 0: nothing; else a resource's number + 1
+  std::barrier barrier(2);
+  std::vector<usize> retired;
+  bool counted = true;
+  std::thread releaser([&] {
+    for (usize round = 0; round < kRounds; ++round) {
+      // The slot is taken and keeps this round's old resource.
+      {
+        std::lock_guard lock(kept_mu);
+        kept = 2 * round + 1;
+      }
+      {
+        std::lock_guard lock(next_mu);
+        taken[0] = true;
+      }
+      barrier.arrive_and_wait();
+      u32 count = 0;
+      const std::vector<usize> old = dh::give_back<usize>(
+          next_mu, taken, 1, 0, 1, 0, 1,
+          [&](usize) {
+            std::lock_guard lock(kept_mu);
+            return std::exchange(kept, usize{0});
+          },
+          [&](u32 given) { count = given; });
+      retired.insert(retired.end(), old.begin(), old.end());
+      counted = counted && count == 1;
+      barrier.arrive_and_wait();
+      // The taker looks at the slot before the next round.
+      barrier.arrive_and_wait();
+    }
+  });
+  usize lost = 0;
+  bool fresh = true;
+  for (usize round = 0; round < kRounds; ++round) {
+    barrier.arrive_and_wait();
+    // Take the slot as soon as it reads free, and keep a new resource.
+    for (;;) {
+      std::lock_guard lock(next_mu);
+      if (!taken[0]) {
+        taken[0] = true;
+        break;
+      }
+    }
+    const usize mine = 2 * round + 2;
+    {
+      std::lock_guard lock(kept_mu);
+      fresh = fresh && kept != mine;
+      kept = mine;
+    }
+    barrier.arrive_and_wait();
+    {
+      std::lock_guard lock(kept_mu);
+      if (kept != mine) ++lost;
+    }
+    barrier.arrive_and_wait();
+  }
+  releaser.join();
+  CK(counted && fresh);
+  CK(lost == 0);  // else the new taker's resource was taken from it
+  CK(std::ranges::all_of(retired, [](usize r) { return r % 2 == 1; }));  // only old resources were retired
+  CK(retired.size() <= kRounds);
+}
+
+// Only slots that were taken are emptied and counted, and a range past the
+// dynamic slots or one that overflows is cut where they end.
+TEST(gpu_descriptor_host_give_back_counts_and_empties_only_taken_slots) {
+  std::mutex next_mu;
+  std::vector<bool> taken = {true, false, true, true};
+  std::vector<u32> kept = {1, 2, 3, 4, 5, 6};  // slot i keeps i + 1 (0: nothing)
+  const auto take = [&](usize index) { return std::exchange(kept[index], u32{0}); };
+  u32 count = 0;
+  auto old = dh::give_back<u32>(next_mu, taken, kept.size(), 2, 4, 0, 3, take, [&](u32 given) { count = given; });
+  CK(count == 2 && old == std::vector<u32>{3, 5});
+  CK(kept[3] == 4);  // a free slot keeps what it had
+  CK(taken == std::vector<bool>{false, false, false, true});
+  old = dh::give_back<u32>(next_mu, taken, kept.size(), 2, 4, 3, ~u32{0}, take, [&](u32 given) { count = given; });
+  CK(count == 1 && old == std::vector<u32>{6});
+  bool told = false;
+  old = dh::give_back<u32>(next_mu, taken, kept.size(), 2, 4, 9, 1, take, [&](u32) { told = true; });
+  CK(old.empty() && !told);
+}
+
+TEST(gpu_descriptor_host_only_sampler_records_are_samplers_in_a_heap_of_views) {
+  CK(dh::sampler_in_views(ds::Sampler{}, "test") && dh::sampler_in_views(ds::ConsoleSampler{}, "test"));
+  CK(!dh::sampler_in_views(ds::Constant{0, 256}, "test"));
+  CK(!dh::sampler_in_views(ds::Shader{0, std::nullopt}, "test"));
+  CK(!dh::sampler_in_views(ds::Unordered{0, 0, std::nullopt}, "test"));
+}
+
+// descriptor/host/stripes.rs's tests.
+TEST(gpu_descriptor_host_stripes_are_bounded_and_spread_regular_strides) {
+  bool ok = true;
+  for (const usize size : {usize{0}, usize{1}, usize{63}, usize{128}, usize{4096}, usize{1000000}, usize{~u32{0}}})
+    for (const u8 mode : {u8{0}, u8{1}, u8{2}}) {
+      const dh::Stripes map(size, mode);
+      ok = ok && map.len() >= 64 && map.len() <= 16384;
+      for (u32 i = 0; i < 10000; ++i) ok = ok && map.at(i) < map.len();
+      if (mode == 0) ok = ok && map.at(128) == 0;
+    }
+  CK(ok);
+  const dh::Stripes m(usize{1} << 20, 2);
+  std::set<usize> spread;
+  for (u32 i = 0; i < 256; ++i) spread.insert(m.at(i * 64));
+  CK(spread.size() > 200);
+}
+
+TEST(gpu_descriptor_host_default_and_unknown_stripe_modes_keep_the_original_mapping) {
+  bool ok = true;
+  for (const u8 mode : {u8{0}, u8{3}, u8{255}}) {
+    const dh::Stripes m(1'000'000, mode);
+    ok = ok && m.len() == 64;
+    for (const u32 i : {0u, 1u, 63u, 64u, 999'999u, ~u32{0}}) ok = ok && m.at(i) == (usize{i} & 63);
+  }
+  CK(ok);
+  CK(dh::Stripes(1'000'000, 1).len() == 1024 && dh::Stripes(1'000'000, 2).len() == 16384);
 }

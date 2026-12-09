@@ -50,6 +50,9 @@ pub struct MipLoaded {
     memory: usize,
     size: u64,
     desc: [u32; 14],
+    /// The start of the placed bytes kept for the title's row reader (the
+    /// release's `row_prefix_len`; nothing is kept with the pinned source).
+    row_prefix_len: usize,
 }
 
 /// `mips::hand_out_loaded`.
@@ -62,11 +65,8 @@ pub unsafe extern "C" fn larp_rs_mips_hand_out_loaded(loaded: *const MipLoaded) 
         desc: l.desc,
         memory: l.memory,
         size: l.size,
-        // The release keeps the start of the placed bytes for the title's
-        // row reader (`placed_row_prefix`); the C++ hook does not ask for
-        // them yet, so none are kept and rows are rebuilt as before.
         #[cfg(feature = "release-src")]
-        row_prefix_len: 0,
+        row_prefix_len: l.row_prefix_len,
     })
 }
 
@@ -189,10 +189,31 @@ pub unsafe extern "C" fn larp_rs_mips_memory_start(handle: u64, len: usize, out:
     true
 }
 
+/// `mips::placed_row_prefix` (the release's): the bytes kept at the hand-out
+/// while the texture has never shown a resource object; false for none, and
+/// always with the pinned source, which keeps none.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn larp_rs_mips_placed_row_prefix(handle: u64, len: usize, out: *mut MipBytes) -> bool {
+    #[cfg(feature = "release-src")]
+    {
+        let Some(bytes) = mips::placed_row_prefix(handle, len) else { return false };
+        let (at, len) = (bytes.as_ptr(), bytes.len());
+        let token = Box::into_raw(Box::new(Kept::Image(bytes)));
+        // SAFETY: the caller's structure, writable.
+        unsafe { out.write(MipBytes { token: token.cast(), at, len, width: 0, height: 0, depth: 0, row_bytes: 0, rows: 0 }) };
+        true
+    }
+    #[cfg(not(feature = "release-src"))]
+    {
+        let _ = (handle, len, out);
+        false
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn larp_rs_mips_bytes_free(token: *mut std::ffi::c_void) {
     if !token.is_null() {
-        // SAFETY: a token one of the three functions above made, given back once.
+        // SAFETY: a token one of the functions above made, given back once.
         drop(unsafe { Box::from_raw(token.cast::<Kept>()) });
     }
 }

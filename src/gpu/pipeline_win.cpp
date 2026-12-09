@@ -117,8 +117,8 @@ const auto kFunctions = [] {
   return f;
 }();
 
-Hresult hand_out(Shaders shaders, std::unique_ptr<GraphicsState> graphics, created::Record record, const Iid* iid,
-                 This* out) {
+Hresult hand_out(Shaders shaders, std::shared_ptr<const GraphicsState> graphics, created::Record record,
+                 const Iid* iid, This* out) {
   LARP_LOG(Trace, "gpu", "pipeline: created", log_arg("shaders", named(shaders)));
   auto host = std::make_shared<make::Pending>(shaders, std::move(graphics));
   const bool builder = of_builder(shaders);
@@ -159,14 +159,18 @@ std::string named(std::span<const std::shared_ptr<Shader>> shaders) {
 }
 
 std::shared_ptr<Shader> shader(std::string_view stage, std::span<const u8> bytes) {
-  const std::array<u8, 32> full = blake3_256(bytes);
+  return detail::shader_hashed(stage, bytes, blake3_256(bytes));
+}
+
+std::shared_ptr<Shader> detail::shader_hashed(std::string_view stage, std::span<const u8> bytes,
+                                              const std::array<u8, 32>& full) {
   ShaderTable& table = shader_table();
   std::lock_guard lock(table.mu);
   auto& entry = table.shaders[full];
   if (entry == nullptr) {
     g_kept_containers.fetch_add(1, std::memory_order_relaxed);
     g_kept_container_bytes.fetch_add(bytes.size(), std::memory_order_relaxed);
-    entry = std::make_shared<Shader>(stage, detail::hex(std::span<const u8>(full).first(8)),
+    entry = std::make_shared<Shader>(stage, hex(std::span<const u8>(full).first(8)),
                                      std::vector<u8>(bytes.begin(), bytes.end()));
   }
   return entry;
@@ -203,6 +207,24 @@ std::optional<Subobject> subobject(u32 kind) noexcept {
   }
 }
 
+usize subobject_data_size(u32 kind, usize padded_size) noexcept {
+  switch (kind) {
+    case 8: return 4 + sizeof(D3D12_BLEND_DESC);
+    case 17: return 4 + sizeof(DXGI_SAMPLE_DESC);
+    default: return padded_size;
+  }
+}
+
+std::optional<usize> subobject_end(usize at, usize padded_size, usize data_size, usize total) noexcept {
+  constexpr usize kMax = ~usize{0};
+  if (data_size > kMax - at || padded_size > kMax - at) return std::nullopt;
+  const usize data_end = at + data_size;
+  const usize padded_end = at + padded_size;
+  if (padded_end <= total) return padded_end;
+  if (data_end == total) return data_end;
+  return std::nullopt;
+}
+
 Hresult create_graphics(This, const GraphicsHead* desc, const Iid* iid, This* out) {
   // The title passes a description (null is tolerated).
   if (desc == nullptr) return object::kInvalidArg;
@@ -226,10 +248,10 @@ Hresult create_compute_x(This device, const ComputeHead* desc, u32, const u8*, c
 Hresult create_stream(This, const StreamDesc* desc, const Iid* iid, This* out) {
   if (desc == nullptr || desc->stream == nullptr) return object::kInvalidArg;
   Shaders shaders;
-  auto graphics = std::make_unique<GraphicsState>();
+  auto graphics = std::make_shared<GraphicsState>();
   created::Record record(true);
   usize at = 0;
-  while (at + 8 <= desc->size) {
+  while (desc->size >= at && desc->size - at >= 8) {
     // Inside the stream the title passes.
     u32 kind;
     std::memcpy(&kind, desc->stream + at, sizeof kind);
@@ -239,15 +261,23 @@ Hresult create_stream(This, const StreamDesc* desc, const Iid* iid, This* out) {
                log_arg("kind", kind), log_arg("at", at));
       break;
     }
+    const usize data_size = subobject_data_size(kind, sub->size);
+    const auto end = subobject_end(at, sub->size, data_size, desc->size);
+    if (!end) {
+      LARP_LOG(Warn, "gpu", "pipeline subobject: truncated, the description is rejected", log_arg("kind", kind),
+               log_arg("at", at), log_arg("size", sub->size), log_arg("data_size", data_size),
+               log_arg("total", desc->size));
+      return object::kInvalidArg;
+    }
     if (!sub->stage.empty()) {
       // A shader subobject has its bytecode at +8.
       Bytecode code;
       std::memcpy(&code, desc->stream + at + 8, sizeof code);
       if (auto s = copy(sub->stage, code)) shaders.push_back(std::move(s));
     }
-    // A whole subobject of this kind, `size` bytes, lies at `at`.
-    if (graphics->read(kind, desc->stream + at)) record.subobject(kind, desc->stream + at, sub->size);
-    at += sub->size;
+    // The subobject's data bytes, `data_size`, were checked above.
+    if (graphics->read(kind, desc->stream + at)) record.subobject(kind, desc->stream + at, data_size);
+    at = *end;
   }
   return hand_out(std::move(shaders), std::move(graphics), std::move(record), iid, out);
 }
@@ -379,9 +409,11 @@ DWORD WINAPI run_spawned(void* arg) {
 }
 }  // namespace
 
-bool spawn(std::string name, std::function<void()> body, bool below_normal) {
+bool spawn(std::string name, std::function<void()> body, bool below_normal, usize stack) {
   auto* const s = new Spawned{std::move(name), std::move(body), below_normal};
-  const HANDLE thread = CreateThread(nullptr, 0, &run_spawned, s, 0, nullptr);
+  // (`stack`: reserved, not committed; 0 is the default.)
+  const HANDLE thread =
+      CreateThread(nullptr, stack, &run_spawned, s, stack != 0 ? STACK_SIZE_PARAM_IS_A_RESERVATION : 0, nullptr);
   if (thread == nullptr) {
     delete s;
     return false;

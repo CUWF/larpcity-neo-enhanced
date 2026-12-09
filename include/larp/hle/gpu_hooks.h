@@ -72,6 +72,10 @@ struct GpuHooks {
   // place). The layer calls xmem::mapped_pages_c (modules/xmem.h) for it.
   using MappedPagesPush = void (*)(void* ctx, uptr at, uptr section, uptr place);
   using MappedPages = bool (*)(uptr from, uptr to, void* ctx, MappedPagesPush push);
+  // larp_gpu::hdr::display_info (the released layer's): the host display's
+  // HDR luminance {min, max, max full frame} in nits when `LARP_HDR=1` and
+  // the display is in HDR mode; false otherwise.
+  bool (*hdr_display_info)(f32 out[3]) = nullptr;
 };
 
 // Installs the GPU layer's hooks (once; later calls replace the table).
@@ -118,6 +122,8 @@ void on_present(void (*hook)()) noexcept;
 [[nodiscard]] void (*registered_every_report() noexcept)();
 [[nodiscard]] void (*registered_present() noexcept)();
 [[nodiscard]] bool alt_enter(void* hwnd, u32 message, uptr wparam, iptr lparam) noexcept;
+// False without a layer that presents HDR.
+[[nodiscard]] bool hdr_display_info(f32 out[3]) noexcept;
 void save_pipeline_cache() noexcept;
 // Kept until the GPU layer installs its hooks, then handed over.
 void on_frame_thread(void (*start)()) noexcept;

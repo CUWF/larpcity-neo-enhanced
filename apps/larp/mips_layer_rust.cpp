@@ -35,6 +35,7 @@ u64 hand_out_loaded(const Loaded& l) {
   c.memory = l.memory;
   c.size = l.size;
   std::memcpy(c.desc, l.desc.data(), sizeof c.desc);
+  c.row_prefix_len = l.row_prefix_len;
   return larp_rs_mips_hand_out_loaded(&c);
 }
 
@@ -63,6 +64,11 @@ bool memory_start(u64 handle, usize len, Bytes* out) {
   return give(larp_rs_mips_memory_start(handle, len, &c), c, out);
 }
 
+bool placed_row_prefix(u64 handle, usize len, Bytes* out) {
+  larp_rs_mip_bytes_t c{};
+  return give(larp_rs_mips_placed_row_prefix(handle, len, &c), c, out);
+}
+
 #if defined(LARP_RUST_GPU_DIAGNOSTICS)
 void swapped(uptr texinfo, u8 wanted) { larp_rs_texmips_swapped(texinfo, wanted); }
 #endif
@@ -84,6 +90,7 @@ constexpr Layer kRust = {
     .cpu_image = &cpu_image,
     .level_image = &level_image,
     .memory_start = &memory_start,
+    .placed_row_prefix = &placed_row_prefix,
 #if defined(LARP_RUST_GPU_DIAGNOSTICS)
     .swapped = &swapped,
 #else

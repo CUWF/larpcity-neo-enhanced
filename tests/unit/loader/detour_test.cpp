@@ -106,3 +106,29 @@ TEST(detour_replace_call_site_call_stub_and_patch) {
   CHECK(static_cast<u32>(m(0)) == 9);
   CHECK(detour::near_data(reinterpret_cast<uptr>(c.p), 4096).has_value());
 }
+
+// larp-loader detour.rs test at 06c7b857: when the function's bytes cannot be
+// made writable, `original` is untouched and the detour fails on the target.
+// A read-only view of a section: reading succeeds, PAGE_EXECUTE_READWRITE is
+// refused.
+TEST(detour_failed_target_protect_leaves_original_unchanged) {
+  const u8 stub[5] = {0x90, 0x90, 0x90, 0x90, 0x90};
+  const HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 0x1000, nullptr);
+  REQUIRE(mapping != nullptr);
+  void* const rw = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0x1000);
+  REQUIRE(rw != nullptr);
+  std::memcpy(rw, stub, sizeof stub);
+  UnmapViewOfFile(rw);
+  void* const ro = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0x1000);
+  REQUIRE(ro != nullptr);
+  const uptr target = reinterpret_cast<uptr>(ro);
+  std::atomic<uptr> original{0};
+  const auto r = detour::detour(target, stub, {}, reinterpret_cast<uptr>(&hook_minus_one), original);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == detour::Errc::Protect);
+  CHECK(r.error().at == target);
+  CHECK(original.load() == 0);
+  CHECK(std::memcmp(ro, stub, sizeof stub) == 0);
+  UnmapViewOfFile(ro);
+  CloseHandle(mapping);
+}

@@ -9,23 +9,24 @@
 // checks it one block later and treats a late command as an overrun.
 // Commands complete when submitted here.
 //
-// Mono convolutions of 1024-frame blocks are computed on the CPU (`conv`):
-// the only streams the title activates. The impulse response is the title's
-// wave asset as stored, in the coprocessor's own layout: 2048-float
-// partitions of interleaved complex bins (a last partition starting with
-// the word 0xFFFFACE1 is a marker, not response), convolved with a ring of
-// the input blocks' spectra. The layout is read off the assets, not off the
-// title's code, which computes no transform.
+// Mono 1024-sample convolution streams are computed on the CPU with a
+// partitioned frequency-domain convolution (`convolution`, dsp/convolution.rs)
+// over a 1024-point complex transform that stands for the 2048-point real one
+// (`fft`, dsp/fft.rs). The impulse response is the title's wave asset as
+// stored: 2048-float partitions of interleaved complex bins (a last partition
+// starting with the word 0xFFFFACE1 is a marker, not response). Unsupported
+// stream kinds, channel counts or block sizes output silence.
+// `LARP_DSP_REVERB=0|off|false|no` passes the dry input through instead
+// (with the command's gain ramp).
 //
-// shortcut: stereo and 512-frame convolutions, and the other block
-// transforms, are not computed (the title activates none); their outputs
-// are zeros. A command is computed where it is submitted, on the title's
-// mixer thread.
+// Synced to the released source (06c7b857).
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "larp/core/base.h"
@@ -79,50 +80,99 @@ struct Command {
 };
 static_assert(sizeof(Command) == 32);
 
-// CPU convolution of mono 1024-frame blocks with a partitioned
-// frequency-domain impulse response.
-namespace conv {
+// Frames in one block of a computed stream.
+inline constexpr usize kBlockSize = 1024;
 
-// Frames in one block.
-inline constexpr usize kBlock = 1024;
+// The transforms (dsp/fft.rs): 2048-point real-to-complex and
+// complex-to-real, built on a 1024-point radix-2 decimation-in-time complex
+// FFT over split arrays.
+namespace fft {
 
-struct Complex {
-  float re = 0.0f;
-  float im = 0.0f;
+inline constexpr usize kFftSize = 2048;
+inline constexpr usize kHalfBins = kFftSize / 2;
+inline constexpr usize kCfftSize = kFftSize / 2;
+inline constexpr usize kCfftHalf = kCfftSize / 2;
+inline constexpr u32 kCfftLog2 = 10;
+inline constexpr float kIfftScale = 2.0f / static_cast<float>(kFftSize);
+inline constexpr usize kSwapPairCount = (kCfftSize - (usize{1} << (kCfftLog2 / 2))) / 2;
+static_assert((usize{1} << kCfftLog2) == kCfftSize && kHalfBins == kCfftSize && kBlockSize == kCfftSize);
+
+// `kHalfBins` complex frequency bins, also the working buffer of the
+// 1024-point complex FFT.
+struct alignas(32) Spectrum {
+  std::array<float, kHalfBins> re{};
+  std::array<float, kHalfBins> im{};
 };
 
-class Convolver {
+struct FftPlan {
+  std::array<u16, kCfftHalf> bit_rev_9{};
+  std::array<std::array<u16, 2>, kSwapPairCount> swap_pairs{};
+  // Entries half..2*half hold W_{2*half}^k for stages 2..kCfftLog2.
+  Spectrum fwd_twiddles;
+  Spectrum inv_twiddles;
+  // T_k = -i * W_{kFftSize}^k for k in 0..kCfftHalf.
+  std::array<float, kCfftHalf> r2c_re{};
+  std::array<float, kCfftHalf> r2c_im{};
+};
+
+[[nodiscard]] const FftPlan& fft_plan();
+
+// Packs kBlockSize real samples (followed by as many implicit zeros) into
+// z[j] = x[2j] + i*x[2j+1] in bit-reversed order, with stage 0's butterflies
+// already applied.
+void pack_zero_padded_input(std::span<const float, kBlockSize> input, Spectrum& dst, const FftPlan& plan);
+void bit_reverse_swap(Spectrum& buf, const FftPlan& plan);
+// In place, unnormalized, on a bit-reversed buffer. `skip_stage0`: the caller
+// folded stage 0 into the packing.
+void fft1024(Spectrum& buf, const FftPlan& plan, bool inverse, bool skip_stage0);
+// The 1024-point complex DFT of z into bins 0..kHalfBins of the 2048-point
+// real DFT (Nyquist left out, as the title's partitions).
+void r2c_unpack(const Spectrum& src, Spectrum& dst, const FftPlan& plan);
+// Conjugate-symmetric bins 0..kHalfBins in place into 2*Z[k], for the
+// inverse to give 2*x[2n] in re and 2*x[2n+1] in im.
+void c2r_pack(Spectrum& buf, const FftPlan& plan);
+
+}  // namespace fft
+
+// Partitioned overlap-save frequency-domain convolution of mono 1024-sample
+// streams (dsp/convolution.rs).
+namespace convolution {
+
+class ConvolutionState {
  public:
-  // From the title's impulse response; none if it holds no whole partition
-  // of response.
-  [[nodiscard]] static std::optional<Convolver> create(std::span<const float> ir);
+  // Reads (copies) the title's impulse response; none unless the stream is a
+  // mono 1024-frame convolution with at least one whole partition of
+  // response.
+  [[nodiscard]] static std::optional<ConvolutionState> from_desc(const StreamDesc& desc);
 
-  // One block: `output` (at least kBlock samples) gets the convolution's
-  // newest 1024 samples, scaled by the gain ramping from gains[0] to
-  // gains[1].
-  void process(std::span<const float, kBlock> input, std::array<float, 2> gains, std::span<float> output);
+  // One block: `output` gets the convolution's newest 1024 samples, scaled
+  // by the gain ramping from gains[0] to gains[1]. Both spans hold at least
+  // kBlockSize samples.
+  void process(std::span<const float> input, std::span<float> output, std::array<float, 2> gains);
 
-  [[nodiscard]] usize partitions() const noexcept { return partitions_; }
+  [[nodiscard]] usize num_partitions() const noexcept { return num_partitions_; }
 
  private:
-  Convolver() = default;
+  ConvolutionState() = default;
 
-  // The response's partitions, 2048 floats each.
-  std::vector<float> ir_;
-  // The last `partitions_` input spectra (bins 0..1024, interleaved), the
-  // newest at `pos_`.
-  std::vector<float> ring_;
-  usize pos_ = 0;
-  usize partitions_ = 0;
-  std::vector<Complex> work_;
-  std::vector<Complex> acc_;
+  std::vector<fft::Spectrum> ir_partitions_;
+  usize num_partitions_ = 0;
+  // The last `num_partitions_` input spectra, the newest at `ring_head_`.
+  std::vector<fft::Spectrum> ring_;
+  usize ring_head_ = 0;
+  std::unique_ptr<fft::Spectrum> fft_buf_;
 };
 
-}  // namespace conv
+}  // namespace convolution
 
 namespace detail {
 // Whether a stream description is one the DSP accepts.
 [[nodiscard]] bool valid(const StreamDesc& desc) noexcept;
+// Whether a value of LARP_DSP_REVERB (none: unset) leaves the CPU
+// convolution on: everything but 0, off, false and no (trimmed, any case).
+[[nodiscard]] bool reverb_enabled_value(std::optional<std::string_view> value) noexcept;
+// The dry input in place of the convolution, with the command's gain ramp.
+void dry_passthrough(std::span<const float> input, std::span<float> output, std::array<float, 2> gains);
 }  // namespace detail
 
 Hresult XDspConnectWithMaximumStreamLimit(void* base, u32 base_length, u32 ir_seconds, u32 max_streams,
@@ -130,8 +180,8 @@ Hresult XDspConnectWithMaximumStreamLimit(void* base, u32 base_length, u32 ir_se
 Hresult XDspDisconnect(Dsp* dsp);
 Hresult XDspActivate(Dsp* dsp, const StreamDesc* desc, const Status** status, Stream** stream);
 Hresult XDspDeactivate(Stream* stream);
-// Completes the command at once: a mono 1024-frame convolution's output is
-// computed (`conv`); any other stream's is silence.
+// Processes one block and publishes completion: a mono 1024-sample
+// convolution runs on the CPU; unsupported modes write silence.
 Hresult XDspSubmitCommand(Stream* stream, const Command* command, u32* ticket);
 
 [[nodiscard]] HleModule module();

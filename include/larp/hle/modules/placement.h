@@ -26,6 +26,12 @@
 //   starts (on_frame_thread). A mask a title image gives a thread with
 //   `SetThreadAffinityMask` is not passed on either. A host whose cores are
 //   all alike to the process binds nothing.
+// - `ccd` (the AMD flavor only, core/flavor.h; placement.rs of the AMD line): as `fast`, but on a
+//   processor whose fastest cores lie under several third-level caches of one size (a symmetric
+//   processor of several dies) the title's threads are bound to the first die that holds all of the
+//   console's processors. In the AMD flavor `fast` takes such a processor's cores as all alike and binds
+//   nothing there (binding to one die gave more long frames while streaming); the NVIDIA flavor's `fast`
+//   picks the die, as its release does, and has no `ccd`.
 // - `title`: the process is not bound, and a mask of console processors is
 //   translated: each console processor is one host core, taken in the host's
 //   order, and the thread may run on every hardware thread of the cores its
@@ -34,7 +40,13 @@
 // - `free`: nothing is bound and no mask is passed on.
 #pragma once
 
+#include <optional>
+#include <span>
+#include <string_view>
+#include <utility>
+
 #include "larp/core/base.h"
+#include "larp/core/flavor.h"
 #include "larp/hle/registry.h"
 
 namespace larp::hle::placement {
@@ -70,5 +82,37 @@ uptr SetThreadAffinityMask(void* thread, uptr mask);
 void* CreateThread(const void* attributes, usize stack, const void* start, void* parameter, u32 flags, u32* id);
 
 [[nodiscard]] HleModule module();
+
+// The console's processors a title's masks count.
+inline constexpr usize kConsoleProcessors = 14;
+
+// What `LARP_CORES` asks for.
+enum class Mode : u8 {
+  Fast,
+  // `fast`, with one die picked on a symmetric processor of several (the AMD flavor's word).
+  Ccd,
+  Title,
+  Free,
+};
+
+// `LARP_CORES` (`fast`, `title` or `free`, and `ccd` where `amd`) as the word reader of
+// core/switch.h reads it (any case, white space around it ignored): unset,
+// empty and anything else is Mode::Fast, the last with the reader's warning.
+// `amd`: the build's flavor; a parameter for the tests, which check both.
+[[nodiscard]] Mode parse_mode(std::optional<std::string_view> value, bool amd = flavor::kAmd);
+
+// Whether `mode` picks one die of a symmetric processor of several: every binding mode of the NVIDIA
+// flavor (the release's placement.rs), `ccd` alone of the AMD flavor (the AMD line's).
+[[nodiscard]] constexpr bool one_domain(Mode mode, bool amd = flavor::kAmd) noexcept {
+  return amd ? mode == Mode::Ccd : true;
+}
+
+// The processors under the largest third-level cache(s), of those in `fast`
+// (the fastest core class). `caches`: each cache's size and processors.
+// Where several caches of that size cover separate processors (a symmetric
+// processor of several dies) their union is every core, and stays unless
+// `one_domain`: then the lowest numbered one is taken alone if it holds all
+// the console's processors, else the union stays.
+[[nodiscard]] u64 largest_cache_mask(std::span<const std::pair<u64, u64>> caches, u64 fast, bool one_domain);
 
 }  // namespace larp::hle::placement

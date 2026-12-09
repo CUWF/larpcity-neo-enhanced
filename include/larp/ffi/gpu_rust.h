@@ -63,11 +63,16 @@ void larp_rs_wait_until_all_made(void);
 /* What only the released source's layer is told (LARP_RUST_SRC=release);
    nothing with the pinned one. set_present_size (the run's output size,
    before the device is made), set_default_present_cap,
+   larp_core::NATIVE_OUTPUT (the native ultrawide output the start chose; set once),
    pipeline::configure_graphics_pipeline_residency (first call wins),
    pipeline::render_phases_hooked. */
 void larp_rs_set_present_size(uint32_t width, uint32_t height);
 void larp_rs_set_default_present_cap(uint32_t width, uint32_t height);
+void larp_rs_set_native_output(uint32_t width, uint32_t height);
 void larp_rs_configure_graphics_pipeline_residency(bool keep);
+/* hdr::display_info: {min, max, max full frame} nits into out[3] when the
+   layer presents HDR10 (LARP_HDR=1, the display in HDR mode); else false. */
+bool larp_rs_hdr_display_info(float* out);
 void larp_rs_render_phases_hooked(void);
 
 /* ---- d3d12_xs.dll ---- */

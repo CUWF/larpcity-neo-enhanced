@@ -207,6 +207,9 @@ struct Lowering {
   std::optional<u32> own_barriers;
   bool ordered_views = false;
   bool exchanged_adds = false;
+  // A table view that holds a scalar unsigned UAV: the user-data index and
+  // the table's dword.
+  std::optional<std::pair<u8, u32>> uint_buffer;
   friend constexpr bool operator==(const Lowering&, const Lowering&) = default;
 };
 struct OwnBarriers {

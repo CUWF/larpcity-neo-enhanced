@@ -38,7 +38,7 @@ The Rust code is the source of the regular LarpCity at commit [`06c7b857`](https
 | Platforms | Windows, NVIDIA | Windows NVIDIA, Windows AMD, Linux |
 | Install folder | `LarpNeo\` | `Larp\` |
 | Window title | starts with `LarpCity Neo` | shows `LarpCity v1.2.x` |
-| First lines of `play.log` | `larp build neo-t1 (<commit>)` and `LarpCity Neo is the C++ edition, separate from the regular LarpCity 1.2.x builds` | a `larp build v1.2.x` line |
+| First lines of `play.log` | `larp build neo-t<N> (<commit>)` (Test N) and `LarpCity Neo is the C++ edition, separate from the regular LarpCity 1.2.x builds` | a `larp build v1.2.x` line |
 | Default folders when started by hand | `%LOCALAPPDATA%\larp-neo\{cache,data}` | `%LOCALAPPDATA%\larp\{cache,data}` |
 | Shader and pipeline cache | its own folder; same format as v1.2.5 / v1.2.6-rc.x, so a copy of that cache is reused | |
 | `nv-profile`, `zip-logs`, `inspect`, `translate` and the other tool commands | not yet | yes |
@@ -77,9 +77,9 @@ cmake --build --preset msvc-release
 ctest --test-dir ..\larpcity-neo-build\msvc-release --output-on-failure
 ```
 
-- The build tree is `..\larpcity-neo-build\<preset>`, beside the checkout (`CMakePresets.json`), not inside it.
+- The build tree is `..\larpcity-neo-build\<preset>`, beside the checkout (`CMakePresets.json`), not inside it. A checkout or build folder whose path has spaces in it works.
 - `third_party/larp` must be the submodule's checkout (`git submodule update --init` if you cloned without `--recurse-submodules`). Another checkout of larp at `06c7b857` can be named with `-DLARP_RUST_RELEASE_DIR=<path>`. With another commit the shader cache no longer matches the released builds'.
-- A release names itself: `-DLARP_BUILD=neo-t1 "-DLARP_BUILD_TITLE=Test 1"` gives the log line `larp build neo-t1 (<commit>)` and the window title `LarpCity Neo · Test 1`. Without them a build calls itself `cpp-<commit>`.
+- A test release names itself: `-DNEO_RELEASE=ON` gives the log line `larp build neo-t<N> (<commit>)` and the window title `LarpCity Neo · Test <N>`, N being `NEO_TEST` in `CMakeLists.txt` (`-DNEO_TEST=<N>` for another). `-DLARP_BUILD=<name>` and `"-DLARP_BUILD_TITLE=<text>"` name a build by hand. Without any of them a build calls itself `cpp-<commit>`.
 - `-DLARP_RUST_GPU=OFF` builds a pure C++ `larp.exe` with no Rust at all. It does not run the title yet: the C++ GPU layer is not finished.
 - `-DLARP_RUST_SRC=pinned` is for the development tree only: it needs the reference snapshot `ref/src`, which is not in this repository.
 - `build.ps1` does configure, build and unit tests for a machine whose `vcvars64.bat` does not find the Windows SDK.

@@ -48,6 +48,25 @@ TEST(blake3_streaming_equals_oneshot) {
   }
 }
 
+// The runs of whole chunks hashed several at a time give what a chunk at a time gives: 64-byte updates never
+// take the wide path, the other steps enter it at every alignment of the chunk count.
+TEST(blake3_wide_runs_equal_block_at_a_time) {
+  for (usize n : {2049u, 5000u, 8192u, 8193u, 16384u, 16385u, 70001u, 131072u}) {
+    const auto in = input(n);
+    Blake3 narrow;
+    for (usize at = 0; at < in.size(); at += 64)
+      narrow.update(std::span<const u8>(in).subspan(at, std::min<usize>(64, in.size() - at)));
+    const auto ref = narrow.finish256();
+    CHECK(blake3_256(in) == ref);
+    for (usize step : {1025u, 3000u, 8192u, 9000u, 20000u}) {
+      Blake3 h;
+      for (usize at = 0; at < in.size(); at += step)
+        h.update(std::span<const u8>(in).subspan(at, std::min(step, in.size() - at)));
+      CHECK(h.finish256() == ref);
+    }
+  }
+}
+
 TEST(blake3_str_is_field_separated) {
   CHECK(Blake3().str("ab").str("c").finish128() != Blake3().str("a").str("bc").finish128());
 }

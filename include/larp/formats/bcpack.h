@@ -42,10 +42,17 @@ inline constexpr u32 kDecoderVersion = 1;
 // alpha 64 B and colour 256 B, BC4 64 B, BC5 64 B), 512 u16 BC7 control
 // words, then 255 dictionary entries per format in format order: BC1
 // 6 + 16 B, BC3 8 + 32 B, BC4 2 + 16 B, BC5 4 + 32 B, BC6H (u8 mode,
-// 12 u16, u8 mode, 16 i16), BC7 (u16 control, 24 u16, 2 u8, 2 B,
-// 16 + 15 i16). Little-endian, no padding. Every model must tile 65536.
+// 12 u16, u8 mode, 16 i16), BC7 (u16 control, 24 u16, 2 u8, 32 i16).
+// Little-endian, no padding. Every model must tile 65536.
 // Heap-allocated; free with destroy().
 [[nodiscard]] Result<Tables*> parse(std::span<const u8> blob) noexcept;
+// parse(), with the BC7 dictionary's indices read as before the fix when
+// `old_bc7` is set (see old_bc7_reading()).
+[[nodiscard]] Result<Tables*> parse_with(std::span<const u8> blob, bool old_bc7) noexcept;
+// `LARP_BCPACK_OLD_BC7=1`: read the BC7 dictionary's indices as before the
+// fix (skip the word after the widths, 31 indices), for an A/B. Off by
+// default: that reading differs from the console's decoder.
+[[nodiscard]] bool old_bc7_reading() noexcept;
 void destroy(Tables*) noexcept;
 
 // Unpacks `src` (BC number `bc`, 1 and 3-7) into `dst`, whose length gives
@@ -56,5 +63,11 @@ void destroy(Tables*) noexcept;
 // the failing one have already been written to dst (as in the Rust).
 [[nodiscard]] Result<void> decode(u8 bc, std::span<const u8> src, std::span<u8> dst,
                                   const Tables& t) noexcept;
+
+namespace detail {
+// For the tests: 0 decodes the lanes one at a time even where the processor has AVX2, -1 (the default)
+// lets the processor decide. Both make the same bytes and fail on the same streams.
+void lanes_for_tests(int which) noexcept;
+}  // namespace detail
 
 }  // namespace larp::bcpack

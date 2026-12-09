@@ -87,3 +87,93 @@ TEST(pe_truncation_and_corruption_are_errors) {
   }
   CHECK(true);
 }
+
+// larp-pe image.rs tests at 06c7b857: section extents and TLS callbacks are
+// checked against SizeOfImage.
+namespace {
+constexpr u64 kImageBase = 0x140'000'000;
+constexpr usize kSectionHeader = 0x188, kOptionalHeader = 0x98, kTlsDirectory = kOptionalHeader + 112 + 9 * 8;
+
+template <class T>
+void put(std::vector<u8>& d, usize at, T v) {
+  std::memcpy(d.data() + at, &v, sizeof v);
+}
+
+// A minimal PE32+ whose TLS directory's callback array has `first_callback_va`
+// in its first slot, followed by a null terminator.
+std::vector<u8> pe_with_tls_callback(u64 first_callback_va) {
+  std::vector<u8> d(0x400, 0);
+  d[0] = 'M';
+  d[1] = 'Z';
+  put<u32>(d, 0x3C, 0x80);
+  std::memcpy(d.data() + 0x80, "PE\0\0", 4);
+  put<u16>(d, 0x84, pe::kMachineAmd64);
+  put<u16>(d, 0x86, 1);    // NumberOfSections
+  put<u16>(d, 0x94, 240);  // SizeOfOptionalHeader
+  const usize opt = kOptionalHeader;
+  put<u16>(d, opt, 0x20B);
+  put<u32>(d, opt + 16, 0x1000);  // entry point
+  put<u64>(d, opt + 24, kImageBase);
+  put<u32>(d, opt + 32, 0x1000);  // SectionAlignment
+  put<u32>(d, opt + 36, 0x200);   // FileAlignment
+  put<u32>(d, opt + 56, 0x2000);  // SizeOfImage
+  put<u32>(d, opt + 60, 0x200);   // SizeOfHeaders
+  put<u16>(d, opt + 68, 3);       // Subsystem
+  put<u32>(d, opt + 108, 16);     // NumberOfRvaAndSizes
+  put<u32>(d, kTlsDirectory, 0x1000);
+  put<u32>(d, kTlsDirectory + 4, 0x28);
+  std::memcpy(d.data() + kSectionHeader, ".tls", 4);
+  put<u32>(d, kSectionHeader + 8, 0x1000);   // VirtualSize
+  put<u32>(d, kSectionHeader + 12, 0x1000);  // VirtualAddress
+  put<u32>(d, kSectionHeader + 16, 0x200);   // SizeOfRawData
+  put<u32>(d, kSectionHeader + 20, 0x200);   // PointerToRawData
+  put<u64>(d, 0x200 + 24, kImageBase + 0x1100);  // AddressOfCallbacks: file offset 0x300
+  put<u64>(d, 0x300, first_callback_va);
+  return d;
+}
+}  // namespace
+
+TEST(pe_tls_callback_rva_outside_image_is_rejected) {
+  Arena a;
+  const auto r = pe::ImageInfo::parse(pe_with_tls_callback(kImageBase + 0xF000'0000ULL), a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+}
+
+TEST(pe_tls_callback_rva_inside_image_parses) {
+  Arena a;
+  const auto d = pe_with_tls_callback(kImageBase + 0x1200);
+  const auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(r.has_value());
+  REQUIRE(r->tls.has_value());
+  REQUIRE(r->tls->callback_vas.size() == 1);
+  CHECK(r->tls->callback_vas[0] == kImageBase + 0x1200);
+}
+
+TEST(pe_section_extent_past_image_is_rejected) {
+  Arena a;
+  // Virtual extent one byte past SizeOfImage.
+  auto d = pe_with_tls_callback(kImageBase + 0x1200);
+  put<u32>(d, kSectionHeader + 8, 0x1001);
+  auto r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+
+  // A zero VirtualSize uses the raw extent.
+  d = pe_with_tls_callback(0);
+  put<u32>(d, kSectionHeader + 8, 0);
+  put<u32>(d, kSectionHeader + 12, 0x1fff);
+  put<u64>(d, kTlsDirectory, 0);
+  r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+
+  // RVA + size overflows 32 bits.
+  d = pe_with_tls_callback(0);
+  put<u32>(d, kSectionHeader + 8, 0x20);
+  put<u32>(d, kSectionHeader + 12, 0xFFFF'FFFFu - 0x0F);
+  put<u64>(d, kTlsDirectory, 0);
+  r = pe::ImageInfo::parse(d, a);
+  REQUIRE(!r.has_value());
+  CHECK(r.error().code == Errc::Malformed);
+}

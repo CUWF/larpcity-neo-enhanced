@@ -24,10 +24,24 @@ constexpr std::string_view kKindNames[kKinds] = {
 // Private data of every object, by object address and id.
 std::mutex g_private_mu;
 std::map<std::pair<uptr, Iid>, std::vector<u8>> g_private;
+// How many entries it has: read with no lock, so an object with no private
+// data (nearly all of them) is released and asked without taking the lock.
+std::atomic<usize> g_private_len{0};
 
 // The names the title gave its objects, while host objects are named.
 std::mutex g_named_mu;
 std::unordered_map<uptr, std::string> g_named;
+std::atomic<usize> g_named_len{0};
+
+std::optional<std::string> remove_title_name(uptr at) {
+  std::lock_guard lock(g_named_mu);
+  const auto it = g_named.find(at);
+  if (it == g_named.end()) return std::nullopt;
+  std::string name = std::move(it->second);
+  g_named.erase(it);
+  g_named_len.store(g_named.size(), std::memory_order_release);
+  return name;
+}
 
 // Which unwritten slots have been reported; each is logged once.
 std::atomic<bool> g_reported[kKinds][kMaxSlots];
@@ -105,6 +119,10 @@ bool is(const Iid* iid, std::span<const Iid> known) noexcept {
 
 Hresult get_private_data(This self, const Iid* id, u32* size, u8* data) {
   if (id == nullptr || size == nullptr) return kInvalidArg;
+  if (g_private_len.load(std::memory_order_acquire) == 0) {
+    *size = 0;
+    return kNotFound;
+  }
   std::lock_guard lock(g_private_mu);
   const auto it = g_private.find({reinterpret_cast<uptr>(self), *id});
   if (it == g_private.end()) {
@@ -127,28 +145,29 @@ Hresult set_private_data(This self, const Iid* id, u32 size, const u8* data) {
     g_private.erase(key);
   else
     g_private[key].assign(data, data + size);
+  g_private_len.store(g_private.size(), std::memory_order_release);
   return kOk;
 }
 
 std::optional<std::string> title_name(This self) {
-  std::lock_guard lock(g_named_mu);
-  const auto it = g_named.find(reinterpret_cast<uptr>(self));
-  if (it == g_named.end()) return std::nullopt;
-  std::string name = std::move(it->second);
-  g_named.erase(it);
-  return name;
+  if (g_named_len.load(std::memory_order_acquire) == 0) return std::nullopt;
+  return remove_title_name(reinterpret_cast<uptr>(self));
 }
 
 Hresult set_name(This self, const char16_t* name) {
+  // Nothing keeps or logs the name: it is not read.
+  const auto names_on_hook = g_names_on.load(std::memory_order_acquire);
+  const bool names_on = names_on_hook != nullptr && names_on_hook();
+  if (!names_on && log_cap() < Level::Trace) return kOk;
   const std::string text = name != nullptr ? utf8(std::u16string_view(name)) : std::string();
   LARP_LOG(Trace, "gpu", "object: named", log_arg("object", static_cast<const void*>(self)), log_arg("name", text));
-  const auto names_on = g_names_on.load(std::memory_order_acquire);
-  if (names_on != nullptr && names_on() && !text.empty()) {
+  if (names_on && !text.empty()) {
     static std::atomic<bool> counted{false};
     if (!counted.exchange(true, std::memory_order_relaxed))
       LARP_LOG(Debug, "gpu", "object names: the title names its objects, the first", log_arg("name", text));
     std::lock_guard lock(g_named_mu);
     g_named[reinterpret_cast<uptr>(self)] = text;
+    g_named_len.store(g_named.size(), std::memory_order_release);
   }
   return kOk;
 }
@@ -167,11 +186,19 @@ namespace detail {
 
 void forget_private_data(This self) {
   const uptr at = reinterpret_cast<uptr>(self);
-  std::lock_guard lock(g_private_mu);
-  const auto first = g_private.lower_bound({at, Iid{}});
-  auto last = first;
-  while (last != g_private.end() && last->first.first == at) ++last;
-  g_private.erase(first, last);
+  if (g_private_len.load(std::memory_order_acquire) != 0) {
+    std::lock_guard lock(g_private_mu);
+    const auto first = g_private.lower_bound({at, Iid{}});
+    auto last = first;
+    while (last != g_private.end() && last->first.first == at) ++last;
+    if (first != last) {
+      g_private.erase(first, last);
+      g_private_len.store(g_private.size(), std::memory_order_release);
+    }
+  }
+  // A name nothing took goes with the object: the next one made at its
+  // address must not be given it.
+  if (g_named_len.load(std::memory_order_acquire) != 0) (void)remove_title_name(at);
 }
 
 Hresult missing_slot(usize kind, usize slot, const void* return_address) {

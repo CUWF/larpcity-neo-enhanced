@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -114,7 +116,13 @@ Heap::~Heap() {
   shader_heaps_change([this](std::vector<Range>& heaps) {
     std::erase_if(heaps, [this](const Range& r) { return r.heap == this; });
   });
-  if (made != nullptr && side().drop != nullptr) side().drop(made);
+  if (made == nullptr) return;
+  // Both caches are keyed by the HostHeap's address, which a later heap may
+  // reuse. Drop them before this heap's host heap goes.
+  const DescriptorHooks& h = hooks();
+  if (h.draw_forget_heap != nullptr) h.draw_forget_heap(made);
+  if (h.memory_forget_heap != nullptr) h.memory_forget_heap(made);
+  if (side().drop != nullptr) side().drop(made);
 }
 
 const Heap& heap_of(This self) noexcept { return *reinterpret_cast<const Heap*>(self); }
@@ -412,6 +420,35 @@ namespace {
 // (constant_words, placed_words), and the table holds only what is bounded:
 // views of resource objects (freed with the resource), samplers (as many as
 // there are sampler states), and the shapes of placed views (ShapeTable).
+// How many table entries of views without a resource are kept
+// (Views::ownerless). Once the shapes of placed views are full (the title
+// makes far more of them than it has kinds of textures when their padding is
+// left as the stack held it: 4,194,304 after half an hour), every placed view
+// it writes becomes such an entry, some 15,000 a second. Kept for the run
+// they took 16.7 GB after 70 minutes and the frame time doubled, which is the
+// slowdown and the stuttering sound after long play. A descriptor names the
+// view it was written with for a frame or a few, so the oldest of a million
+// are long out of use. `LARP_OWNERLESS_VIEWS=<n>` keeps `n` (0: all, as
+// before).
+usize ownerless_cap() {
+  static const usize cap = [] {
+    char value[64];
+    const DWORD n = GetEnvironmentVariableA("LARP_OWNERLESS_VIEWS", value, sizeof value);
+    if (n == 0 || n >= sizeof value) return usize{1} << 20;
+    std::string_view text(value, n);
+    constexpr std::string_view kSpace = " \t\r\n\v\f";
+    const usize first = text.find_first_not_of(kSpace);
+    if (first == std::string_view::npos) return usize{1} << 20;
+    text = text.substr(first, text.find_last_not_of(kSpace) - first + 1);
+    if (text.starts_with('+')) text.remove_prefix(1);
+    usize parsed = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (error != std::errc{} || end != text.data() + text.size() || text.empty()) return usize{1} << 20;
+    return parsed;
+  }();
+  return cap;
+}
+
 struct Views {
   // Each entry's view and generation.
   std::vector<std::pair<View, u32>> list;
@@ -419,10 +456,49 @@ struct Views {
   // Entries naming each resource.
   std::map<usize, std::vector<u32>> by_resource;
   std::vector<u32> free;
+  // Table entries of views with no resource, oldest first (entry): entry and
+  // generation. A placed view that no longer fits in a record becomes one of
+  // these, and nothing else ever frees it.
+  std::deque<std::pair<u32, u32>> ownerless;
 
   // The record words of `view` as a table entry: its entry (a new or a freed
   // one if the view is not there yet) and that entry's generation.
-  Words entry(const View& v) {
+  Words entry(const View& v) { return entry_kept(v, ownerless_cap()); }
+
+  // `entry`, keeping at most `cap` entries of views without a resource (0: all).
+  Words entry_kept(const View& v, usize cap) {
+    const bool no_owner = resources(v) == std::array<usize, 2>{0, 0} &&
+                          (std::holds_alternative<Constant>(v) || std::holds_alternative<Placed>(v));
+    const bool fresh = !index.contains(v);
+    const Words words = entry_made(v);
+    if (no_owner && fresh) {
+      ownerless.emplace_back(words[0], words[1]);
+      while (cap != 0 && ownerless.size() > cap) {
+        const auto [i, generation] = ownerless.front();
+        ownerless.pop_front();
+        free_ownerless(i, generation);
+      }
+    }
+    return words;
+  }
+
+  // Frees entry `i` if it still holds the view it had at `generation` (it may
+  // have been freed and made again for another view since). A slot still
+  // naming that generation reads as no view. The host descriptor stays until
+  // the title writes the slot again: these are the oldest of a million, and
+  // a placed view is rewritten within a frame, so telling the heap pass to
+  // remake them would null a slot the title has not replaced yet.
+  void free_ownerless(u32 i, u32 generation) {
+    if (i >= list.size()) return;
+    if (list[i].second != generation) return;
+    const auto indexed = index.find(list[i].first);
+    if (indexed == index.end() || indexed->second != i) return;
+    index.erase(indexed);
+    list[i].second = std::max((generation + 1) & kGenerations, u32{1});
+    free.push_back(i);
+  }
+
+  Words entry_made(const View& v) {
     u32 i;
     if (const auto found = index.find(v); found != index.end()) {
       i = found->second;
@@ -478,7 +554,7 @@ std::atomic<u64> g_ended_count{0};
 constexpr usize kEndedLog = usize{1} << 14;
 
 // Places of a thread's own list of shape numbers.
-constexpr usize kShapeNumbersKept = usize{1} << 12;
+constexpr usize kShapeNumbersKept = usize{1} << 9;
 
 // The number of `shape`: from the thread's own list where it is there (the
 // numbers of the shapes the thread named last, each at the place its words
@@ -621,14 +697,14 @@ std::array<u32, 5> carry(const View& v, u32 i, u32 generation) {
 template <class F>
 void apart_from_makings(u64 handle, F&& f) {
   const auto run = [](void* context) { (*static_cast<std::remove_reference_t<F>*>(context))(); };
+  const auto slot = shader_slot(handle);
+  if (!slot) return f();
   const auto apart = [&](const host::HostHeap* host) {
     if (host != nullptr && side().apart != nullptr)
-      side().apart(host, run, &f);
+      side().apart(host, slot->index, run, &f);
     else
       f();
   };
-  const auto slot = shader_slot(handle);
-  if (!slot) return f();
   const Heap& heap = *slot->heap;
   const host::HostHeap* host = nullptr;
   if (heap.host_got(host)) return apart(host);
@@ -670,6 +746,18 @@ void placed_record(u64 handle, const View& v) {
   if (handle == 0) return;
   const Words words = words_for(v);
   write_words(handle, words[0], words[1], carry(v, words[0], words[1]));
+  // With the padding normalized (normalize_placed_desc) a view of a texture
+  // placed where one of the same shape was gets the record that view had, so
+  // the slot would be taken for unchanged and keep the old texture's copy,
+  // which the old texture's release then makes null (black squares until
+  // something makes the slot again, seen at load-in). The title's create
+  // always makes the slot, as every create did when the padding made each
+  // record new.
+  if (const auto slot = shader_slot(handle))
+    if (const host::HostHeap* const host = host_made(*slot); host != nullptr) {
+      if (side().remake != nullptr) side().remake(host, slot->index, handle, host::By::Write);
+      return;
+    }
   mirror(handle, host::By::Write);
 }
 
@@ -682,6 +770,17 @@ std::optional<std::array<u32, N>> words_of(const std::array<u32, N>* desc) noexc
   return words;
 }
 
+}  // namespace
+
+namespace {
+// Spin iterations in read_record before sleeping 1 ms.
+//
+// 32 spins (~1 us) caused command-list recording threads to hit 1 ms sleeps
+// on ordinary, unpreempted writes to other slots in the same stripe,
+// producing periodic 50-100 ms frame-time spikes on Windows. 2048 spins
+// (~tens of us) lets normal writers finish without sleeping while still
+// backing off to 1 ms when a writer is genuinely preempted.
+constexpr u32 kReadSpins = 2048;
 }  // namespace
 
 Writing::Writing(u64 handle) noexcept : stripe_(&stripe_of(handle)) {
@@ -697,6 +796,7 @@ Writing::~Writing() {
 
 void read_record(u64 handle, std::span<u32> words) noexcept {
   const std::atomic<u64>& stripe = stripe_of(handle);
+  u32 spins_left = kReadSpins;
   for (;;) {
     const u64 before = stripe.load(std::memory_order_acquire);
     if (before % kStripeDone == 0) {
@@ -705,7 +805,14 @@ void read_record(u64 handle, std::span<u32> words) noexcept {
       std::atomic_thread_fence(std::memory_order_acquire);
       if (stripe.load(std::memory_order_relaxed) == before) return;
     }
-    _mm_pause();
+    // A preempted lower-priority writer needs a runnable CPU to finish.
+    // Yielding only to other runnable peers can keep all cores busy.
+    if (spins_left > 0) {
+      --spins_left;
+      _mm_pause();
+    } else {
+      Sleep(1);
+    }
   }
 }
 
@@ -917,9 +1024,11 @@ void create_uav(This, This resource, This counter, const std::array<u32, 10>* de
 }
 
 void create_placed_srv(This, const std::array<u32, 14>* resource, const std::array<u32, 16>* desc, u64 handle) {
-  const auto of = words_of(resource);
-  const auto words = words_of(desc);
+  auto of = words_of(resource);
+  auto words = words_of(desc);
   if (!of || !words) return;
+  of = resource::placed_desc_key(*of);
+  words = normalize_placed_desc(false, *words);
   const DescriptorHooks& h = hooks();
   // A mip handle where the address was: the view of the handle's texture
   // (mips.rs; the title's view writers call it directly).
@@ -942,7 +1051,8 @@ void create_placed_srv(This, const std::array<u32, 14>* resource, const std::arr
 void create_placed_uav(This, const std::array<u32, 14>* resource, const std::array<u32, 16>* desc, u64 handle) {
   const auto of = words_of(resource);
   const auto words = words_of(desc);
-  if (of && words) placed_record(handle, Placed{true, *of, *words});
+  if (of && words)
+    placed_record(handle, Placed{true, resource::placed_desc_key(*of), normalize_placed_desc(true, *words)});
 }
 
 void create_sampler(This, const std::array<u32, 13>* desc, u64 handle) {
@@ -1130,6 +1240,12 @@ void install() noexcept {
 }
 
 namespace detail {
+Words entry_kept(const View& view, usize cap) {
+  Tables& t = tables();
+  std::lock_guard lock(t.views_mu);
+  return t.views.entry_kept(view, cap);
+}
+
 void reset() noexcept {
   Tables& t = tables();
   {

@@ -228,3 +228,60 @@ TEST(mips_swap_in_and_release_of_a_whole_range) {
   CHECK(r.gpu_address(reinterpret_cast<u64>(texture)) == new_handle);
   mp::detail::set_for_test(nullptr, 0, nullptr);
 }
+
+// mips.rs row_tests: the row reader's bytes are the ones kept at the
+// hand-out while the layer has them, else the layer's rebuilt memory.
+namespace {
+const u32 kRowWords[9] = {0x12345678, 0xFFFF'BBFF, 2, 3, 4, 5, 6, 7, 8};
+usize g_prefix_asked = 0, g_start_asked = 0;
+bool g_prefix_there = true;
+bool layer_placed_row_prefix(u64, usize len, mp::Bytes* out) {
+  ++g_prefix_asked;
+  if (!g_prefix_there) return false;
+  out->at = reinterpret_cast<const u8*>(kRowWords);
+  // Fewer where the texture is smaller: two words here when more are asked.
+  out->len = len > 32 ? 8 : len;
+  return true;
+}
+bool layer_memory_start(u64, usize len, mp::Bytes* out) {
+  ++g_start_asked;
+  static const u8 rebuilt[64] = {9, 9, 9, 9};
+  out->at = rebuilt;
+  out->len = len;
+  return true;
+}
+}  // namespace
+
+TEST(mips_rows_from_the_placed_prefix) {
+  // One row of eight words (the title's width 13), as in the 0x14404D956 stop.
+  CHECK((mp::detail::row_dimensions(13) == std::pair<u32, u32>(1, 8)));
+  CHECK((mp::detail::row_dimensions(0x100) == std::pair<u32, u32>(1, 0x100)));
+  CHECK((mp::detail::row_dimensions(7) == std::pair<u32, u32>(3, 2)));
+  CHECK(mp::detail::row_dimensions(3).first == 0);
+
+  game::mips::Mips m{};
+  mp::Layer layer{};
+  layer.placed_row_prefix = &layer_placed_row_prefix;
+  layer.memory_start = &layer_memory_start;
+  mp::detail::set_for_test(&m, 0, &layer);
+  g_prefix_asked = g_start_asked = 0;
+  g_prefix_there = true;
+  const std::vector<u8> kept = mp::detail::rows_memory_for_test(0x77, 32);
+  REQUIRE(kept.size() == 32);
+  CHECK(std::memcmp(kept.data(), kRowWords, 32) == 0);
+  CHECK(g_prefix_asked == 1 && g_start_asked == 0);
+  // A short placement supplies only its own words.
+  CHECK(mp::detail::rows_memory_for_test(0x77, 64).size() == 8);
+  // Without a kept prefix (the texture has shown a resource object): the
+  // rebuilt start, asked once and kept by handle.
+  g_prefix_there = false;
+  const std::vector<u8> rebuilt = mp::detail::rows_memory_for_test(0x78, 32);
+  REQUIRE(rebuilt.size() == 32);
+  CHECK(rebuilt[0] == 9);
+  CHECK(mp::detail::rows_memory_for_test(0x78, 32).size() == 32);
+  CHECK(g_start_asked == 1);
+  // A layer that keeps none is not asked.
+  layer.placed_row_prefix = nullptr;
+  CHECK(mp::detail::rows_memory_for_test(0x78, 16).size() == 32);
+  mp::detail::set_for_test(nullptr, 0, nullptr);
+}

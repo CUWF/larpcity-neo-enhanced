@@ -20,7 +20,7 @@
 namespace larp::shader::emit {
 
 // What a mesh shader declares beyond its thread-group size (emit/shader.rs's
-// Mesh; here until that module is ported).
+// Mesh; shader.h uses this one).
 struct Mesh {
   u32 max_vertices = 0;
   u32 max_primitives = 0;

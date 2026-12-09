@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "larp/gpu/heaps.h"
+#include "larp/gpu/residency.h"
 
 using namespace larp;
 namespace hp = larp::gpu::heaps;
@@ -188,6 +189,7 @@ TEST(gpu_heaps_buffers_placed_by_the_host) {
   // Larger than a piece may be: the caller's to commit, and no heap is made.
   CHECK(hp::buffer(device, hp::Kind::Card, 1, hp::kMost + 1, D3D12_RESOURCE_STATE_COMMON, 0) == nullptr);
   CHECK(hp::counts()[3] == 0);
+  const auto priorities = gpu::residency::counts();
 
   ID3D12Resource* const a = hp::buffer(device, hp::Kind::Card, 1, 100'000, D3D12_RESOURCE_STATE_COMMON,
                                        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
@@ -201,6 +203,12 @@ TEST(gpu_heaps_buffers_placed_by_the_host) {
   CHECK(SUCCEEDED(a->GetHeapProperties(&props, &flags)) && props.Type == D3D12_HEAP_TYPE_DEFAULT);
   CHECK(a->GetGPUVirtualAddress() != b->GetGPUVirtualAddress());
   CHECK((hp::counts() == std::array<u64, 5>{2, 0, 0, 1, 0}));
+  // The heap of card buffers made for them is kept resident ahead of the
+  // rest (residency::Priority::Critical), where priorities are set.
+  if (gpu::residency::enabled()) {
+    const auto now = gpu::residency::counts();
+    CHECK(now[0] == priorities[0] + 1 && now[2] == priorities[2] && now[3] == priorities[3]);
+  }
   // A piece with no buffer, of the same heap: behind the two buffers' pieces.
   {
     const auto t = hp::tiles(device, hp::Kind::Card, 1, hp::kStep);

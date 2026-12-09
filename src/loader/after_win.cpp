@@ -78,6 +78,7 @@ detour::Res<> call_after(uptr target, std::span<const u8, 5> old, void (*after)(
   std::memcpy(stub, code, kStub);
   DWORD was = 0;
   VirtualProtect(stub, kStub, PAGE_EXECUTE_READ, &was);
+  FlushInstructionCache(GetCurrentProcess(), stub, kStub);
   return detour::call_site(target, old, reinterpret_cast<uptr>(stub));
 }
 

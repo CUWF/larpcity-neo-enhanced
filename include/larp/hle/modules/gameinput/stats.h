@@ -13,6 +13,8 @@
 // since the poll thread last finished (`since poll`) is how old the host
 // state behind any current reading is.
 //
+// Nothing is counted while the log's level cap is below debug.
+//
 // It reads gameinput's HOST_PACKETS, HOST_PACKET_STEPS and HOST_PAD_USED,
 // now(), and gpu_hooks' frame_current().
 #pragma once
@@ -56,12 +58,12 @@ void set_state(Duration took);
 /// thread).
 void rumble(Duration wait);
 
-/// The poll thread read the host's pads (`at`: gameinput::now()): a slot's
-/// state that changed and is active is matched against the other slots'
-/// recent ones (one controller the host lists twice, one copy late).
-void host_pads(const std::array<std::optional<PadState>, PADS>& pads, u64 at);
-/// The poll thread made a gamepad reading: the pad's state changed.
-void changed(usize device, u64 sequence, u64 at);
+/// Records a host pad slot's packet-number change and step rise.
+void host_packet(usize slot, u32 steps);
+/// The poll thread made a gamepad reading: the pad's state changed. An
+/// active state (`at`: gameinput::now()) is matched against the other pad
+/// devices' recent ones (two devices of one controller, one late).
+void changed(usize device, u64 sequence, u64 at, const PadState& state);
 
 /// After each present (gpu_hooks' on_present).
 void presented();
@@ -104,6 +106,11 @@ struct Samples {
 /// The report's second line ("input over N frames: ..."); empties every
 /// count and measure it names.
 [[nodiscard]] std::string input_line();
+
+/// Nothing is counted and no line is made unless the log takes debug lines
+/// (release: `tracing::enabled!(DEBUG)`). A test sets it instead: on, off,
+/// or none for the log's level again.
+void collect(std::optional<bool> on) noexcept;
 
 }  // namespace detail
 

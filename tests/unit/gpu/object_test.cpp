@@ -102,3 +102,43 @@ TEST(gpu_object_names_and_parent_device) {
   ob::set_object_hooks({});
   g_names = true;
 }
+
+// object.rs's release_boxed_cleans_up_private_data_and_stale_title_name: an
+// object freed with its name not taken leaves no name for the next one made
+// at its address, and no private data under any id.
+TEST(gpu_object_release_forgets_name_and_private_data) {
+  ob::ObjectHooks hooks;
+  hooks.names_on = [] { return true; };
+  ob::set_object_hooks(hooks);
+  const ob::Iid id = ob::guid(7, 7, 7, {});
+  const ob::Iid id1 = ob::guid(0x11, 0x22, 0x33, {0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44});
+  const ob::Iid id2 = ob::guid(0x55, 0x66, 0x77, {0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88});
+  const ob::Iid low{};
+  ob::Iid high;
+  high.fill(0xff);
+  const ob::Iid known[] = {id};
+  ob::This out = nullptr;
+  REQUIRE(ob::hand_out(ob::kResource, new Thing{ob::Object(kThingTable.data())}, &id, known, &out) == ob::kOk);
+  // A neighbour's entries stay.
+  static ob::Object other(kThingTable.data());
+  const u8 payload[4] = {1, 2, 3, 4};
+  CHECK(ob::set_private_data(&other, &id1, 4, payload) == ob::kOk);
+  const ob::Iid* const ids[] = {&id1, &id2, &low, &high};
+  for (const ob::Iid* i : ids) CHECK(ob::set_private_data(out, i, 4, payload) == ob::kOk);
+  CHECK(ob::set_name(out, u"transient_obj") == ob::kOk);
+  u32 len = 4;
+  u8 got[4] = {};
+  CHECK(ob::get_private_data(out, &id1, &len, got) == ob::kOk && std::memcmp(got, payload, 4) == 0);
+  CHECK(ob::release_owned<Thing>(out) == 0);
+  CHECK(!ob::title_name(out));
+  for (const ob::Iid* i : ids) {
+    len = 4;
+    CHECK(ob::get_private_data(out, i, &len, got) == ob::kNotFound && len == 0);
+  }
+  len = 4;
+  CHECK(ob::get_private_data(&other, &id1, &len, got) == ob::kOk && len == 4);
+  CHECK(ob::set_private_data(&other, &id1, 0, nullptr) == ob::kOk);
+  len = 4;
+  CHECK(ob::get_private_data(&other, &id1, &len, got) == ob::kNotFound && len == 0);
+  ob::set_object_hooks({});
+}

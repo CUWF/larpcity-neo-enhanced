@@ -1,7 +1,7 @@
 // The input modules' pure helpers (gameinput, its sdl and script) and the
 // module's export. No pad and no SDL3.dll is needed: nothing here starts the
-// hub. The binary links once the second call's files (stats, mnk, menumouse,
-// mouselook) are in, since gameinput_win.cpp calls them.
+// hub. gameinput_win.cpp calls stats and the mouse (gameinput/mouse.h), whose
+// tests are hle6b_test.cpp and input_release_test.cpp.
 #include <chrono>
 #include <cmath>
 #include <optional>
@@ -10,8 +10,8 @@
 
 #include "check.h"
 #include "larp/hle/modules/gameinput.h"
-#include "larp/hle/modules/gameinput/mnk.h"
 #include "larp/hle/modules/gameinput/script.h"
+#include "larp/hle/modules/gameinput/stats.h"
 #include "larp/hle/modules/gameinput/sdl.h"
 #include "larp/hle/pending.h"
 #include "larp/hle/registry.h"
@@ -66,35 +66,12 @@ TEST(hle6a_pressed_dead_zone) {
 
 TEST(hle6a_fallback_keys) {
   const std::vector<gi::KeyState> keys = {key(0x0D), key('W'), key('A'), key('Z'), key('L'), key('K'), key('Q')};
-  const gi::PadState p = gi::fallback(keys);
+  const gi::PadState p = gi::fallback_table(keys);
   CHECK(p.buttons == (gi::A | gi::LEFT_SHOULDER));
   CHECK(p.left_trigger == 1.0f && p.right_trigger == 0.0f);
   CHECK(p.left_x == -1.0f && p.left_y == 1.0f);
   CHECK(p.right_x == 1.0f && p.right_y == -1.0f);
-  CHECK(gi::fallback({}) == gi::PadState{});
-}
-
-TEST(hle6a_merged_pads) {
-  std::array<std::optional<gi::PadState>, gi::PADS> pads{};
-  CHECK(gi::merged(pads) == gi::PadState{});
-  gi::PadState a;
-  a.buttons = gi::A;
-  a.left_trigger = 0.2f;
-  a.left_x = 0.5f;
-  a.right_y = -0.1f;
-  gi::PadState b;
-  b.buttons = gi::B;
-  b.left_trigger = 0.7f;
-  b.left_x = -0.1f;
-  b.left_y = 0.1f;
-  b.right_x = 0.9f;
-  pads[1] = a;
-  pads[3] = b;
-  const gi::PadState m = gi::merged(pads);
-  CHECK(m.buttons == (gi::A | gi::B));
-  CHECK(m.left_trigger == 0.7f);
-  CHECK(m.left_x == 0.5f && m.left_y == 0.0f);    // a's stick reaches further
-  CHECK(m.right_x == 0.9f && m.right_y == 0.0f);  // b's
+  CHECK(gi::fallback_table({}) == gi::PadState{});
 }
 
 TEST(hle6a_with_keys) {
@@ -139,6 +116,20 @@ TEST(hle6a_sdl_scaling_and_buttons) {
   CHECK(gi::sdl::BUTTONS[4].button == 4 && gi::sdl::BUTTONS[4].bit == gi::VIEW);
   CHECK(gi::sdl::BUTTONS[5].button == 6 && gi::sdl::BUTTONS[5].bit == gi::MENU);
   CHECK(gi::sdl::BUTTONS[13].button == 14 && gi::sdl::BUTTONS[13].bit == gi::RIGHT);
+  // sdl.rs `touchpad_click_and_back_both_map_to_view`,
+  // `unmapped_sdl_buttons_do_not_leak_bits`.
+  CHECK(gi::sdl::BUTTONS.size() == 15 && gi::sdl::BUTTONS[14].button == 20 && gi::sdl::BUTTONS[14].bit == gi::VIEW);
+  CHECK(gi::sdl::buttons_from([](int b) { return b == 20; }) == gi::VIEW);
+  CHECK(gi::sdl::buttons_from([](int b) { return b == 4; }) == gi::VIEW);
+  CHECK(gi::sdl::buttons_from([](int b) { return b == 4 || b == 20; }) == gi::VIEW);
+  {
+    gi::sdl::Raw touch;
+    touch.buttons = gi::sdl::buttons_from([](int b) { return b == 20; });
+    CHECK(touch.state().buttons == gi::VIEW);
+    CHECK(touch.down() == 0x0020);  // XINPUT_GAMEPAD_BACK
+  }
+  CHECK(gi::sdl::buttons_from([](int b) { return b == 5 || (b >= 15 && b <= 19) || (b >= 21 && b <= 25); }) == 0);
+  CHECK(gi::sdl::buttons_from([](int b) { return b == 0 || b == 6 || b == 20; }) == (gi::A | gi::MENU | gi::VIEW));
   gi::sdl::Raw raw;
   raw.buttons = gi::A | gi::MENU;
   raw.axes = {32767, -32768, -16384, 16384, 16384, -5};
@@ -159,42 +150,23 @@ TEST(hle6a_sdl_scaling_and_buttons) {
   CHECK(!(raw == gi::sdl::Raw{}));
 }
 
-TEST(hle6a_menu_actions_and_input) {
-  gi::PadState pad;
-  CHECK(gi::menu_actions(pad, {}) == 0);
-  const std::vector<gi::KeyState> keys = {key(0x79), key(0x26), key(0x0D), key(0x22)};
-  CHECK(gi::menu_actions(pad, keys) == (menu::TOGGLE | menu::UP | menu::CONFIRM | menu::NEXT_PAGE));
-  const std::vector<gi::KeyState> more = {key(0x1B), key(0x09), key(0x21), key(0x25), key(0x27), key(0x28)};
-  CHECK(gi::menu_actions(pad, more) ==
-        (menu::BACK | menu::NEXT_PAGE | menu::PREV_PAGE | menu::LEFT | menu::RIGHT | menu::DOWN));
-  pad.buttons = gi::A | gi::B | gi::LEFT_SHOULDER | gi::RIGHT_SHOULDER | gi::DOWN;
-  CHECK(gi::menu_actions(pad, {}) ==
-        (menu::CONFIRM | menu::BACK | menu::PREV_PAGE | menu::NEXT_PAGE | menu::DOWN));
-  // The left stick as a d-pad, past half way only.
-  pad = gi::PadState{};
-  pad.left_y = 0.5f;
-  pad.left_x = -0.5f;
-  CHECK(gi::menu_actions(pad, {}) == 0);
-  pad.left_y = 0.6f;
-  pad.left_x = -0.6f;
-  CHECK(gi::menu_actions(pad, {}) == (menu::UP | menu::LEFT));
-  pad.left_y = -0.6f;
-  pad.left_x = 0.6f;
-  CHECK(gi::menu_actions(pad, {}) == (menu::DOWN | menu::RIGHT));
-
+TEST(hle6a_menu_input) {
   // The menu closed (pending.h's stand-in): the input is the title's.
-  CHECK(!menu::input(menu::TOGGLE, true));
+  const std::vector<gi::KeyState> keys = {key(0x79), key(0x26), key(0x0D), key(0x22)};
+  CHECK(!menu::input_with_state(menu::TOGGLE, 0, {}));
+  CHECK(!menu::is_open());
+  std::array<std::optional<gi::PadState>, gi::PADS> pads{};
   gi::PadState held;
   held.buttons = gi::A;
-  auto out = gi::menu_input(held, keys);
-  CHECK(out.first == held);
-  CHECK(out.second == keys);
+  pads[0] = held;
+  CHECK(!gi::menu_input(pads, keys));
   CHECK(!gi::f10_open());
-  CHECK(!gi::mnk::MENU_OPEN.load());
 }
 
 TEST(hle6a_packets_count) {
   gi::Packets packets;
+  // Counted only while the log takes debug lines (stats::host_packet).
+  gi::stats::detail::collect(true);
   gi::HOST_PACKETS[2].store(0);
   gi::HOST_PACKET_STEPS[2].store(0);
   const gi::PadState rest;
@@ -210,6 +182,7 @@ TEST(hle6a_packets_count) {
   CHECK(gi::HOST_PACKETS[2].load() == 3 && gi::HOST_PACKET_STEPS[2].load() == 3);
   gi::HOST_PACKETS[2].store(0);
   gi::HOST_PACKET_STEPS[2].store(0);
+  gi::stats::detail::collect(std::nullopt);
 }
 
 TEST(hle6a_script_parse) {
@@ -242,6 +215,41 @@ TEST(hle6a_script_parse) {
 
   const auto empty = sc::parse("   \n# nothing\n");
   CHECK(empty.has_value() && empty->empty());
+}
+
+// script.rs `a_byte_order_mark_does_not_refuse_the_script`,
+// `a_held_button_outlasts_an_earlier_press_of_it`.
+TEST(hle6a_script_byte_order_mark_and_latest_step_of_a_button) {
+  namespace sc = gi::script;
+  using std::chrono::milliseconds;
+  const auto steps = sc::parse("\xEF\xBB\xBF" "1s press X\r\nf10 down X\r\n");
+  REQUIRE(steps.has_value() && steps->size() == 2);
+  CHECK(!(*steps)[0].when.is_frame && (*steps)[0].when.seconds == std::chrono::seconds(1));
+  CHECK((*steps)[0].what.kind == sc::What::Kind::Press && (*steps)[0].what.button == gi::X);
+  CHECK((*steps)[0].what.held == milliseconds(150));
+  CHECK((*steps)[1].when.is_frame && (*steps)[1].when.frame == 10);
+  // A bad line is still named by its number.
+  const auto bad = sc::parse("\xEF\xBB\xBF" "1s press X\nnope\n");
+  REQUIRE(!bad.has_value());
+  CHECK(bad.error().line == 2);
+
+  const gi::Instant t0 = std::chrono::steady_clock::now();
+  const auto run = [&](std::string_view text) {
+    sc::Script script;
+    script.started = t0;
+    script.pending = sc::parse(text).value();
+    script.advance(t0, 0);
+    script.advance(t0 + milliseconds(20), 0);
+    return script;
+  };
+  // `down` holds the button until an `up`: the release a `press` of the same
+  // button left pending does not let it go.
+  CHECK((run("0s press A 1\n0s down A\n").buttons & gi::A) == gi::A);
+  // A second press holds the button for its own time.
+  CHECK((run("0s press B 1\n0s press B 10000\n").buttons & gi::B) == gi::B);
+  // An `up` drops the pending release too.
+  const sc::Script up = run("0s press A 10000\n0s up A\n");
+  CHECK(up.buttons == 0 && up.releases.empty());
 }
 
 TEST(hle6a_script_bad_lines) {

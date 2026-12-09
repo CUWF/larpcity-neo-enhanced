@@ -92,6 +92,8 @@ inline std::string layout_text(const tex::Layout& l) {
       num(s, m.tail->x);
       s += '/';
       num(s, m.tail->y);
+      s += '/';
+      num(s, m.tail->z);
       s += ';';
     } else {
       s += ",-;";

@@ -12,6 +12,7 @@
 
 #include "larp/core/log.h"
 #include "larp/gpu/object.h"
+#include "larp/gpu/residency.h"
 
 namespace larp::gpu::heaps {
 namespace {
@@ -177,6 +178,7 @@ std::optional<Took> take(ID3D12Device* device, Kind kind, u64 len, const std::so
   }
   if (const auto f = g_made_at.load(std::memory_order_acquire)) f("heap of placed buffers", kHeap, caller);
   if (const auto f = g_heap_of_pieces.load(std::memory_order_acquire)) f(place_of(kind), kHeap);
+  residency::set_heap(device, heap.get(), kind == Kind::Card ? residency::Priority::Critical : residency::Priority::Low);
   if (const auto names_on = object::object_hooks().names_on; names_on != nullptr && names_on())
     (void)heap.get()->SetName(L"a heap of placed buffers");
   Heap made;

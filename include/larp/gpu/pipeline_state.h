@@ -11,7 +11,9 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <array>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -43,15 +45,25 @@ struct GraphicsState {
   GraphicsState(const GraphicsState&) = delete;
   GraphicsState& operator=(const GraphicsState&) = delete;
 
+  // Whether a draw can set the quad sample mask with this pipeline (the
+  // title's dithered fade-in, quad_pipeline): depth-tested, depth format 20,
+  // triangles, one sample. Every quad mask variant seen in a catalog was of
+  // such a pipeline, but most pipelines of that kind never get one asked for.
+  [[nodiscard]] bool takes_quad_mask() const noexcept;
+
   // Takes in one subobject of a stream: its type, then its data at +4 (+8 for
   // those holding pointers). Whether it took anything from it. `at` points at
   // a whole subobject of type `kind`.
   bool read(u32 kind, const u8* at);
 
+  // Installs input layout elements from semantic names (none holds a zero
+  // byte) and [semantic_index, format, input_slot, aligned_byte_offset,
+  // input_slot_class, instance_data_step_rate] records, as `read(12, ..)`
+  // does of a title's layout.
+  void set_input_layout(std::span<const std::string> semantic_names, std::span<const std::array<u32, 6>> fields);
+
   // Everything the state holds, as text.
   [[nodiscard]] std::string describe() const;
-  // The targets it draws to, as text: their formats and the depth format.
-  [[nodiscard]] std::string target_set() const;
 
   [[nodiscard]] D3D12_DEPTH_STENCIL_DESC1 depth1() const noexcept;
   // The vertex buffer slots the input layout reads.

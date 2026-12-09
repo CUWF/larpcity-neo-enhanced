@@ -267,9 +267,7 @@ std::expected<std::pair<Api, std::string>, std::string> start_sdl() {
 
 Raw read_raw(const Api& api, Gamepad gamepad) {
   Raw raw;
-  for (const SdlButton& b : BUTTONS) {
-    if (api.get_gamepad_button(gamepad, b.button)) raw.buttons |= b.bit;
-  }
+  raw.buttons = buttons_from([&](int button) { return api.get_gamepad_button(gamepad, button); });
   for (usize axis = 0; axis < AXES; ++axis) raw.axes[axis] = api.get_gamepad_axis(gamepad, static_cast<int>(axis));
   return raw;
 }

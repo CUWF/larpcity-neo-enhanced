@@ -3,10 +3,9 @@
 // host's wave size, the translation's switches, HostShader and UserData, and
 // the translator's identity (lib.rs `sources`, `SWITCHES`).
 //
-// Not ported yet: the translation itself (`translate`, `emit` and the forms
-// they try), which needs emit/lower.rs. `host_uses_wave32`,
-// `set_host_max_wave`, `with_lane_pairs` and the loop limit are lower.rs's;
-// they live here until that module is ported.
+// The translation itself (`translate`, `emit` and the forms they try) is
+// src/shader/emit/translate.cpp. `host_uses_wave32`, `set_host_max_wave`,
+// `with_lane_pairs` and the loop limit are lower.rs's; they live here.
 #pragma once
 
 #include <array>
@@ -22,8 +21,11 @@
 #include "larp/shader/emit/by_hash.h"
 #include "larp/shader/emit/sampler.h"
 #include "larp/shader/error.h"
+#include "larp/shader/io.h"
+#include "larp/shader/ir.h"
 #include "larp/shader/native.h"
 #include "larp/shader/resource.h"
+#include "larp/shader/structure.h"
 
 namespace larp::shader {
 
@@ -90,7 +92,7 @@ inline constexpr u32 kDefaultLoopLimit = u32{1} << 20;
 // written (bitcode/opt.rs's pass bits): LARP_SHADER_OPT, every pass when it
 // is unset. Read once.
 [[nodiscard]] u32 shader_opt();
-// The pass bits of bitcode/opt.rs (the passes themselves are not ported yet).
+// The pass bits of bitcode/opt.rs (the passes: src/shader/emit/opt.cpp, bitcode::opt has the same bits).
 inline constexpr u32 kOptDead = 1, kOptFold = 2, kOptReuse = 4, kOptFacts = 8, kOptLoads = 16, kOptFirst = 32,
                      kOptFixed = 64;
 inline constexpr u32 kOptAll = kOptDead | kOptFold | kOptReuse | kOptFacts | kOptLoads | kOptFixed | kOptFirst;
@@ -167,6 +169,57 @@ struct HostShader {
 // without diagnostics: in a diagnostics build, for a program with a site
 // with a candidate body in sites' table. The shader cache keys on it.
 [[nodiscard]] bool differs_by_diagnostics(std::span<const u8> container);
+
+// The bits of a corner's vertex index in a mesh primitive export. The
+// hardware's export gives each corner ten bits: a 9-bit index and above it
+// the corner's edge flag (bits 9, 19 and 29), which is no part of the index.
+// `LARP_MESH_EDGE_FLAGS=1` reads it so; without it all ten bits are taken as
+// the index. Read once.
+[[nodiscard]] u32 corner_index_mask();
+
+// The translation of a console shader container: its vertex, pixel, compute
+// or mesh program as a host DXIL container (emit/mod.rs `translate`). Host
+// ray queries in place of listed structure walks (sites) first; as before if
+// that form does not translate.
+[[nodiscard]] std::expected<HostShader, ShaderError> translate(std::span<const u8> container);
+
+// `translate` of a pixel program's container, as the variant that takes the
+// quad sample mask: the program begins by killing every pixel whose bit of
+// the kUserQuadMask dword is clear, and is depth-tested after it runs.
+// Programs of other stages translate as by `translate`.
+[[nodiscard]] std::expected<HostShader, ShaderError> translate_quad_masked(std::span<const u8> container);
+
+// The pixel stage of the quad mask variant of a pipeline that has none (depth
+// or stencil only): it reads the position the first stage writes (`first`,
+// its translation's container, at the same row of its signature), kills the
+// pixels whose bit of the kUserQuadMask dword is clear and writes no target.
+[[nodiscard]] std::expected<HostShader, ShaderError> quad_mask_ps(std::span<const u8> first);
+
+// Whether the last translation on this thread fell back to killed lanes
+// leaving at the kill, with the error of the attempt that had them go on;
+// taken once.
+[[nodiscard]] std::optional<ShaderError> live_quads_fell_back();
+
+// The kills of the last emission on this thread (`emit`) whose branch a lane
+// takes by its quad (structure::live_quad_sources): those where a quad with
+// no live lane leaves, and those where every lane goes on.
+[[nodiscard]] std::array<u32, 2> live_quads_lowered();
+
+// The kills of `container`'s pixel program whose killed lanes go on with
+// their quad: mask operations whose result an `s_wqm` reads and whose SCC a
+// branch reads. Zero for any other program, and for one that does not build.
+[[nodiscard]] usize live_quad_kills(std::span<const u8> container);
+
+// The instructions of `container`'s program that read other lanes as the
+// console's lanes: [pixel reads within a quad, compute samples with implicit
+// derivatives, `ds_bpermute_b32` in a compute wave of 64]. Zeros for a
+// program that does not build.
+[[nodiscard]] std::array<usize, 3> lane_reads(std::span<const u8> container);
+
+// Emits a program whose earlier stages already ran.
+[[nodiscard]] std::expected<HostShader, ShaderError> emit(const Container& c, const NativeProgram& native,
+                                                          const ir::Program& p, const structure::Structured& st,
+                                                          const io::Io& io, const resource::Resources& res);
 
 }  // namespace emit
 }  // namespace larp::shader

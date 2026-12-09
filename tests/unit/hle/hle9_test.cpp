@@ -3,10 +3,12 @@
 // (the file and the environment into a settings block).
 #include <windows.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -213,6 +215,8 @@ TEST(xg_tiling_of_64k_modes) {
 
 namespace {
 
+constexpr apu::Hresult kInvalidArg = static_cast<apu::Hresult>(0x80070057u);  // E_INVALIDARG
+
 // A decoder of the test's: a packet's first byte is the frames it gives (in
 // tens), its second where the samples start counting; -1 for a first byte
 // of 0xFF. Sample `i` of channel `c` is `base + i + c / 2`.
@@ -279,11 +283,27 @@ TEST(apu_connect_and_queue) {
   in.commands_per_stream = 17;
   CHECK(apu::XApuConnect(&in, &out, &c) != 0);
   in.commands_per_stream = 2;
-  in.process = 2;
+  // Converted outputs come in one of five sizes; decoding alone has none.
+  // A kind that is none of the three is not implemented.
+  in.process = apu::kDecodeConvertOpus;
+  CHECK(apu::XApuConnect(&in, &out, &c) == kInvalidArg);
+  in.process = apu::kConvertPcm;
+  in.frames_per_output = 300;
+  CHECK(apu::XApuConnect(&in, &out, &c) == kInvalidArg);
+  in.process = 4;
+  CHECK(apu::XApuConnect(&in, &out, &c) == apu::kNotImpl);
+  in.process = 0;
+  in.frames_per_output = 0;
   CHECK(apu::XApuConnect(&in, &out, &c) == apu::kNotImpl);
   in.process = apu::kDecodeOpus;
   in.frames_per_output = 480;
-  CHECK(apu::XApuConnect(&in, &out, &c) != 0);
+  CHECK(apu::XApuConnect(&in, &out, &c) == kInvalidArg);
+  for (const u32 size : {256u, 480u, 512u, 960u, 1024u}) {
+    in.process = apu::kConvertPcm;
+    in.frames_per_output = size;
+    REQUIRE(apu::XApuConnect(&in, &out, &c) == 0);
+    CHECK(apu::XApuDisconnect(c) == 0);
+  }
 
   apu::set_decoder(kFake);
   c = connect(4, 2, apu::kResultEvent, &out);
@@ -416,6 +436,290 @@ TEST(apu_without_a_decoder) {
   CHECK(apu::XApuDisconnect(c) == 0);
 }
 
+// apu.rs `the_converter_follows_its_pitch` and
+// `converter_compacts_input_lazily_and_reuses_capacity`.
+TEST(apu_converter_follows_its_pitch) {
+  using apu::detail::Converter;
+  {
+    // Pitch 1: the input as it is (behind by the one frame it needs).
+    Converter c(1, 1.0f);
+    for (int i = 0; i < 100; ++i) c.input.push_back(static_cast<f32>(i));
+    CHECK(c.run(1.0f, 0.0f) == 99);
+    REQUIRE(c.output.size() == 99);
+    bool same = true;
+    for (usize i = 0; i < 99; ++i) same = same && c.output[i] == static_cast<f32>(i);
+    CHECK(same);
+  }
+  {
+    // Pitch 2: every other frame; half as many.
+    Converter c(2, 2.0f);
+    for (int i = 0; i < 200; ++i) {
+      c.input.push_back(static_cast<f32>(i));
+      c.input.push_back(-static_cast<f32>(i));
+    }
+    c.run(2.0f, 0.0f);
+    CHECK(c.output.size() / 2 == 100);
+    CHECK(c.output[2] == 2.0f && c.output[3] == -2.0f);
+  }
+  {
+    // Pitch 0.5: between frames, twice as many.
+    Converter c(1, 0.5f);
+    c.input = {0.0f, 1.0f, 2.0f};
+    c.run(0.5f, 0.0f);
+    REQUIRE(c.output.size() == 4);
+    CHECK(c.output[0] == 0.0f && c.output[1] == 0.5f && c.output[2] == 1.0f && c.output[3] == 1.5f);
+  }
+  {
+    // A ramp moves the pitch by its rate per output frame, up to the target.
+    Converter c(1, 1.0f);
+    c.input.assign(50, 0.0f);
+    c.run(1.5f, 0.01f);
+    CHECK(std::abs(c.pitch - 1.4f) < 0.02f || c.pitch == 1.5f);
+    c.input.insert(c.input.end(), 500, 0.0f);
+    c.run(1.5f, 0.01f);
+    CHECK(c.pitch == 1.5f);
+    // Pitches outside 1/8 to 8 are taken to the nearest; one that is no
+    // number is 1.
+    CHECK(Converter(1, 20.0f).pitch == 8.0f);
+    CHECK(Converter(1, 0.0f).pitch == 0.125f);
+    CHECK(Converter(1, std::numeric_limits<f32>::quiet_NaN()).pitch == 1.0f);
+  }
+  {
+    Converter conv(2, 1.0f);
+    for (int f = 0; f < 8; ++f) {
+      conv.input.push_back(static_cast<f32>(f));
+      conv.input.push_back(-static_cast<f32>(f));
+    }
+    // Half or more used up: the rest moves to the front.
+    CHECK(conv.run(1.0f, 0.0f) == 7);
+    CHECK(conv.input_head == 0);
+    CHECK(conv.input_frames() == 1);
+    CHECK(conv.input == std::vector<f32>({7.0f, -7.0f}));
+    for (int f = 8; f < 20; ++f) {
+      conv.input.push_back(static_cast<f32>(f));
+      conv.input.push_back(-static_cast<f32>(f));
+    }
+    // Less than half used up: stays where it is.
+    conv.input_head = 4;
+    conv.compact_input();
+    CHECK(conv.input_head == 4);
+    CHECK(conv.input_frames() == 11);
+    conv.reset();
+    CHECK(conv.input_head == 0 && conv.input_frames() == 0 && conv.output.empty());
+  }
+}
+
+namespace {
+
+apu::Connection* connect_kind(u32 process, u32 chunk, u32 options, apu::ConnectOutput* out) {
+  const apu::ConnectInput in{process, 2, 4, 0x40000, chunk, options};
+  apu::Connection* c = nullptr;
+  return apu::XApuConnect(&in, out, &c) == 0 ? c : nullptr;
+}
+
+apu::Activate activate_of(u32 stream, u32 channels, f32 pitch) {
+  apu::Activate a{};
+  a.id = id_of(apu::kActivate, stream, 1);
+  a.channels = channels;
+  a.start_pitch = pitch;
+  return a;
+}
+
+}  // namespace
+
+// apu.rs `pcm_converts_in_whole_outputs`: float PCM converted at pitch 1
+// comes out in whole outputs of the connection's size, the rest kept;
+// `Flush` gives out what there is. No decoder is needed.
+TEST(apu_pcm_converts_in_whole_outputs) {
+  apu::set_decoder({});
+  for (const bool deinterleaved : {false, true}) {
+    apu::ConnectOutput out{};
+    apu::Connection* c = connect_kind(apu::kConvertPcm, 256, deinterleaved ? apu::kDeinterleavedOutput : 0, &out);
+    REQUIRE(c != nullptr);
+    u8* const base = static_cast<u8*>(out.memory);
+    apu::Activate start = activate_of(0, 2, 1.0f);
+    CHECK(run(c, &start.id).error == 0);
+    // 200 stereo frames: left counts up, right down.
+    const usize frames = 200;
+    std::vector<f32> samples;
+    for (usize i = 0; i < frames; ++i) {
+      samples.push_back(static_cast<f32>(i));
+      samples.push_back(-static_cast<f32>(i));
+    }
+    std::memcpy(base, samples.data(), samples.size() * 4);
+    apu::Process command{};
+    command.id = id_of(apu::kProcess, 0, 2);
+    command.pitch_ramp = 0.0f;
+    command.target_pitch = 1.0f;
+    command.frame_count = static_cast<u32>(frames);
+    command.input_length = static_cast<u32>(samples.size() * 4);
+    command.input = base;
+    command.output_length = 256 * 2 * 4;
+    command.output = base + 0x10000;
+    // 199 converted: less than an output, kept.
+    const apu::ApuResult first = run(c, &command.id);
+    CHECK(first.error == 0 && first.frames == 0 && first.output_length == 0);
+    CHECK((first.state & apu::kNeedMoreInput) != 0 && (first.state & apu::kOutputReady) == 0);
+    CHECK((first.state_data & 0xffff) == 199);
+    CHECK(((first.state_data >> 16) & 0xffff) == 199 && (first.state_data >> 48) == 1);
+    // 399 converted: one output of 256 frames, 143 kept.
+    const apu::ApuResult second = run(c, &command.id);
+    CHECK(second.frames == 256 && (second.state & apu::kOutputReady) != 0);
+    CHECK(second.output_length == (deinterleaved ? (256u + 256u) * 4 : 256u * 2 * 4));
+    CHECK((second.state_data & 0xffff) == 143);
+    CHECK(second.pitch == 1.0f);
+    f32 pcm[512];
+    std::memcpy(pcm, base + 0x10000, sizeof pcm);
+    bool right = true;
+    for (const usize i : {usize{0}, usize{1}, usize{199}, usize{200}, usize{255}}) {
+      const f32 l = deinterleaved ? pcm[i] : pcm[2 * i];
+      const f32 r = deinterleaved ? pcm[256 + i] : pcm[2 * i + 1];
+      right = right && l == static_cast<f32>(i % 200) && r == -static_cast<f32>(i % 200);
+    }
+    CHECK(right);
+    // Flush: the 143 kept (and what this command adds) at once.
+    command.id.options = apu::kFlush;
+    command.input_length = 0;
+    const apu::ApuResult flushed = run(c, &command.id);
+    CHECK(flushed.frames == 143);
+    CHECK(flushed.output_length == (deinterleaved ? (256u + 143u) * 4 : 143u * 2 * 4));
+    // A reset takes the converter back to as activated; one of the decoder
+    // only leaves it.
+    command.id.options = 0;
+    command.input_length = static_cast<u32>(samples.size() * 4);
+    CHECK((run(c, &command.id).state_data & 0xffff) == 200);
+    apu::CommandId decoder_only = id_of(apu::kReset, 0, 5, apu::kResetDecoder), whole = id_of(apu::kReset, 0, 6);
+    CHECK(run(c, &decoder_only).error == 0);
+    command.input_length = 0;
+    CHECK((run(c, &command.id).state_data & 0xffff) == 200);
+    CHECK(run(c, &whole).error == 0);
+    CHECK((run(c, &command.id).state_data & 0xffff) == 0);
+    CHECK(apu::XApuDisconnect(c) == 0);
+  }
+  // Deinterleaved input: the second channel follows the first.
+  apu::ConnectOutput out{};
+  apu::Connection* c = connect_kind(apu::kConvertPcm, 256, apu::kDeinterleavedInput, &out);
+  REQUIRE(c != nullptr);
+  u8* const base = static_cast<u8*>(out.memory);
+  apu::Activate start = activate_of(0, 2, 1.0f);
+  CHECK(run(c, &start.id).error == 0);
+  const f32 planar[6] = {1.0f, 2.0f, 3.0f, -1.0f, -2.0f, -3.0f};
+  std::memcpy(base + 1, planar, sizeof planar);  // not aligned for floats
+  apu::Process command{};
+  command.id = id_of(apu::kProcess, 0, 2, apu::kFlush);
+  command.target_pitch = 1.0f;
+  command.input_length = sizeof planar;
+  command.input = base + 1;
+  command.output_length = 256 * 2 * 4;
+  command.output = base + 0x10001;
+  const apu::ApuResult r = run(c, &command.id);
+  CHECK(r.error == 0 && r.frames == 2 && r.output_length == 16);
+  f32 got[4];
+  std::memcpy(got, base + 0x10001, sizeof got);
+  CHECK(got[0] == 1.0f && got[1] == -1.0f && got[2] == 2.0f && got[3] == -2.0f);
+  // No output buffer, or a length with no input, is refused in the result.
+  command.input = nullptr;
+  CHECK(run(c, &command.id).error == kInvalidArg);
+  command.input = base + 1;
+  command.output = nullptr;
+  CHECK(run(c, &command.id).error == kInvalidArg);
+  CHECK(apu::XApuDisconnect(c) == 0);
+}
+
+// apu.rs `decoded_opus_converts_at_its_pitch` and
+// `decode_convert_opus_drains_and_flushes_empty_input_without_plc`, with the
+// test's decoder in place of Opus.
+TEST(apu_decoded_frames_convert) {
+  apu::set_decoder(kFake);
+  {
+    apu::ConnectOutput out{};
+    apu::Connection* c = connect_kind(apu::kDecodeConvertOpus, 480, 0, &out);
+    REQUIRE(c != nullptr);
+    u8* const base = static_cast<u8*>(out.memory);
+    apu::Activate start = activate_of(1, 1, 2.0f);
+    CHECK(run(c, &start.id).error == 0);
+    base[0] = 96;  // 960 frames
+    base[1] = 0;
+    apu::Process command{};
+    command.id = id_of(apu::kProcess, 1, 2);
+    command.target_pitch = 2.0f;
+    command.frame_count = 0xFFFFFFFFu;
+    command.input_length = 2;
+    command.input = base;
+    command.output_length = 480 * 4;
+    command.output = base + 0x10000;
+    // 960 frames at pitch 2: 480 out, one whole output.
+    const apu::ApuResult r = run(c, &command.id);
+    CHECK(r.error == 0 && r.frames == 480 && r.pitch == 2.0f);
+    f32 pcm[480];
+    std::memcpy(pcm, base + 0x10000, sizeof pcm);
+    CHECK(pcm[0] == 0.0f && pcm[1] == 2.0f && pcm[479] == 958.0f);
+    // A packet that does not decode.
+    base[0] = 0xFF;
+    CHECK(run(c, &command.id).error == apu::kBadPacket);
+    CHECK(apu::XApuDisconnect(c) == 0);
+  }
+  {
+    apu::ConnectOutput out{};
+    apu::Connection* c = connect_kind(apu::kDecodeConvertOpus, 256, 0, &out);
+    REQUIRE(c != nullptr);
+    u8* const base = static_cast<u8*>(out.memory);
+    apu::Activate start = activate_of(1, 1, 1.0f);
+    CHECK(run(c, &start.id).error == 0);
+    base[0] = 96;
+    base[1] = 0;
+    apu::Process command{};
+    command.id = id_of(apu::kProcess, 1, 2);
+    command.target_pitch = 1.0f;
+    command.frame_count = 0xFFFFFFFFu;
+    command.input_length = 2;
+    command.input = base;
+    command.output_length = 256 * 4;
+    command.output = base + 0x10000;
+    // 960 frames decoded: 256 given, 703 kept (one frame held for the next).
+    const apu::ApuResult first = run(c, &command.id);
+    CHECK(first.error == 0 && first.frames == 256);
+    CHECK((first.state & apu::kMoreOutputAvailable) != 0);
+    const u32 kept1 = static_cast<u32>(first.state_data & 0xffff);
+    CHECK(kept1 == 703);
+    // Draining with no input (null or not) succeeds and decodes nothing.
+    command.input = nullptr;
+    command.input_length = 0;
+    const apu::ApuResult second = run(c, &command.id);
+    CHECK(second.error == 0 && second.frames == 256 && (second.state_data & 0xffff) == kept1 - 256);
+    command.input = base;
+    const apu::ApuResult third = run(c, &command.id);
+    CHECK(third.error == 0 && third.frames == 256 && (third.state_data & 0xffff) == kept1 - 512);
+    // Flush gives the exact tail.
+    command.id.options = apu::kFlush;
+    command.input = nullptr;
+    const apu::ApuResult flushed = run(c, &command.id);
+    CHECK(flushed.error == 0 && flushed.frames == kept1 - 512 && (flushed.state_data & 0xffff) == 0);
+    // A length with a null input is still refused.
+    command.id.options = 0;
+    command.input_length = 4;
+    CHECK(run(c, &command.id).error == kInvalidArg);
+    CHECK(apu::XApuDisconnect(c) == 0);
+  }
+  CHECK(g_fakes_alive == 0);
+  // Without a decoder a decoding kind's packets fail; activation is taken.
+  apu::set_decoder({});
+  apu::ConnectOutput out{};
+  apu::Connection* c = connect_kind(apu::kDecodeConvertOpus, 256, 0, &out);
+  REQUIRE(c != nullptr);
+  u8* const base = static_cast<u8*>(out.memory);
+  apu::Activate start = activate_of(0, 1, 1.0f);
+  CHECK(run(c, &start.id).error == 0);
+  apu::Process command{};
+  command.id = id_of(apu::kProcess, 0, 2);
+  command.input_length = 2;
+  command.input = base;
+  command.output_length = 256 * 4;
+  command.output = base + 0x10000;
+  CHECK(run(c, &command.id).error == apu::kNotImpl);
+  CHECK(apu::XApuDisconnect(c) == 0);
+}
+
 // ---- settings
 
 namespace {
@@ -427,8 +731,6 @@ struct Asked {
   double scale = -1.0;
 };
 Asked g_asked;
-u32 g_output[2] = {0, 0};
-int g_output_calls = 0;
 
 void write_field(u8* block, usize at, u32 v) { std::memcpy(block + at, &v, 4); }
 u32 read_field(const u8* block, usize at) {
@@ -474,11 +776,6 @@ TEST(settings_file_and_environment_into_a_block) {
       .dlssfg_ask_generator = nullptr,
       .cardmem_ask_texture_drop = [](u32 levels) { g_asked.texture_drop = static_cast<int>(levels); },
   });
-  settings::on_output([](u32 w, u32 h) {
-    g_output[0] = w;
-    g_output[1] = h;
-    ++g_output_calls;
-  });
 
   // No file: written with its defaults; nothing of ours goes into a block.
   settings::load(path);
@@ -493,11 +790,8 @@ TEST(settings_file_and_environment_into_a_block) {
   block[0x638] = 1;
   const std::vector<u8> before = block;
   settings::applying(block.data());
-  // At 4K the UI plane goes off; the rest is the title's.
-  CHECK(block[0x638] == 0);
-  block[0x638] = 1;
+  // Nothing asked: the block is the title's, its UI plane too.
   CHECK(block == before);
-  CHECK(g_output_calls == 1 && g_output[0] == 3840 && g_output[1] == 2160);
 
   // The file's values and the environment's.
   {
@@ -523,12 +817,10 @@ TEST(settings_file_and_environment_into_a_block) {
   if (size.v0 != 3840) {
     CHECK(block[0x638] == 1 && read_field(block.data(), 0x63C) == 3840 && read_field(block.data(), 0x640) == 2160);
   }
-  // First call wins: the function was already called for the first load's run.
-  CHECK(g_output_calls == 2 && g_output[0] == size.v0);
   // A later apply of a block the title made puts ours in again.
   block = before;
   settings::applying(block.data());
-  CHECK(read_field(block.data(), frame_rate->target.at) == 48 && g_output_calls == 2);
+  CHECK(read_field(block.data(), frame_rate->target.at) == 48);
   // Nothing waits for the manager: asking touches nothing (no manager read).
   settings::asking(0);
 

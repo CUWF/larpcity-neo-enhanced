@@ -43,6 +43,9 @@ std::atomic<usize> g_replayed{0};
 // Detoured functions under way on this thread with the flag 0, and the
 // index byte the thread had before its first added run.
 thread_local u32 t_depth = 0;
+// The number of added slots the outermost begin took: every pass of that
+// call counts from it, whatever is added meanwhile.
+thread_local usize t_added_snapshot = 0;
 thread_local u8 t_index_was = 0;
 // The thread's two bytes are an added slot's now.
 thread_local bool t_faked = false;
@@ -187,6 +190,17 @@ std::optional<Displaced> displaced(std::span<const u8> code, uptr target) {
   return out;
 }
 
+usize snapshot_added_count() noexcept {
+  const usize count = g_added_count.load(std::memory_order_acquire);
+  t_added_snapshot = count;
+  return count;
+}
+
+std::optional<usize> replay_slot(u32 left) noexcept {
+  if (left > t_added_snapshot) return std::nullopt;
+  return t_added_snapshot - left;
+}
+
 }  // namespace detail
 
 detour::Res<> detour_found(uptr target, uptr end, uptr hook, std::atomic<uptr>& original) noexcept {
@@ -246,6 +260,7 @@ std::vector<std::pair<uptr, detour::Error>> replay_install(std::span<const Funct
   }
   DWORD old = 0;
   VirtualProtect(stubs, bytes, PAGE_EXECUTE_READ, &old);
+  FlushInstructionCache(GetCurrentProcess(), stubs, bytes);
   for (usize i = 0; i < functions.size(); ++i) {
     // A whole function of mapped code, by contract; the detour displaces
     // whole instructions with no branch among them and none into them,
@@ -272,16 +287,16 @@ extern "C" larp::u32 larp_replay_begin(const void* entry) {
   const larp::u32 depth = t_depth;
   t_depth = depth + 1;
   if (depth > 0) return 0;
-  return static_cast<larp::u32>(g_added_count.load(std::memory_order_relaxed));
+  return static_cast<larp::u32>(detail::snapshot_added_count());
 }
 
 // Before each added run (`left` of them still to make, this one counted):
 // the thread's bytes say it records for that slot.
 extern "C" void larp_replay_pass(const void*, larp::u32 left) {
   using namespace larp::replay;
-  const larp::usize count = g_added_count.load(std::memory_order_relaxed);
-  if (left > count) return;
-  const larp::usize slot = count - left;
+  const std::optional<larp::usize> taken = detail::replay_slot(left);
+  if (!taken) return;
+  const larp::usize slot = *taken;
   const larp::uptr title_block = block();
   // The title's TLS block of this thread, which a thread running title code
   // has, at the offsets of the title's two bytes.
@@ -315,6 +330,7 @@ extern "C" void larp_replay_end(const void* entry) {
   const larp::u32 dirty = static_cast<const Entry*>(entry)->dirty;
   if (dirty == 0) {
     t_depth = t_depth - 1;
+    if (t_depth == 0) t_added_snapshot = 0;
     return;
   }
   const larp::usize count = g_added_count.load(std::memory_order_acquire);

@@ -35,12 +35,19 @@ using CustomHeapFn = rs::HeapProperties* (*)(rs::HeapProperties*, ob::This, u32,
 using CreateHeap = ob::Hresult (*)(ob::This, const rs::HeapDesc*, const ob::Iid*, ob::This*);
 using CreateCommitted = ob::Hresult (*)(ob::This, const rs::HeapProperties*, u32, const rs::ResourceDesc*, u32,
                                         const void*, const ob::Iid*, ob::This*);
-using CreateCommitted3 = ob::Hresult (*)(ob::This, const rs::HeapProperties*, u32, const rs::ResourceDesc*, u32,
+using CreateCommitted3 = ob::Hresult (*)(ob::This, const rs::HeapProperties*, u32, const rs::ResourceDesc1*, u32,
                                          const void*, ob::This, u32, const u32*, const ob::Iid*, ob::This*);
 using CreatePlaced = ob::Hresult (*)(ob::This, ob::This, u64, const rs::ResourceDesc*, u32, const void*,
                                      const ob::Iid*, ob::This*);
-using CreateAtAddress = ob::Hresult (*)(ob::This, u64, const rs::ResourceDesc*, u32, const void*, const ob::Iid*,
+using CreateAtAddress = ob::Hresult (*)(ob::This, u64, const rs::ResourceDesc1*, u32, const void*, const ob::Iid*,
                                         ob::This*);
+// The newer description (D3D12_RESOURCE_DESC1) of a plain one, for the call
+// it is written in.
+struct D1 {
+  rs::ResourceDesc1 d;
+  explicit D1(const rs::ResourceDesc& plain) : d(rs::ResourceDesc1::from_desc(plain)) {}
+  operator const rs::ResourceDesc1*() const { return &d; }  // NOLINT(google-explicit-constructor)
+};
 using Footprints = void (*)(ob::This, const rs::ResourceDesc*, u32, u32, u64, rs::PlacedFootprint*, u32*, u64*, u64*);
 using Map = ob::Hresult (*)(ob::This, u32, const void*, u8**);
 using Unmap = void (*)(ob::This, u32, const void*);
@@ -174,7 +181,12 @@ TEST(gpu_resource_sizes_and_footprints) {
   CHECK(at<AllocationInfoFn>(dev, 25)(&info, dev, 0, 2, two) == &info);
   const u64 target = rs::footprint(two[1])->size;
   CHECK(info == rs::AllocationInfo(65536 + target, 65536));
-  rs::ResourceDesc1 newer[3] = {{two[1], {}}, {two[0], {}}, {tex2d(16, 16, 66, 1), {}}};
+  rs::ResourceDesc1 newer[3] = {rs::ResourceDesc1::from_desc(two[1]), rs::ResourceDesc1::from_desc(two[0]),
+                                rs::ResourceDesc1::from_desc(tex2d(16, 16, 66, 1))};
+  // The mip region is not part of the size.
+  newer[0].mip_region[0] = 4;
+  newer[0].mip_region[1] = 4;
+  newer[0].mip_region[2] = 1;
   rs::AllocationInfo1 each[3] = {};
   at<AllocationInfo2Fn>(dev, 108)(&info, dev, 0, 2, newer, each);
   CHECK(info == rs::AllocationInfo(target + 65536, 65536));
@@ -425,11 +437,11 @@ TEST(gpu_resource_committed_and_the_title_allocator) {
         ob::kInvalidArg);
   CHECK(at<CreateCommitted>(dev, 27)(dev, &kDefault, 0, &t, 0, nullptr, &rs::kResourceIids[0], nullptr) == ob::kFalse);
   const u32 casts[2] = {29, 91};
-  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, &t, br::kLayoutShaderResource, nullptr, nullptr, 2, casts,
+  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, D1(t), br::kLayoutShaderResource, nullptr, nullptr, 2, casts,
                                        &rs::kResourceIids[0], &d) == ob::kOk);
   CHECK(g_seen.title_lists == 1 && rs::creation(d) == rs::Creation::Committed);
   CHECK(drop(d) == 0);
-  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, &t, 0, nullptr, nullptr, 0, casts, &rs::kResourceIids[0],
+  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, D1(t), 0, nullptr, nullptr, 0, casts, &rs::kResourceIids[0],
                                        &d) == ob::kOk);
   CHECK(g_seen.title_lists == 1);
   CHECK(drop(d) == 0);
@@ -492,7 +504,7 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   // The title's object at an address of its own: a view of that memory.
   const auto t = tex2d(64, 64, 28, 1);
   ob::This object = nullptr;
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, &t, 0, nullptr, &rs::kResourceIids[0], &object) == ob::kOk);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, here, D1(t), 0, nullptr, &rs::kResourceIids[0], &object) == ob::kOk);
   REQUIRE(object != nullptr);
   CHECK(address_of(object) == here && rs::creation(object) == rs::Creation::Address && rs::addressed(object));
   CHECK(rs::evented(object) && rs::object_at(here) == rs::ObjectAt::Created);
@@ -501,14 +513,13 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   u32 flags = 9;
   at<HeapPropertiesFn>(object, 14)(object, &p, &flags);
   CHECK(p == kDefault && flags == 0);
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, 0, &t, 0, nullptr, &rs::kResourceIids[0], &object) == ob::kInvalidArg);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, 0, D1(t), 0, nullptr, &rs::kResourceIids[0], &object) == ob::kInvalidArg);
   CHECK(at<CreateAtAddress>(dev, 133)(dev, here, nullptr, 0, nullptr, &rs::kResourceIids[0], &object) ==
         ob::kInvalidArg);
 
   // A view placed in that memory has a texture of ours, one per description whatever the filler words,
   // kept for the run; it lies within the object, so it takes its contents from the object's events.
   const u64 placed_before = rs::placed_textures();
-  const u64 twins_before = rs::placed_filler_twins();
   rs::Words w = words(tex2d(32, 32, 28, 1));
   const ob::This view = rs::texture_at(here, w);
   REQUIRE(view != nullptr);
@@ -516,10 +527,9 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   CHECK(!rs::addressed(view) && rs::evented(view) && address_of(view) == here);
   CHECK(g_seen.created.back() == std::pair(view, rs::Creation::PlacedView));
   w[1] = 0x1111;
-  CHECK(rs::texture_at(here, w) == view && rs::placed_filler_twins() == twins_before);
+  CHECK(rs::texture_at(here, w) == view);
   w[13] = 0x2222;
-  CHECK(rs::texture_at(here, w) == view && rs::placed_filler_twins() == twins_before + 1);
-  CHECK(rs::texture_at(here, w) == view && rs::placed_filler_twins() == twins_before + 1);
+  CHECK(rs::texture_at(here, w) == view);
   CHECK(rs::placed_textures() == placed_before + 1);
   CHECK(rs::texture_at(here, words(buffer(64))) == nullptr);
   // One larger than the object is not covered by its events.
@@ -541,7 +551,7 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   const u64 there = reinterpret_cast<u64>(title_memory(2));
   const auto written = tex2d(32, 32, 41, 1, 4);  // R32_FLOAT, unordered access
   ob::This target = nullptr;
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, there, &written, 0, nullptr, &rs::kResourceIids[0], &target) == ob::kOk);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, there, D1(written), 0, nullptr, &rs::kResourceIids[0], &target) == ob::kOk);
   REQUIRE(target != nullptr);
   CHECK(rs::object_at(there) == rs::ObjectAt::HostWritten && !rs::evented(target) && rs::textures_at(there).empty());
   const rs::Words read = words(tex2d(32, 32, 67, 1));  // R9G9B9E5
@@ -568,7 +578,7 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   // A buffer at an address is the shadow's like any other.
   const auto b = buffer(256);
   ob::This buf = nullptr;
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, there, &b, 0, nullptr, &rs::kResourceIids[0], &buf) == ob::kOk);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, there, D1(b), 0, nullptr, &rs::kResourceIids[0], &buf) == ob::kOk);
   CHECK(g_seen.registered.back() == std::pair(reinterpret_cast<usize>(buf), there) && !rs::object_at(there));
   CHECK(rs::buffer_bytes(buf) == std::pair(reinterpret_cast<u8*>(there), u64{256}));
   CHECK(drop(buf) == 0);
@@ -576,11 +586,11 @@ TEST(gpu_resource_at_addresses_and_placed_views) {
   // At a handle (`mips`): a mip handle is success with no object; a refusal is out of memory.
   const u64 handle = rs::kHandleBit | 0x1234;
   ob::This none = dev;
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, &t, 0, nullptr, &rs::kResourceIids[0], &none) == ob::kOk);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, D1(t), 0, nullptr, &rs::kResourceIids[0], &none) == ob::kOk);
   CHECK(none == nullptr);
   hooks.mips_object_asked = [](u64, const rs::Words&, u32) { return rs::AtHandle{rs::AtHandle::Refused}; };
   rs::set_resource_hooks(hooks);
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, &t, 0, nullptr, &rs::kResourceIids[0], &none) ==
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, D1(t), 0, nullptr, &rs::kResourceIids[0], &none) ==
         ob::kOutOfMemory);
   rs::set_resource_hooks({});
 }
@@ -776,7 +786,7 @@ TEST(gpu_resource_host_copies_through_host_d3d12) {
   const u64 twins = rs::g_twins[0].load();
   const u64 both = rs::g_depth_unordered[0].load();
   const auto written = tex2d(128, 64, 40, 2, 2 | 4);
-  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, &written, br::kLayoutUnorderedAccess, nullptr, nullptr, 0,
+  CHECK(at<CreateCommitted3>(dev, 127)(dev, &kDefault, 0, D1(written), br::kLayoutUnorderedAccess, nullptr, nullptr, 0,
                                        nullptr, &rs::kResourceIids[0], &d) == ob::kOk);
   rs::Made side = rs::host_side(d);
   REQUIRE(side && side.twin != nullptr);
@@ -856,7 +866,7 @@ TEST(gpu_resource_host_copies_through_host_d3d12) {
   rs::set_resource_hooks(hooks);
   const u64 handle = rs::kHandleBit | 0x77;
   const u64 bytes_before = rs::g_host_textures[1].load();
-  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, &t, 0, nullptr, &rs::kResourceIids[0], &d) == ob::kOk);
+  CHECK(at<CreateAtAddress>(dev, 133)(dev, handle, D1(t), 0, nullptr, &rs::kResourceIids[0], &d) == ob::kOk);
   REQUIRE(d != nullptr);
   CHECK(rs::host_resource(d) == g_handle_texture && rs::host_copy(d)->rest() == 0x80u && rs::host_copy(d)->bytes() == 0);
   CHECK(rs::g_host_textures[1].load() == bytes_before && rs::host_wrote(d) && !rs::texture_memory(d));
@@ -875,4 +885,182 @@ TEST(gpu_resource_host_copies_through_host_d3d12) {
   CHECK(g_device->Release() == held_at_start - 2);  // nothing this test made of the host's is left alive
   g_device = nullptr;
   g_device10 = nullptr;
+}
+
+// resource.rs's texture_at_cache_tests.
+TEST(gpu_resource_texture_at_cache_switch_and_bounds) {
+  using rs::detail::parse_texture_at_cache;
+  CHECK(!parse_texture_at_cache(std::nullopt));
+  for (const char* off : {"", "0", "off", "FALSE", " no ", "invalid"}) CHECK(!parse_texture_at_cache(off));
+  for (const char* on : {"1", "on", "TRUE", " yes "}) CHECK(parse_texture_at_cache(on));
+
+  // Entries are by key (the filler words left out); what is not found is
+  // not kept; a full cache starts over.
+  rs::detail::TextureAtCache cache(2);
+  static ob::Object a_object(nullptr), b_object(nullptr), c_object(nullptr), bad_object(nullptr);
+  rs::Words raw_a{};
+  raw_a[0] = 3;
+  raw_a[1] = 0xDEAD'BEEF;
+  raw_a[13] = 0xCAFE'BABE;
+  rs::Words raw_a_other_filler = raw_a;
+  raw_a_other_filler[1] = 0x1111'2222;
+  raw_a_other_filler[13] = 0x3333'4444;
+  const rs::Words key_a = rs::placed_desc_key(raw_a);
+  CHECK(key_a == rs::placed_desc_key(raw_a_other_filler));
+  rs::Words key_b = key_a, key_c = key_a;
+  key_b[2] = 1024;
+  key_c[2] = 2048;
+  u32 misses = 0;
+  const auto finds = [&](ob::This found) {
+    return [&misses, found](u64, const rs::Words&) {
+      ++misses;
+      return found;
+    };
+  };
+  CHECK(cache.get_or_insert_with(0x1000, key_a, finds(&a_object)) == &a_object && misses == 1);
+  CHECK(cache.get_or_insert_with(0x1000, rs::placed_desc_key(raw_a_other_filler), finds(&bad_object)) == &a_object);
+  CHECK(misses == 1);
+  CHECK(cache.get_or_insert_with(0x2000, key_a, finds(nullptr)) == nullptr);
+  CHECK(cache.get_or_insert_with(0x2000, key_a, finds(nullptr)) == nullptr);
+  CHECK(misses == 3);
+  CHECK(cache.get_or_insert_with(0x1000, key_b, finds(&b_object)) == &b_object && cache.size() == 2);
+  CHECK(cache.get_or_insert_with(0x1000, key_c, finds(&c_object)) == &c_object && cache.size() == 1);
+  CHECK(misses == 5);
+}
+
+// resource.rs's resource_desc1_tests: the newer description is the host's 64
+// bytes, read wherever the title has it, its padding never part of a key.
+TEST(gpu_resource_desc1_layout_strides_and_unaligned_reads) {
+  rs::set_resource_hooks({});
+  static_assert(sizeof(rs::ResourceDesc) == 56 && sizeof(rs::ResourceDesc1) == 64);
+  rs::ResourceDesc1 descs[3] = {rs::ResourceDesc1::from_desc(buffer(256)),
+                                rs::ResourceDesc1::from_desc(tex2d(512, 256, 28, 1)),
+                                rs::ResourceDesc1::from_desc(buffer(192 * 1024))};
+  const u32 regions[3][3] = {{1, 2, 3}, {4, 4, 1}, {8, 8, 1}};
+  for (usize i = 0; i < 3; ++i) std::memcpy(descs[i].mip_region, regions[i], sizeof regions[i]);
+  const rs::ResourceDesc plain[3] = {descs[0].as_desc(), descs[1].as_desc(), descs[2].as_desc()};
+  rs::AllocationInfo expected{};
+  rs::allocation_info(&expected, nullptr, 0, 3, plain);
+  rs::AllocationInfo total{};
+  rs::AllocationInfo1 each[3] = {};
+  rs::allocation_info2(&total, nullptr, 0, 3, descs, each);
+  constexpr u64 kKib64 = 65536;
+  CHECK(each[0] == rs::AllocationInfo1(0, kKib64, kKib64));
+  CHECK(each[1].size >= 512 * 256 * 4 && each[1].offset == kKib64);
+  CHECK(each[2].offset == (each[1].offset + each[1].size + kKib64 - 1) / kKib64 * kKib64);
+  CHECK(each[2].size == 192 * 1024 && each[2].alignment == kKib64);
+  CHECK(total == expected && total.size == each[2].offset + each[2].size);
+
+  // The same descriptions 4 bytes off an 8-byte boundary.
+  alignas(8) u8 unaligned[4 + 3 * 64] = {};
+  std::memcpy(unaligned + 4, descs, sizeof descs);
+  const auto* const off = reinterpret_cast<const rs::ResourceDesc1*>(unaligned + 4);
+  rs::AllocationInfo off_total{};
+  rs::AllocationInfo1 off_each[3] = {};
+  rs::allocation_info2(&off_total, nullptr, 0, 3, off, off_each);
+  CHECK(off_total == total);
+  for (usize i = 0; i < 3; ++i) CHECK(off_each[i] == each[i]);
+
+  // The words of a description: its padding and its mip region left out.
+  u32 raw[16];
+  std::memset(raw, 0xa5, sizeof raw);  // what the title's stack held
+  raw[0] = 3;                          // a 2D texture
+  raw[2] = 0x1'0000;
+  raw[3] = 0;
+  raw[4] = 512;
+  raw[5] = 0;
+  raw[6] = 256;
+  raw[7] = 1 | (4 << 16);  // one slice, 4 mips
+  raw[8] = 28;
+  raw[9] = 1;
+  raw[10] = 0;
+  raw[11] = 0;
+  raw[12] = 0x4;  // unordered access
+  raw[13] = 0xCAFE'BABE;
+  raw[14] = 0xBAAD'F00D;
+  raw[15] = 0x1234'5678;
+  const rs::Words w = rs::detail::desc1_words(reinterpret_cast<const rs::ResourceDesc1*>(raw));
+  CHECK(w[0] == 3 && w[1] == 0 && w[2] == 0x1'0000 && w[4] == 512 && w[6] == 256 && w[7] == (1 | (4 << 16)));
+  CHECK(w[8] == 28 && w[9] == 1 && w[12] == 0x4 && w[13] == 0);
+  CHECK(rs::placed_desc_key(w) == w);
+
+  // The creations read one that is not aligned.
+  rs::ResourceDesc1 one = rs::ResourceDesc1::from_desc(buffer(4096));
+  one.mip_region[0] = 4;
+  one.mip_region[1] = 8;
+  one.mip_region[2] = 1;
+  alignas(8) u8 one_bytes[4 + 64] = {};
+  std::memcpy(one_bytes + 4, &one, sizeof one);
+  const auto* const one_off = reinterpret_cast<const rs::ResourceDesc1*>(one_bytes + 4);
+  const u32 casts[2] = {28, 29};
+  ob::This out = nullptr;
+  CHECK(rs::create_committed3(nullptr, &kDefault, 0, nullptr, 0, nullptr, nullptr, 0, nullptr, &rs::kResourceIids[0],
+                              &out) == ob::kInvalidArg);
+  CHECK(rs::create_committed3(nullptr, &kDefault, 0, one_off, 0, nullptr, nullptr, 2, casts, &rs::kResourceIids[0],
+                              &out) == ob::kOk);
+  REQUIRE(out != nullptr);
+  rs::ResourceDesc got{};
+  at<GetDesc>(out, 10)(out, &got);
+  CHECK(got.dimension == fm::kBuffer && got.width == 4096);
+  CHECK(drop(out) == 0);
+
+  u8* const here = title_memory(3);
+  ob::This placed = nullptr;
+  CHECK(rs::create_at_address(nullptr, reinterpret_cast<u64>(here), nullptr, 0, nullptr, &rs::kResourceIids[0],
+                              &placed) == ob::kInvalidArg);
+  CHECK(rs::create_at_address(nullptr, 0, one_off, 0, nullptr, &rs::kResourceIids[0], &placed) == ob::kInvalidArg);
+  CHECK(rs::create_at_address(nullptr, reinterpret_cast<u64>(here), one_off, 0, nullptr, &rs::kResourceIids[0],
+                              &placed) == ob::kOk);
+  REQUIRE(placed != nullptr);
+  at<GetDesc>(placed, 10)(placed, &got);
+  CHECK(got.dimension == fm::kBuffer && got.width == 4096 && address_of(placed) == reinterpret_cast<u64>(here));
+  CHECK(drop(placed) == 0);
+}
+
+// resource.rs's desc1_entry_points_reject_sampler_feedback_formats.
+TEST(gpu_resource_desc1_sampler_feedback_is_refused) {
+  rs::set_resource_hooks({});
+  constexpr u64 kKib64 = 65536, kMax = ~u64{0};
+  u8* const here = title_memory(3);
+  static ob::Object sentinel(nullptr);
+  for (const u32 format : {189u, 190u}) {  // DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE, _MIP_REGION_USED_OPAQUE
+    rs::ResourceDesc1 feedback = rs::ResourceDesc1::from_desc(tex2d(512, 256, format, 4, 0x4));
+    feedback.mip_region[0] = 4;
+    feedback.mip_region[1] = 4;
+    feedback.mip_region[2] = 1;
+    const rs::ResourceDesc1 descs[3] = {rs::ResourceDesc1::from_desc(buffer(256)), feedback,
+                                        rs::ResourceDesc1::from_desc(tex2d(512, 256, 28, 1))};
+    alignas(8) u8 unaligned[4 + 3 * 64] = {};
+    std::memcpy(unaligned + 4, descs, sizeof descs);
+    const auto* const all = reinterpret_cast<const rs::ResourceDesc1*>(unaligned + 4);
+    const rs::ResourceDesc1* const one = all + 1;
+    CHECK(!descs[0].is_sampler_feedback() && descs[1].is_sampler_feedback());
+
+    rs::AllocationInfo total{123, 456};
+    rs::AllocationInfo1 single{1, 2, 3};
+    rs::allocation_info2(&total, nullptr, 0, 1, one, &single);
+    CHECK(total == rs::AllocationInfo(kMax, 0) && single == rs::AllocationInfo1(kMax, 0, kMax));
+    total = {123, 456};
+    rs::AllocationInfo1 each[3] = {{11, 22, 33}, {11, 22, 33}, {11, 22, 33}};
+    rs::allocation_info2(&total, nullptr, 0, 3, all, each);
+    CHECK(total == rs::AllocationInfo(kMax, 0));
+    CHECK(each[0] == rs::AllocationInfo1(0, kKib64, kKib64) && each[1] == rs::AllocationInfo1(kMax, 0, kMax));
+    CHECK(each[2] == rs::AllocationInfo1(11, 22, 33));  // nothing after the one refused is placed
+
+    const u32 casts[1] = {28};
+    ob::This out = &sentinel;
+    CHECK(rs::create_committed3(nullptr, &kDefault, 0, one, 0, nullptr, nullptr, 1, casts, &rs::kResourceIids[0],
+                                &out) == ob::kNotImpl);
+    CHECK(out == nullptr);
+    CHECK(rs::create_committed3(nullptr, &kDefault, 0, one, 0, nullptr, nullptr, 0, nullptr, &rs::kResourceIids[0],
+                                nullptr) == ob::kNotImpl);
+    out = &sentinel;
+    CHECK(rs::create_at_address(nullptr, reinterpret_cast<u64>(here), one, 0, nullptr, &rs::kResourceIids[0], &out) ==
+          ob::kNotImpl);
+    CHECK(out == nullptr);
+    // Refused before the address is looked at.
+    out = &sentinel;
+    CHECK(rs::create_at_address(nullptr, 0, one, 0, nullptr, &rs::kResourceIids[0], &out) == ob::kNotImpl);
+    CHECK(out == nullptr);
+  }
 }

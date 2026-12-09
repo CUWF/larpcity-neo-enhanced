@@ -76,8 +76,8 @@ ds::HostSide stand_in() {
   };
   s.release = [](const ds::host::HostHeap*, u32 first, u32 n) { g_calls.push_back({Call::Release, first, n}); };
   s.buffer_slot_freed = [](const ds::host::HostHeap*, u32 index) { g_calls.push_back({Call::Freed, index}); };
-  s.apart = [](const ds::host::HostHeap*, void (*f)(void*), void* context) {
-    g_calls.push_back({Call::Apart});
+  s.apart = [](const ds::host::HostHeap*, u32 index, void (*f)(void*), void* context) {
+    g_calls.push_back({Call::Apart, index});
     f(context);
   };
   return s;
@@ -354,7 +354,6 @@ std::array<u32, 16> placed_view(u64 address, u32 dimension) {
   d[6] = 4;
   d[10] = static_cast<u32>(address);
   d[11] = static_cast<u32>(address >> 32);
-  d[13] = 7;
   return d;
 }
 
@@ -578,11 +577,30 @@ TEST(gpu_descriptor_placed_views_and_texture_events) {
   const auto distant = placed_view(u64{1} << 41, 1);
   placed_uav(dev, &buffer_of, &distant, slot(3));
   CK(ds::entry_at(slot(3)).has_value() && ds::view(slot(3)) == ds::View(ds::Placed{true, buffer_of, distant}));
-  const std::vector<Call> mirrored = {{Call::Mirror, 0, slot(0), ds::host::By::Write},
-                                      {Call::Mirror, 1, slot(1), ds::host::By::Write},
-                                      {Call::Mirror, 2, slot(2), ds::host::By::Write},
-                                      {Call::Mirror, 3, slot(3), ds::host::By::Write}};
+  // The title's create always makes the slot of a heap whose host heap is
+  // there: with the padding normalized a view placed where one of the same
+  // shape was has the record that one had.
+  const std::vector<Call> mirrored = {{Call::Remake, 0, slot(0), ds::host::By::Write},
+                                      {Call::Remake, 1, slot(1), ds::host::By::Write},
+                                      {Call::Remake, 2, slot(2), ds::host::By::Write},
+                                      {Call::Remake, 3, slot(3), ds::host::By::Write}};
   CK(g_calls == mirrored);
+  // What the title leaves as its stack held it names no other view: the
+  // resource description's words 1 and 13, the view's padding and console words.
+  {
+    auto filler_of = buffer_of;
+    filler_of[1] = 0xDEAD'BEEF;
+    filler_of[13] = 0xBAAD'F00D;
+    auto dirty = buffer_view;
+    dirty[3] = 0xCAFE'BABE;
+    dirty[9] = 0x1234'5678;
+    dirty[12] = dirty[15] = 0xAAAA'BBBB;
+    placed_srv(dev, &filler_of, &dirty, slot(6));
+    const auto w6 = slot_words(slot(6));
+    CK(w6[1] == w[1] && w6[2] == w[2] && ds::view(slot(6)) == ds::view(slot(0)));
+    g_calls.pop_back();
+    g_events.resize(g_events.size() - 2);
+  }
   // (Only shader views are asked of the texture registry.)
   const std::vector<Event> left = {{Event::Takes}, {Event::Left}, {Event::Takes},
                                    {Event::Left},  {Event::Takes}, {Event::Left}};
@@ -602,7 +620,7 @@ TEST(gpu_descriptor_placed_views_and_texture_events) {
                                     {Event::Written, slot(4)}, {Event::Takes}, {Event::PlacedEvent}};
   CK(g_events == taken && ds::view(slot(4)) == ds::View(ds::Placed{false, texture_of, texture_view}));
   CK(!ds::is_buffer(*ds::view(slot(4))) && ds::is_buffer(ds::Placed{true, texture_of, texture_view}));
-  const std::vector<Call> apart = {{Call::Apart}};
+  const std::vector<Call> apart = {{Call::Apart, 4}};
   CK(g_calls == apart);
   g_takes = false;
 
@@ -753,4 +771,65 @@ TEST(gpu_descriptor_slots_waiting_for_a_texture) {
   gpu::list::set_list_hooks(list_before);
   ds::set_host_side({});
   CK(drop_ref(h) == 0);
+}
+
+// Views without a resource that are table entries (a placed view past 40
+// bits of address, or with the shapes full) are kept only up to a cap, the
+// oldest freed first; and a title heap's drop tells the caches keyed by its
+// host heap.
+TEST(gpu_descriptor_ownerless_entries_are_capped_and_a_dropped_heap_forgotten) {
+  ds::detail::reset();
+  const auto distant = [](u32 n) {
+    return ds::View(ds::Placed{true, placed_resource(1, 0x4000), placed_view((u64{1} << 41) + n * 0x100, 1)});
+  };
+  // Three kept at most: the fourth frees the first, whose record then names no view.
+  std::array<ds::Words, 5> words;
+  for (u32 n = 0; n < 3; ++n) words[n] = ds::detail::entry_kept(distant(n), 3);
+  CK(ds::view_at(words[0][0], words[0][1]) == distant(0) && ds::view_at(words[2][0], words[2][1]) == distant(2));
+  // The same view again is the same entry, and no new one.
+  CK(ds::detail::entry_kept(distant(1), 3) == words[1]);
+  CK(ds::view_at(words[0][0], words[0][1]) == distant(0));
+  words[3] = ds::detail::entry_kept(distant(3), 3);
+  CK(!ds::view_at(words[0][0], words[0][1]) && ds::view_at(words[1][0], words[1][1]) == distant(1));
+  CK(ds::view_at(words[3][0], words[3][1]) == distant(3));
+  // The freed entry is used again, under another generation.
+  words[4] = ds::detail::entry_kept(distant(4), 3);
+  CK(words[4][0] == words[0][0] && words[4][1] != words[0][1]);
+  CK(!ds::view_at(words[1][0], words[1][1]) && ds::view_at(words[4][0], words[4][1]) == distant(4));
+  // No cap (0): all are kept. A view of a resource object is never one of them.
+  for (u32 n = 10; n < 20; ++n) (void)ds::detail::entry_kept(distant(n), 0);
+  CK(ds::view_at(words[2][0], words[2][1]) == distant(2));
+  const ds::View owned = ds::Shader{0x1000, std::nullopt};
+  const ds::Words kept = ds::detail::entry_kept(owned, 1);
+  CK(ds::view_at(kept[0], kept[1]) == owned);
+  (void)ds::detail::entry_kept(distant(30), 1);
+  CK(ds::view_at(kept[0], kept[1]) == owned && !ds::view_at(words[2][0], words[2][1]));
+  ds::forget(0x1000);
+  ds::detail::reset();
+
+  // The drop of a heap with a host heap tells draw's and memory's caches, before the host heap goes.
+  g_calls.clear();
+  g_make_none = g_keeps = false;
+  ds::set_host_side(stand_in());
+  static std::vector<int> forgot;
+  forgot.clear();
+  ds::DescriptorHooks hooks;
+  hooks.draw_forget_heap = [](const ds::host::HostHeap* heap) {
+    forgot.push_back(heap == fake_host() && g_calls.size() == 1 ? 1 : -1);
+  };
+  hooks.memory_forget_heap = [](const ds::host::HostHeap* heap) {
+    forgot.push_back(heap == fake_host() && g_calls.size() == 1 ? 2 : -2);
+  };
+  ds::set_descriptor_hooks(hooks);
+  const ob::This with_host = make_heap(ds::kViews, 4, ds::kShaderVisible);
+  const ob::This without = make_heap(ds::kViews, 4, ds::kShaderVisible);
+  RQ(with_host != nullptr && without != nullptr);
+  CK(ds::host_heap(ds::heap_of(with_host)) == fake_host());
+  CK(drop_ref(without) == 0 && forgot.empty());
+  CK(drop_ref(with_host) == 0);
+  CK(forgot == std::vector<int>{1, 2});
+  const std::vector<Call> calls = {{Call::Make, 4, 0}, {Call::Drop}};
+  CK(g_calls == calls);
+  ds::set_descriptor_hooks({});
+  ds::set_host_side({});
 }

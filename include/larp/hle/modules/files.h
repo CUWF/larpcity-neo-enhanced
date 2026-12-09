@@ -41,6 +41,12 @@ namespace detail {
 // A narrow path (ANSI code page, as the host decodes it) on a virtual drive,
 // as a wide host path.
 [[nodiscard]] std::optional<std::wstring> narrow_host_path(const char* path);
+// `tail` (what follows `X:` in the title's path) against the host `root` of
+// its drive. `is_verbatim`: the title's path had the `\\?\` prefix; then, and
+// from the long-path length on (the separator put in counted), the result
+// has that form, with `/`, `.` and `..` resolved here (`..` stops at the
+// root).
+[[nodiscard]] std::wstring rewrite_with_root(std::wstring_view root, bool is_verbatim, std::wstring_view tail);
 }  // namespace detail
 
 // kernel32 and its file API sets.

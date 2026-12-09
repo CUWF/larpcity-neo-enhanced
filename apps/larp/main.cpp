@@ -18,6 +18,7 @@
 #include "larp/core/config.h"
 #include "larp/core/log.h"
 #include "run.h"
+#include "start.h"
 
 namespace {
 
@@ -69,13 +70,11 @@ int show_config() {
     std::fprintf(stderr, "Error: reading the configuration: %s\n", std::string(errc_text(cfg.error().code)).c_str());
     return 1;
   }
-  std::string game = "(not set)";
-  if (cfg->game_dir) {
-    std::error_code ec;
-    game = utf8(*cfg->game_dir);
-    if (!std::filesystem::exists(*cfg->game_dir, ec)) game += "  (does not exist)";
-  }
+  const std::string game = app::start::describe_game_dir(cfg->game_dir);
+  // The Rust's larp_core::i18n is not ported: this build's texts are English
+  // whatever `--lang` or the system asks for.
   std::printf("build       : %s, %s\n", app::edition::build().c_str(), std::string(app::edition::kWhat).c_str());
+  std::printf("language    : en (English)\n");
   std::printf("game_dir    : %s\n", game.c_str());
   std::printf("cache_dir   : %s\n", utf8(cfg->cache_dir).c_str());
   std::printf("data_dir    : %s\n", utf8(cfg->data_dir).c_str());
@@ -107,6 +106,8 @@ int wmain(int argc, wchar_t** argv) {
     log_shutdown();
     return 2;
   }
+  if (cli->lang && *cli->lang != "en" && *cli->lang != "auto")
+    LARP_LOG(Warn, "larp", "--lang: this build has the English texts only", log_arg("lang", std::string_view(*cli->lang)));
   int code = 0;
   switch (cli->command) {
     case app::Command::Help:
@@ -124,12 +125,24 @@ int wmain(int argc, wchar_t** argv) {
     case app::Command::Config:
       code = show_config();
       break;
-    case app::Command::Run:
+    case app::Command::Run: {
+      // The Rust reads the driver's shader heap here (nvprofile.rs), gives
+      // the process its mod alias (host_name.rs), and after the menu's
+      // choices checks the machine (advisor.rs) and loads mods (mods.rs);
+      // none of the four is in the C++ build.
+      app::RunArgs run = cli->run;
       // The first lines of a play.log: which build, and which edition.
       std::printf("larp build %s\n%s\n", app::edition::build().c_str(), std::string(app::edition::kNote).c_str());
       std::fflush(stdout);
-      code = app::run(cli->run);
+      // The start options chosen in the settings menu, where the environment
+      // and the command line leave them.
+      const auto [stream, card] = app::start::menu_choices(
+          Path(std::u8string(run.exe.begin(), run.exe.end())), run.stream_budget, run.card_budget);
+      run.stream_budget = stream;
+      run.card_budget = card;
+      code = app::run(run);
       break;
+    }
   }
   std::fflush(stdout);
   log_shutdown();

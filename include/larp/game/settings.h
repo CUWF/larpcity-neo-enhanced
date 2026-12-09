@@ -57,6 +57,9 @@ struct Target {
     UpscalerScale,
     /// The driver's low latency mode: 0 off, 1 on, 2 on with boost.
     Reflex,
+    /// AMD Radeon Anti-Lag 2: 0 off, 1 on. An option of the AMD flavor (core/flavor.h; settings.rs of the
+    /// AMD line), in no table of the NVIDIA flavor.
+    AntiLag2,
     /// What answers the title's upscaler: 0 the title's own, 1 DLSS, 2 FSR.
     Upscaler,
     /// The upscaled picture's sharpening: 0 off to 1.
@@ -114,6 +117,7 @@ struct Target {
   }
   static constexpr Target upscaler_scale() noexcept { return unit(Tag::UpscalerScale); }
   static constexpr Target reflex() noexcept { return unit(Tag::Reflex); }
+  static constexpr Target antilag2() noexcept { return unit(Tag::AntiLag2); }
   static constexpr Target upscaler() noexcept { return unit(Tag::Upscaler); }
   static constexpr Target sharpening() noexcept { return unit(Tag::Sharpening); }
   static constexpr Target frame_generation() noexcept { return unit(Tag::FrameGeneration); }
@@ -140,6 +144,7 @@ struct Target {
       case Tag::HudPlacement: return std::string_view("centered");
       case Tag::HudScale: return std::string_view("100%");
       case Tag::Reflex: return std::string_view("on");
+      case Tag::AntiLag2: return std::string_view("off");
       case Tag::FrameGeneration: return std::string_view("off");
       case Tag::FrameGenerator: return std::string_view("DLSS where the card has it, else FSR");
       case Tag::TextureDetail: return std::string_view("full");

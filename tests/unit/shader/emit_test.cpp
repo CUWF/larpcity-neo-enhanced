@@ -168,3 +168,29 @@ TEST(emit_container_empty) {
   e.cols = 3;
   CHECK(ct::mesh_output_bytes(std::array{e}, {}, 33, 0) == 4 * 3 * 64);
 }
+
+// Module::existing_dx_op (bitcode.rs at 06c7b857): a `dx.op.` function already
+// declared with exactly that signature, and nothing made when there is none.
+TEST(emit_bitcode_existing_dx_op) {
+  bc::Module m;
+  const bc::Ty i32t = m.int_ty(32);
+  const bc::Ty f32t = m.float_ty();
+  const bc::V one = m.i32_const(1);
+  const bc::V half = m.f32_const(0x3f00'0000);
+  const bc::V args[] = {one, half};
+  CHECK(!m.existing_dx_op("thing", f32t, i32t, args));
+  const bc::V made = m.function("dx.op.thing", m.func_ty(f32t, {i32t, i32t, f32t}), bc::Attr::ReadNone, false);
+  CHECK(m.existing_dx_op("thing", f32t, i32t, args) == std::optional<bc::V>(made));
+  // Another return type, opcode type, argument count or argument type: none.
+  CHECK(!m.existing_dx_op("thing", i32t, i32t, args));
+  CHECK(!m.existing_dx_op("thing", f32t, f32t, args));
+  CHECK(!m.existing_dx_op("thing", f32t, i32t, std::span<const bc::V>(args, 1)));
+  const bc::V swapped[] = {half, one};
+  CHECK(!m.existing_dx_op("thing", f32t, i32t, swapped));
+  CHECK(!m.existing_dx_op("other", f32t, i32t, args));
+  // A name past the Rust's 64-byte buffer goes the same way.
+  const std::string name(80, 'n');
+  CHECK(!m.existing_dx_op(name, f32t, i32t, args));
+  const bc::V far = m.function("dx.op." + name, m.func_ty(f32t, {i32t, i32t, f32t}), std::nullopt, false);
+  CHECK(m.existing_dx_op(name, f32t, i32t, args) == std::optional<bc::V>(far));
+}

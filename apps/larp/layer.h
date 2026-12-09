@@ -19,6 +19,9 @@
 #if defined(LARP_RUST_GPU)
 #include "larp/ffi/gpu_rust.h"
 #include "larp/ffi/gpu_rust_hooks.h"
+#if defined(LARP_FLAVOR_AMD)
+#include "larp/ffi/gpu_rust_amd.h"
+#endif
 #define LARP_LAYER(...) __VA_ARGS__
 #define LARP_LAYER_OR(rust, other) rust
 #else
@@ -228,6 +231,12 @@ inline void texevents_video_written([[maybe_unused]] Windows w, [[maybe_unused]]
 
 // ---- frames, tables, view slots
 inline void wait_until_all_made() { LARP_LAYER(larp_rs_wait_until_all_made();) }
+// The AMD flavor's layer alone has it (larp_gpu::antilag of the AMD line); nothing in any other build.
+inline void antilag_tick_start() {
+#if defined(LARP_RUST_GPU) && defined(LARP_FLAVOR_AMD)
+  larp_rs_antilag_tick_start();
+#endif
+}
 inline void reflex_tick_begin() { LARP_LAYER(larp_rs_reflex_tick_begin();) }
 inline void reflex_tick_end() { LARP_LAYER(larp_rs_reflex_tick_end();) }
 inline void reflex_frame_posted([[maybe_unused]] u64 token) { LARP_LAYER(larp_rs_reflex_frame_posted(token);) }
@@ -248,6 +257,9 @@ inline void slotfree_defer([[maybe_unused]] u64 slot) { LARP_LAYER(larp_rs_slotf
 inline void cardmem_texture_drop_placed() { LARP_LAYER(larp_rs_cardmem_texture_drop_placed();) }
 
 // ---- the upscaler
+// pipeline::render_phases_hooked: the build of the render phases is held
+// until every pipeline is made (the released layer only).
+inline void render_phases_hooked() { LARP_LAYER(larp_rs_render_phases_hooked();) }
 inline void dlss_render_thread_hooked() { LARP_LAYER(larp_rs_dlss_render_thread_hooked();) }
 inline void dlss_render_frame_begins() { LARP_LAYER(larp_rs_dlss_render_frame_begins();) }
 [[nodiscard]] inline bool dlss_answers() { return LARP_LAYER_OR(larp_rs_dlss_answers(), false); }

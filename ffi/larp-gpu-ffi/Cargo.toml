@@ -19,6 +19,8 @@ crate-type = ["staticlib"]
 
 [dependencies]
 larp-gpu = { path = "../../ref/src/crates/larp-gpu" }
+# What the start tells the layer through larp-core (the feature `native-output`).
+larp-core = { path = "../../ref/src/crates/larp-core", optional = true }
 tracing = "0.1.44"
 # Opus decoding for the C++ runtime's xapu.dll (src/opus.rs), as larp-hle's.
 opus-pure = "0.2.4"
@@ -26,9 +28,15 @@ opus-pure = "0.2.4"
 [features]
 # The Rust layer's debugging switches (frame capture, pass recorder, counters).
 diagnostics = ["larp-gpu/diagnostics"]
+# The start tells the layer its native output through larp-core (larp_core::NATIVE_OUTPUT), which only the
+# released source has; cmake/RustGpu.cmake turns this on with LARP_RUST_SRC=release.
+native-output = ["dep:larp-core"]
 # larp-gpu is the released source (cmake/RustGpu.cmake, LARP_RUST_SRC=release,
 # which writes a manifest with that path): the wrappers follow its interface.
 release-src = []
+# larp-gpu is the released AMD source (LARP_RUST_SRC=amd; the commit of v1.2.4-amd): the release's
+# interface where the two agree, and src/amd.rs for what only the AMD line has.
+amd-src = ["release-src"]
 
 # Not a member of ref/src's workspace: its own root, with that workspace's
 # release profile (and its Cargo.lock, copied, so the same versions build).

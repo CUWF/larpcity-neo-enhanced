@@ -52,4 +52,13 @@ inline constexpr u32 kAmd = 0x1002;
 // The DXGI device object (static; the D3D12 device answers queries for it).
 [[nodiscard]] object::This device() noexcept;
 
+// larp_core::NATIVE_OUTPUT: the native output the runner selected and
+// verified before the GPU starts (apps/larp run.rs sets it once, for a native
+// ultrawide mode). Where it is set the output's one mode is of this size, not
+// the console's 3840x2160. Set once: false if it was set before.
+// (Kept here until `core` has it; draw.rs, host.rs, planes.rs and
+// hud_layout.rs read it too.)
+bool set_native_output(u32 width, u32 height) noexcept;
+[[nodiscard]] std::optional<std::pair<u32, u32>> native_output() noexcept;
+
 }  // namespace larp::gpu::dxgi

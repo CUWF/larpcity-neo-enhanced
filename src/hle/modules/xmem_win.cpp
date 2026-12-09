@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,40 @@ constexpr usize kMiB = usize{1} << 20;
 
 // Standard memory the title has handed to the system.
 std::atomic<usize> g_transferred{0};
+
+// The title's own memory, for `XMemGetWorkingSetStatistics`: what it got
+// from this module, counted apart from the rest of the process (the layer's
+// own memory and the card's copies of title memory).
+// shortcut: memory the title gets from the host directly (its imports of
+// `VirtualAlloc` and the heap functions) is not in it.
+
+// Reservations made by `XMemVirtualAlloc` (not placeholders), by base. Their
+// committed private pages are the title's. Recorded only while the title is
+// told its own memory (tracking()).
+std::mutex g_reservations_mu;
+std::map<usize, detail::Reservation>& reservations() {
+  static auto* m = new std::map<usize, detail::Reservation>;  // used by title threads until exit
+  return *m;
+}
+std::atomic<u64> g_next_reservation{0};
+std::atomic<bool> g_tracking_for_tests{false};
+
+// Whether reservations are recorded and their releases watched: only when
+// the title is told its own memory (`LARP_TITLE_MEMORY=title`), so the
+// default path takes no lock and no hook.
+bool tracking() { return g_tracking_for_tests.load(std::memory_order_relaxed) || report_title_memory(); }
+
+// Bytes of `XMemAllocDefault` blocks not freed yet (outside 32-bit memory,
+// which is a reservation above).
+std::atomic<usize> g_heap_bytes{0};
+// Bytes of physical pages allocated and not freed yet.
+std::atomic<usize> g_physical_bytes{0};
+
+// Virtual address space reserved below 4 GiB before the host device is
+// created, so the host driver cannot exhaust the low 4 GiB before the
+// title's 32-bit `XMemVirtualAlloc` (a 185 MiB descriptor heap) runs.
+std::mutex g_low4g_mu;
+usize g_low4g_cushion = 0;
 
 // Console additions to the host's flags.
 // 2 MiB pages; the host reads this bit as large pages, which need a privilege.
@@ -92,6 +127,81 @@ std::string last_error_text(u32 code) {
   char b[48];
   std::snprintf(b, sizeof b, "os error %u", code);
   return b;
+}
+
+bool release_low4g_cushion() {
+  std::lock_guard lock(g_low4g_mu);
+  const usize at = g_low4g_cushion;
+  if (at == 0) return false;
+  g_low4g_cushion = 0;
+  VirtualFree(reinterpret_cast<void*>(at), 0, MEM_RELEASE);
+  LARP_LOG(Info, "larp_hle::modules::xmem", "xmem: released low-4GiB cushion for 32-bit title allocation",
+           log_arg("at", hex(at)));
+  return true;
+}
+
+// Logs the largest free gap and large occupied regions (>= 32 MiB) below
+// 4 GiB when a 32-bit `XMemVirtualAlloc` fails.
+void log_low4g_map() {
+  usize addr = 0;
+  const usize limit = usize{1} << 32;
+  usize max_free = 0, total_free = 0;
+  std::string busy = "[";
+  while (addr < limit) {
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQueryEx(GetCurrentProcess(), reinterpret_cast<const void*>(addr), &info, sizeof info) == 0 ||
+        info.RegionSize == 0)
+      break;
+    const usize end = std::min(addr + info.RegionSize < addr ? ~usize{0} : addr + info.RegionSize, limit);
+    const usize span = end > addr ? end - addr : 0;
+    if (info.State == MEM_FREE) {
+      max_free = std::max(max_free, span);
+      total_free += span;
+    } else if (span >= 32 * kMiB) {
+      if (busy.size() > 1) busy += ", ";
+      busy += "\"" + hex(addr) + ".." + hex(end) + " (" + std::to_string(span / kMiB) + " MiB, state=" + hex(info.State) +
+              ", type=" + hex(info.Type) + ")\"";
+    }
+    addr = end;
+  }
+  busy += "]";
+  LARP_LOG(Warn, "larp_hle::modules::xmem", "XMemVirtualAlloc: low 4 GiB address space map",
+           log_arg("max_free_mb", max_free / kMiB), log_arg("total_free_mb", total_free / kMiB),
+           log_arg("large_regions", busy));
+}
+
+// The title's own memory in use: what it committed of its `XMemVirtualAlloc`
+// reservations, its `XMemAllocDefault` blocks and its physical pages. Walked
+// again at most every 250 ms (the title asks often). When a walk is not
+// complete (committed_private) the last complete figure stands, and is
+// walked for again at the next asking; nothing before there is one.
+std::optional<usize> title_used() {
+  using Clock = std::chrono::steady_clock;
+  static std::mutex mu;
+  static std::optional<std::pair<Clock::time_point, usize>> last;
+  std::lock_guard lock(mu);
+  if (last && Clock::now() - last->first < std::chrono::milliseconds(250)) return last->second;
+  // A copy is walked, so recording a reservation (`XMemVirtualAlloc`) never
+  // waits for the walk; the lock is taken again only to forget the
+  // reservations found released.
+  std::vector<std::pair<usize, detail::Reservation>> recorded;
+  {
+    std::lock_guard held(g_reservations_mu);
+    recorded.assign(reservations().begin(), reservations().end());
+  }
+  std::map<usize, usize> walked;
+  for (const auto& [base, entry] : recorded) walked[base] = entry.size;
+  const std::optional<usize> priv = detail::committed_private(walked);
+  // Those found released are released, complete walk or not.
+  if (walked.size() < recorded.size()) detail::forget_walked_out(recorded, walked);
+  if (!priv) return last ? std::optional<usize>(last->second) : std::nullopt;
+  // The physical bytes count every physical page the title holds, those of
+  // its alias pool too, which commit no memory of the process: so this can
+  // exceed the process' own committed figure.
+  const usize used =
+      *priv + g_heap_bytes.load(std::memory_order_relaxed) + g_physical_bytes.load(std::memory_order_relaxed);
+  last = {Clock::now(), used};
+  return used;
 }
 
 // Which places of a section (64 KiB each, in order) hold a page, a bit each,
@@ -366,18 +476,38 @@ bool unmap_view(usize at) {
 // that range: its first and last page are split out of the placeholders
 // that hold them, which makes the range's ends placeholder ends, and those
 // between are joined. Whether it is one now.
-bool join(Physical& physical, usize base, usize len) {
-  if (physical.placeholders.exact(base, len)) return true;
-  for (const usize edge : {base, base + len - kPage}) {
+//
+// An end of the range known to be a placeholder's end already is not split
+// out first. A view lifted to be joined leaves a placeholder of exactly its
+// range (lift), so a page that joins the view before it finds the range's
+// start known: at one frame reset the title mapped 28,700 pages one by one,
+// each joining the view before it, and each join split a first page out that
+// the joining put back. If the join fails without a split the belief was
+// wrong, and the range is joined with both, as it was before.
+bool join_split(detail::Placeholders& placeholders, usize base, usize len, bool spare_start, bool spare_end);
+bool join(detail::Placeholders& placeholders, usize base, usize len) {
+  if (placeholders.exact(base, len)) return true;
+  const bool start = placeholders.starts(base), end = placeholders.ends(base + len);
+  return join_split(placeholders, base, len, start, end) ||
+         ((start || end) && join_split(placeholders, base, len, false, false));
+}
+bool join(Physical& physical, usize base, usize len) { return join(physical.placeholders, base, len); }
+
+// `join` with the range's first and last page split out, but for the ends
+// spared (the start, the end).
+bool join_split(detail::Placeholders& placeholders, usize base, usize len, bool spare_start, bool spare_end) {
+  const std::pair<usize, bool> edges[] = {{base, spare_start}, {base + len - kPage, spare_end}};
+  for (const auto& [edge, spared] : edges) {
+    if (spared) continue;
     // Splits a placeholder around one page (failing harmlessly when the
     // page is the whole placeholder); acts only on placeholders.
     if (VirtualFree(reinterpret_cast<void*>(edge), kPage, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) != 0)
-      physical.placeholders.split(edge, kPage);
+      placeholders.split(edge, kPage);
   }
   // Joins placeholders that lie side by side over exactly the range; fails
   // and changes nothing otherwise.
   const bool joined = VirtualFree(reinterpret_cast<void*>(base), len, MEM_RELEASE | kCoalescePlaceholders) != 0;
-  if (joined) physical.placeholders.one(base, len);
+  if (joined) placeholders.one(base, len);
   return joined;
 }
 
@@ -581,6 +711,15 @@ bool Placeholders::exact(usize base, usize len) const {
   return it != known.end() && it->second == len;
 }
 
+bool Placeholders::starts(usize at) const { return known.contains(at); }
+
+bool Placeholders::ends(usize at) const {
+  auto it = known.lower_bound(at);
+  if (it == known.begin()) return false;
+  --it;
+  return it->first + it->second == at;
+}
+
 void Placeholders::forget(usize base, usize len) {
   const usize end = base + len;
   if (auto it = known.lower_bound(base); it != known.begin()) {
@@ -607,6 +746,137 @@ void Placeholders::split(usize base, usize len) {
     if (holder->first < base) known[holder->first] = base - holder->first;
     if (holder->second > end) known[end] = holder->second - end;
   }
+}
+
+bool join_for_tests(Placeholders& known, usize base, usize len, bool spare) {
+  return spare ? join(known, base, len) : join_split(known, base, len, false, false);
+}
+
+void set_tracking_for_tests(bool on) noexcept { g_tracking_for_tests.store(on, std::memory_order_relaxed); }
+
+void record_reservation(usize base, usize size) {
+  const u64 id = g_next_reservation.fetch_add(1, std::memory_order_relaxed);
+  std::lock_guard lock(g_reservations_mu);
+  reservations()[base] = Reservation{size, id};
+}
+
+std::optional<Reservation> reservation_at(usize base) {
+  std::lock_guard lock(g_reservations_mu);
+  const auto it = reservations().find(base);
+  if (it == reservations().end()) return std::nullopt;
+  return it->second;
+}
+
+void forget_reservation_for_tests(usize base) {
+  std::lock_guard lock(g_reservations_mu);
+  reservations().erase(base);
+}
+
+bool records(u32 kind) noexcept { return (kind & MEM_RESERVE) != 0 && (kind & MEM_RESERVE_PLACEHOLDER) == 0; }
+
+// From then on its addresses are not the title's, even if a later
+// allocation of the same base and size takes them, which the walk could not
+// tell apart. Another thread can be given the same base between the release
+// and the forgetting, and its new reservation stays.
+bool release_reservation(usize base, const std::function<bool()>& free) {
+  const std::optional<Reservation> before = reservation_at(base);
+  const bool freed = free();
+  if (freed && before) {
+    std::lock_guard lock(g_reservations_mu);
+    const auto it = reservations().find(base);
+    if (it != reservations().end() && it->second == *before) reservations().erase(it);
+  }
+  return freed;
+}
+
+// A live reservation is one allocation: every region in its span is reserved
+// or committed and has its base as the allocation's base. So a region
+// anywhere in the span that is free or belongs to another allocation means
+// it was released (and the span perhaps reused, in part, by memory that is
+// not the title's), checked on every region, not only the first.
+std::optional<usize> committed_private_with(std::map<usize, usize>& map,
+                                            const std::function<std::optional<Region>(usize)>& query) {
+  usize total = 0;
+  bool complete = true;
+  for (auto it = map.begin(); it != map.end();) {
+    const usize base = it->first, size = it->second;
+    const usize end = base + size < base ? ~usize{0} : base + size;
+    usize at = base, committed = 0;
+    bool released = false;
+    while (at < end) {
+      const std::optional<Region> info = query(at);
+      if (!info || info->size == 0) {
+        complete = false;
+        break;
+      }
+      if (info->state == MEM_FREE || info->allocation_base != base) {
+        released = true;
+        break;
+      }
+      const usize past = info->base + info->size < info->base ? ~usize{0} : info->base + info->size;
+      const usize next = std::min(past, end);
+      if (info->state == MEM_COMMIT && info->type == MEM_PRIVATE) committed += next - at;
+      at = next;
+    }
+    if (released) {
+      it = map.erase(it);
+      continue;
+    }
+    total += committed;
+    ++it;
+  }
+  if (!complete) return std::nullopt;
+  return total;
+}
+
+std::optional<usize> committed_private(std::map<usize, usize>& map) {
+  return committed_private_with(map, [](usize at) -> std::optional<Region> {
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQuery(reinterpret_cast<const void*>(at), &info, sizeof info) == 0) return std::nullopt;
+    return Region{reinterpret_cast<usize>(info.BaseAddress), reinterpret_cast<usize>(info.AllocationBase), info.RegionSize,
+                  info.State, info.Type};
+  });
+}
+
+void forget_walked_out(const std::vector<std::pair<usize, Reservation>>& recorded, const std::map<usize, usize>& walked) {
+  std::lock_guard lock(g_reservations_mu);
+  auto& live = reservations();
+  for (const auto& [base, entry] : recorded) {
+    if (walked.contains(base)) continue;
+    const auto it = live.find(base);
+    if (it != live.end() && it->second == entry) live.erase(it);
+  }
+}
+
+std::optional<bool> title_mode(std::optional<std::string_view> value) {
+  if (!value) return false;
+  std::string v(*value);
+  const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+  while (!v.empty() && space(v.back())) v.pop_back();
+  usize from = 0;
+  while (from < v.size() && space(v[from])) ++from;
+  v.erase(0, from);
+  for (char& c : v)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  if (v.empty() || v == "process") return false;
+  if (v == "title") return true;
+  return std::nullopt;
+}
+
+usize told(std::optional<usize> own, usize process, bool title) noexcept { return own && title ? *own : process; }
+
+usize heap_bytes() noexcept { return g_heap_bytes.load(std::memory_order_relaxed); }
+usize physical_bytes() noexcept { return g_physical_bytes.load(std::memory_order_relaxed); }
+
+// The host's, and a released reservation of the title's is forgotten.
+i32 title_virtual_free(void* address, usize size, u32 kind) {
+  if ((kind & MEM_RELEASE) == 0) return VirtualFree(address, size, kind);
+  i32 freed = 0;
+  release_reservation(reinterpret_cast<usize>(address), [&] {
+    freed = VirtualFree(address, size, kind);
+    return freed != 0;
+  });
+  return freed;
 }
 
 bool mapped_pages(usize from, usize to, std::vector<std::pair<usize, std::pair<usize, usize>>>& out) {
@@ -669,12 +939,25 @@ void* XMemVirtualAlloc(void* base, usize size, u32 kind, u64 flags, u32 protect)
     // copied whole).
     if ((kind & MEM_RESERVE_PLACEHOLDER) == 0) kind |= MEM_WRITE_WATCH;
   }
-  void* const at = virtual_alloc2(base, size, kind, protect, constrained ? &parameter : nullptr, constrained ? 1 : 0);
-  if (base == nullptr) {
+  void* at = virtual_alloc2(base, size, kind, protect, constrained ? &parameter : nullptr, constrained ? 1 : 0);
+  // Retried into the freshly freed low-4GiB cushion.
+  if (at == nullptr && constrained && (flags & kAddress32Bit) != 0 && release_low4g_cushion())
+    at = virtual_alloc2(base, size, kind, protect, &parameter, 1);
+  if (at == nullptr) {
+    const u32 error = GetLastError();
+    LARP_LOG(Warn, "larp_hle::modules::xmem", "XMemVirtualAlloc: failed", log_arg("base", hex(reinterpret_cast<uptr>(base))),
+             log_arg("size", size), log_arg("size_mb", size / kMiB), log_arg("asked_kind", hex(asked_kind)),
+             log_arg("kind", hex(kind)), log_arg("flags", hex(flags)), log_arg("lowest", hex(lowest)),
+             log_arg("highest", hex(highest)), log_arg("error", last_error_text(error)));
+    if (base == nullptr && (flags & kAddress32Bit) != 0) log_low4g_map();
+  } else if (base == nullptr) {
     LARP_LOG(Debug, "larp_hle::modules::xmem", "XMemVirtualAlloc: placed by the host", log_arg("size", size),
              log_arg("kind", hex(kind)), log_arg("flags", hex(flags)), log_arg("at", hex(reinterpret_cast<uptr>(at))));
   }
-  if (at != nullptr) told_reserved(reinterpret_cast<usize>(at), size, asked_kind, flags, asked_protect, base != nullptr);
+  if (at != nullptr) {
+    told_reserved(reinterpret_cast<usize>(at), size, asked_kind, flags, asked_protect, base != nullptr);
+    if (tracking() && detail::records(kind)) detail::record_reservation(reinterpret_cast<usize>(at), size);
+  }
   if (on_demand && at != nullptr)
     if (auto f = gpu_hooks().wcdemand_reserved) f(reinterpret_cast<usize>(at), size, protect);
   // What physical pages are mapped into, for their places (Physical::wanted).
@@ -722,6 +1005,7 @@ void* XMemAllocDefault(usize size, u64 attributes) {
   // console's; nothing seen builds ray-tracing structures in this memory.
   u8* const block = static_cast<u8*>(_aligned_malloc(block_size, align));
   if (block == nullptr) return nullptr;
+  g_heap_bytes.fetch_add(block_size, std::memory_order_relaxed);
   // The block holds the alignment (at least the header) and then `size` bytes.
   u8* const user = block + align;
   const usize header[2] = {block_size, align};
@@ -732,12 +1016,18 @@ void* XMemAllocDefault(usize size, u64 attributes) {
 void XMemFreeDefault(void* address, u64 attributes) {
   if (address == nullptr) return;
   if (attributes & kAlloc32Bit) {
-    VirtualFree(address, 0, MEM_RELEASE);
+    const auto free = [&] { return VirtualFree(address, 0, MEM_RELEASE) != 0; };
+    if (tracking()) {
+      detail::release_reservation(reinterpret_cast<usize>(address), free);
+    } else {
+      free();
+    }
     return;
   }
   u8* const user = static_cast<u8*>(address);
   usize header[2];
   std::memcpy(header, user - kHeader, sizeof header);
+  g_heap_bytes.fetch_sub(header[0], std::memory_order_relaxed);
   _aligned_free(user - header[1]);
 }
 
@@ -782,6 +1072,7 @@ i32 XMemAllocatePhysicalPages(u64 flags, usize* count, usize* pages) {
            log_arg("flags", hex(flags)));
   // Every page of a section committed whole is committed.
   const auto section = std::make_shared<Section>(handle, n, whole, size, pool);
+  g_physical_bytes.fetch_add(size, std::memory_order_relaxed);
   std::lock_guard lock(g_physical_mu);
   Physical& physical = physical_state();
   const usize first = physical.next_page;
@@ -798,7 +1089,9 @@ i32 XMemFreePhysicalPages(usize n, const usize* pages) {
   if (pages == nullptr) return 0;
   std::lock_guard lock(g_physical_mu);
   Physical& physical = physical_state();
-  for (usize i = 0; i < n; ++i) physical.pages.erase(pages[i]);
+  for (usize i = 0; i < n; ++i) {
+    if (physical.pages.erase(pages[i]) != 0) g_physical_bytes.fetch_sub(kPage, std::memory_order_relaxed);
+  }
   return 1;
 }
 
@@ -871,8 +1164,8 @@ i32 XMemMapPhysicalPagesScatter(void* const* addresses, usize n, const usize* pa
   return 1;
 }
 
-// The title's budget and our process's commit as what it uses. No tools
-// memory: a retail console.
+// The title's budget and what it uses (see below). No tools memory: a retail
+// console.
 // shortcut: all fields are filled whatever the flags ask for, and use is not
 // split by bandwidth class (GPU-optimal use reads 0).
 i32 XMemGetWorkingSetStatistics(u32 which, WorkingSet* out) {
@@ -881,17 +1174,30 @@ i32 XMemGetWorkingSetStatistics(u32 which, WorkingSet* out) {
   counters.cb = sizeof counters;
   K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, counters.cb);
   const auto [gpu_optimal, standard] = gpu::console::title_memory(gpu::console::current());
-  WorkingSet stats{};
-  stats.title_limit = gpu_optimal + standard - g_transferred.load(std::memory_order_relaxed);
-  stats.title_used = counters.PagefileUsage;
-  stats.gpu_optimal_limit = gpu_optimal;
+  // "Used" was all the process has committed, the layer's own memory and the
+  // card's included (27 GB in one run's gameplay against a limit of 13.5 GB):
+  // a title that budgets its streaming from these two figures believes it is
+  // far over its limit. The title's own memory (title_used) is told with
+  // `LARP_TITLE_MEMORY=title`, and then both are logged, to compare.
   // What the title is told, logged at the first asking and at every 1,024th.
   static std::atomic<u64> g_asked{0};
   const u64 asked = g_asked.fetch_add(1, std::memory_order_relaxed);
-  if (asked % 1024 == 0) {
-    LARP_LOG_RATE(Debug, 64, 0, "larp_hle::modules::xmem", "title memory: the title asked how much it uses",
+  const bool logged = asked % 1024 == 0;
+  // The title's own figure only when it is told it: nothing of it is
+  // recorded otherwise (tracking()).
+  const bool title = report_title_memory();
+  const std::optional<usize> own = title ? title_used() : std::nullopt;
+  const usize process = counters.PagefileUsage;
+  WorkingSet stats{};
+  stats.title_limit = gpu_optimal + standard - g_transferred.load(std::memory_order_relaxed);
+  stats.title_used = detail::told(own, process, title);
+  stats.gpu_optimal_limit = gpu_optimal;
+  if (logged) {
+    LARP_LOG_RATE(Info, 64, 0, "larp_hle::modules::xmem", "title memory: the title asked how much it uses",
                   log_arg("asked", asked + 1), log_arg("which", which), log_arg("limit_mb", stats.title_limit >> 20),
-                  log_arg("used_mb", stats.title_used >> 20));
+                  log_arg("told_mb", stats.title_used >> 20),
+                  log_arg("title_mb", own ? "Some(" + std::to_string(*own >> 20) + ")" : std::string("None")),
+                  log_arg("process_mb", process >> 20));
   }
   *out = stats;
   return 1;
@@ -917,6 +1223,47 @@ bool mapped_pages_c(uptr from, uptr to, void* ctx, GpuHooks::MappedPagesPush pus
   if (!detail::mapped_pages(from, to, out)) return false;
   for (const auto& [at, page] : out) push(ctx, at, page.first, page.second);
   return true;
+}
+
+bool report_title_memory() {
+  static const bool title = [] {
+    const char* const raw = std::getenv("LARP_TITLE_MEMORY");
+    const std::optional<bool> mode = detail::title_mode(raw ? std::optional<std::string_view>(raw) : std::nullopt);
+    if (!mode) {
+      LARP_LOG(Warn, "larp_hle::modules::xmem", "LARP_TITLE_MEMORY is neither `title` nor `process`: taken as `process`",
+               log_arg("value", std::string_view(raw)));
+    }
+    const bool on = mode.value_or(false);
+    LARP_LOG(Info, "larp_hle::modules::xmem",
+             "title memory: what the title is told it uses (LARP_TITLE_MEMORY=title|process)", log_arg("title", on));
+    return on;
+  }();
+  return title;
+}
+
+void reserve_low4g_cushion() {
+  std::lock_guard lock(g_low4g_mu);
+  if (g_low4g_cushion != 0) return;
+  MEM_ADDRESS_REQUIREMENTS requirements{};
+  requirements.HighestEndingAddress = reinterpret_cast<void*>(usize{0xFFFF'FFFF});
+  MEM_EXTENDED_PARAMETER parameter{};
+  parameter.Type = MemExtendedParameterAddressRequirements;
+  parameter.Pointer = &requirements;
+  for (const usize mb : {usize{512}, usize{384}, usize{256}}) {
+    // Reserves virtual address space only (no commit).
+    void* const at = virtual_alloc2(nullptr, mb * kMiB, MEM_RESERVE, PAGE_NOACCESS, &parameter, 1);
+    if (at != nullptr) {
+      g_low4g_cushion = reinterpret_cast<usize>(at);
+      LARP_LOG(Info, "larp_hle::modules::xmem", "xmem: reserved low-4GiB cushion for 32-bit title allocations",
+               log_arg("at", hex(reinterpret_cast<uptr>(at))), log_arg("size_mb", mb));
+      return;
+    }
+  }
+}
+
+HleModule release_module() {
+  static constexpr std::string_view kDlls[] = {"kernel32.dll", "kernelbase.dll", "api-ms-win-core-memory-*"};
+  return HleModule{"xmem release", kDlls, {HleExport{"VirtualFree", reinterpret_cast<uptr>(&detail::title_virtual_free)}}};
 }
 
 HleModule module() {

@@ -1,4 +1,5 @@
-// Port of larp-hle modules/gameinput.rs (with its inner `mod host`).
+// Port of larp-hle modules/gameinput.rs at 06c7b857 (with its inner `mod host`
+// and `mod menu_share`).
 #include "larp/hle/modules/gameinput.h"
 
 #include <algorithm>
@@ -14,10 +15,12 @@
 #include "larp/core/log.h"
 #include "larp/hle/gpu_hooks.h"
 #include "larp/hle/host.h"
-#include "larp/hle/modules/gameinput/mnk.h"
+#include "larp/hle/modules/gameinput/controls.h"
+#include "larp/hle/modules/gameinput/mouse.h"
 #include "larp/hle/modules/gameinput/script.h"
 #include "larp/hle/modules/gameinput/sdl.h"
 #include "larp/hle/modules/gameinput/stats.h"
+#include "larp/hle/modules/gameinput/taps.h"
 #include "larp/hle/modules/placement.h"
 #include "larp/hle/modules/xasync.h"
 #include "larp/hle/pending.h"
@@ -58,23 +61,158 @@ bool has_key(std::span<const KeyState> keys, u8 vk) noexcept {
   return false;
 }
 
-float larger(float a, float b) noexcept { return a > b ? a : b; }
+/// The settings menu has the input, as the last poll found it.
+std::atomic<bool> g_menu_open{false};
+
+PadActivity g_activity;
+
+/// Stand-ins for larp-hle modules/gameinput/playstation.rs (not ported): no
+/// PlayStation pad over HID, its trigger hooks off.
+namespace playstation {
+constexpr bool hooks_enabled() noexcept { return false; }
+constexpr bool enabled() noexcept { return false; }
+constexpr void set_levels(float, float) noexcept {}
+}  // namespace playstation
+
+/// A variable of the environment (UTF-16 to UTF-8); nullopt when unset.
+std::optional<std::string> env_string(const wchar_t* name) {
+  const DWORD need = GetEnvironmentVariableW(name, nullptr, 0);
+  if (need == 0) return std::nullopt;
+  std::wstring value(need, L'\0');
+  const DWORD got = GetEnvironmentVariableW(name, value.data(), need);
+  if (got >= need) return std::nullopt;
+  value.resize(got);
+  return path_text(Path(value));
+}
+
+/// `LARP_TRAINER=1`: a page shared with a mod menu running inside the title
+/// (the Rust's `mod menu_share`). The host pads' buttons are published
+/// there, and while the menu says it is open the buttons that drive it
+/// (d-pad, A, B, the shoulders) are held back from the title. The menu
+/// writes a heartbeat; one that stops ends the hold within a second.
+/// Without the switch no page is mapped and nothing changes.
+namespace menu_share {
+
+/// 64 KiB aligned; the menu looks for the page here.
+constexpr uptr kAddress = 0x5A52'4F58'0000;
+constexpr u32 kMagic = 0x5A52'4F58;
+constexpr u32 kMenuButtons = UP | DOWN | LEFT | RIGHT | A | B | LEFT_SHOULDER | RIGHT_SHOULDER;
+
+struct Page {
+  std::atomic<u32> magic;
+  std::atomic<u32> version;
+  std::atomic<u32> buttons;
+  std::atomic<u32> menu_open;
+  std::atomic<u32> heartbeat;
+};
+
+Page* map() {
+  void* const at = VirtualAlloc(reinterpret_cast<void*>(kAddress), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (reinterpret_cast<uptr>(at) != kAddress) {
+    LARP_LOG(Info, "gameinput", "trainer menu page not mapped (address taken)");
+    return nullptr;
+  }
+  // Committed, zeroed, ours for the process' life; only atomics live there.
+  Page* const page = static_cast<Page*>(at);
+  page->version.store(1, std::memory_order_relaxed);
+  page->magic.store(kMagic, std::memory_order_release);
+  LARP_LOG(Info, "gameinput", "trainer menu page mapped (LARP_TRAINER=1)");
+  return page;
+}
+
+bool trainer() {
+  static const bool on = trainer_said(env_string(L"LARP_TRAINER")) || trainer_said(env_string(L"DARNER_TRAINER"));
+  return on;
+}
+
+/// Publishes the host pads' `buttons`; returns the buttons to hold back from
+/// the title.
+u32 exchange(u32 buttons) {
+  static Page* const page = trainer() ? map() : nullptr;
+  if (page == nullptr) return 0;
+  page->buttons.store(buttons, std::memory_order_release);
+  if (page->menu_open.load(std::memory_order_acquire) != 1) return 0;
+  const u32 beat = page->heartbeat.load(std::memory_order_acquire);
+  static std::mutex mutex;
+  static u32 last_beat = 0;
+  static std::optional<Instant> last_at;
+  const std::lock_guard lock(mutex);
+  const Instant at = Clock::now();
+  if (last_beat != beat || !last_at) {
+    last_beat = beat;
+    last_at = at;
+  }
+  if (at - *last_at > std::chrono::seconds(1)) return 0;
+  return kMenuButtons;
+}
+
+}  // namespace menu_share
 
 }  // namespace
+
+bool trainer_said(std::optional<std::string_view> value) noexcept {
+  if (!value) return false;
+  std::string_view v = *value;
+  const auto space = [](char c) { return c == ' ' || (c >= '\t' && c <= '\r'); };
+  while (!v.empty() && space(v.front())) v.remove_prefix(1);
+  while (!v.empty() && space(v.back())) v.remove_suffix(1);
+  return v == "1";
+}
+
+bool playstation_pad_present() noexcept { return false; }
+bool playstation_touchpad_map_enabled() noexcept { return false; }
+bool stop_playstation_rumble() noexcept { return false; }
+void install_dualsense_triggers() noexcept {}
+void set_dualsense_lightbar(std::optional<std::string_view>) noexcept {}
+bool set_dualsense_haptics(std::string_view) noexcept { return false; }
+bool dualsense_haptics_live() noexcept { return false; }
+void set_dualsense_haptics_gain_db(float) noexcept {}
+void set_dualsense_trigger_intensity(std::string_view) noexcept {}
+
+void shutdown() {
+  // The Rust's also stops the haptics and the PlayStation pads (not ported).
+  host::stop_xinput_rumble();
+}
+
+void PadActivity::observe(usize slot, const PadState& pad, u64 now_us) noexcept {
+  if (pad.pressed()) {
+    until[slot].store(now_us > ~u64{0} - 300'000 ? ~u64{0} : now_us + 300'000, std::memory_order_relaxed);
+  }
+}
+
+void PadActivity::gone(usize slot) noexcept { until[slot].store(0, std::memory_order_relaxed); }
+
+bool PadActivity::maps_keys(controls::Mode mode, bool ever_used, u64 now_us) const noexcept {
+  switch (mode) {
+    case controls::Mode::Auto:
+      for (const std::atomic<u64>& u : until) {
+        if (now_us < u.load(std::memory_order_relaxed)) return false;
+      }
+      return true;
+    case controls::Mode::Mnk: return true;
+    // The older keyboard stand-in is kept in pad mode.
+    case controls::Mode::Pad: return !ever_used;
+  }
+  return true;
+}
+
+bool maps_keys() {
+  return g_activity.maps_keys(mouse::controls_mode(), HOST_PAD_USED.load(std::memory_order_relaxed), now());
+}
 
 u64 now() noexcept {
   static const Instant start = Clock::now();
   return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
 }
 
-bool f10_open() noexcept { return mnk::MENU_OPEN.load(std::memory_order_relaxed); }
+bool f10_open() noexcept { return g_menu_open.load(std::memory_order_relaxed); }
+void set_f10_open_for_test(bool open) noexcept { g_menu_open.store(open, std::memory_order_relaxed); }
 
 void Packets::read(usize slot, u32 packet_now, u32 down_now, const PadState& pad) {
   const u32 steps = packet[slot] ? packet_now - *packet[slot] : 0;
   if (!packet[slot] || *packet[slot] != packet_now) {
     packet[slot] = packet_now;
-    HOST_PACKETS[slot].fetch_add(1, std::memory_order_relaxed);
-    HOST_PACKET_STEPS[slot].fetch_add(steps, std::memory_order_relaxed);
+    stats::host_packet(slot, steps);
   }
   // A line per press and release, with the log's own time: beside the
   // kernel's time for the same event it gives the delay below this read.
@@ -89,16 +227,24 @@ void Packets::read(usize slot, u32 packet_now, u32 down_now, const PadState& pad
                   log_arg("packet_up", steps));
     down[slot] = down_now;
   }
+  g_activity.observe(slot, pad, now());
   if (!HOST_PAD_USED.load(std::memory_order_relaxed) && pad.pressed()) {
     HOST_PAD_USED.store(true, std::memory_order_relaxed);
-    LARP_LOG(Debug, "gameinput", "input: a host pad is in use, the keyboard no longer presses the pads",
-             log_arg("slot", slot));
+    LARP_LOG(Debug, "gameinput", "input: first activity on a host pad", log_arg("slot", slot));
   }
 }
 
-void Packets::gone(usize slot) noexcept { packet[slot].reset(); }
+void Packets::gone(usize slot) noexcept {
+  if (packet[slot]) g_activity.gone(slot);
+  packet[slot].reset();
+}
 
-PadState fallback(std::span<const KeyState> keys) noexcept {
+PadState fallback(std::span<const KeyState> keys) {
+  if (mouse::mnk_enabled()) return mouse::mnk_pad(keys);
+  return fallback_table(keys);
+}
+
+PadState fallback_table(std::span<const KeyState> keys) noexcept {
   const auto on = [&](u8 vk) { return has_key(keys, vk) ? 1.0f : 0.0f; };
   PadState out;
   for (const KeyButton& kb : FALLBACK_BUTTONS) {
@@ -111,27 +257,6 @@ PadState fallback(std::span<const KeyState> keys) noexcept {
   out.right_x = on(0x4C) - on(0x4A);          // L - J
   out.right_y = on(0x49) - on(0x4B);          // I - K
   return out;
-}
-
-PadState merged(const std::array<std::optional<PadState>, PADS>& pads) noexcept {
-  const auto reach = [](float x, float y) { return x * x + y * y; };
-  PadState all;
-  for (const auto& slot : pads) {
-    if (!slot) continue;
-    const PadState& pad = *slot;
-    all.buttons |= pad.buttons;
-    all.left_trigger = larger(all.left_trigger, pad.left_trigger);
-    all.right_trigger = larger(all.right_trigger, pad.right_trigger);
-    if (reach(pad.left_x, pad.left_y) > reach(all.left_x, all.left_y)) {
-      all.left_x = pad.left_x;
-      all.left_y = pad.left_y;
-    }
-    if (reach(pad.right_x, pad.right_y) > reach(all.right_x, all.right_y)) {
-      all.right_x = pad.right_x;
-      all.right_y = pad.right_y;
-    }
-  }
-  return all;
 }
 
 PadState with_keys(PadState pad, const PadState& keys) noexcept {
@@ -147,7 +272,7 @@ PadState with_keys(PadState pad, const PadState& keys) noexcept {
   return out;
 }
 
-u32 menu_actions(const PadState& pad, std::span<const KeyState> keys) noexcept {
+MenuPoll menu_poll_state(const std::array<std::optional<PadState>, PADS>& pads, std::span<const KeyState> keys) {
   namespace menu = pending::settings;
   struct KeyAction {
     u8 key;
@@ -157,38 +282,57 @@ u32 menu_actions(const PadState& pad, std::span<const KeyState> keys) noexcept {
     u32 bit;
     u32 action;
   };
-  // Virtual keys: F10, the arrows, Enter, Escape, Tab, Page Up, Page Down.
-  static constexpr KeyAction kKeys[10] = {
-      {0x79, menu::TOGGLE},  {0x26, menu::UP},        {0x28, menu::DOWN},      {0x25, menu::LEFT},
-      {0x27, menu::RIGHT},   {0x0D, menu::CONFIRM},   {0x1B, menu::BACK},      {0x09, menu::NEXT_PAGE},
-      {0x21, menu::PREV_PAGE}, {0x22, menu::NEXT_PAGE},
+  // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page
+  // Down, Q and E (the tabs), Space and F (back to the default: the row, the
+  // tab).
+  static constexpr KeyAction kKeys[15] = {
+      {0x79, menu::TOGGLE},    {0x76, menu::FIRST_PERSON}, {0x26, menu::UP},        {0x28, menu::DOWN},
+      {0x25, menu::LEFT},      {0x27, menu::RIGHT},        {0x0D, menu::CONFIRM},   {0x1B, menu::BACK},
+      {0x09, menu::NEXT_PAGE}, {0x21, menu::PREV_PAGE},    {0x22, menu::NEXT_PAGE}, {0x51, menu::PREV_PAGE},
+      {0x45, menu::NEXT_PAGE}, {0x20, menu::RESET},        {0x46, menu::RESET_ALL},
   };
-  static constexpr ButtonAction kButtons[8] = {
+  static constexpr ButtonAction kButtons[10] = {
       {UP, menu::UP},     {DOWN, menu::DOWN}, {LEFT, menu::LEFT},               {RIGHT, menu::RIGHT},
       {A, menu::CONFIRM}, {B, menu::BACK},    {LEFT_SHOULDER, menu::PREV_PAGE}, {RIGHT_SHOULDER, menu::NEXT_PAGE},
+      {X, menu::RESET},   {Y, menu::RESET_ALL},
   };
-  u32 held = 0;
+  MenuPoll out;
   for (const KeyAction& k : kKeys) {
-    if (has_key(keys, k.key)) held |= k.action;
+    if (has_key(keys, k.key)) out.held |= k.action;
   }
-  for (const ButtonAction& b : kButtons) {
-    if ((pad.buttons & b.bit) != 0) held |= b.action;
+  for (const auto& slot : pads) {
+    if (!slot) continue;
+    const PadState& pad = *slot;
+    // The menu's switch on a pad: View + Menu, or both shoulders + View.
+    constexpr u32 kChordViewMenu = VIEW | MENU;
+    constexpr u32 kChordBumpersView = LEFT_SHOULDER | RIGHT_SHOULDER | VIEW;
+    if ((pad.buttons & kChordViewMenu) == kChordViewMenu || (pad.buttons & kChordBumpersView) == kChordBumpersView) {
+      out.held |= menu::TOGGLE;
+    }
+    for (const ButtonAction& b : kButtons) {
+      if ((pad.buttons & b.bit) != 0) out.held |= b.action;
+    }
+    // The left stick as a d-pad.
+    if (pad.left_y > 0.5f) out.held |= menu::UP;
+    if (pad.left_y < -0.5f) out.held |= menu::DOWN;
+    if (pad.left_x < -0.5f) out.held |= menu::LEFT;
+    if (pad.left_x > 0.5f) out.held |= menu::RIGHT;
+    out.pad_buttons |= pad.buttons;
   }
-  // The left stick as a d-pad.
-  if (pad.left_y > 0.5f) held |= menu::UP;
-  if (pad.left_y < -0.5f) held |= menu::DOWN;
-  if (pad.left_x < -0.5f) held |= menu::LEFT;
-  if (pad.left_x > 0.5f) held |= menu::RIGHT;
-  return held;
+  out.raw_vks.reserve(keys.size());
+  for (const KeyState& k : keys) out.raw_vks.push_back(k.virtual_key);
+  return out;
 }
 
-std::pair<PadState, std::vector<KeyState>> menu_input(PadState pad, std::vector<KeyState> keys) {
-  const u32 held = menu_actions(pad, keys);
-  const bool anything = !keys.empty() || pad.pressed();
-  const bool taken = pending::settings::input(held, anything);
-  mnk::MENU_OPEN.store(taken, std::memory_order_relaxed);
-  if (taken) return {PadState{}, std::vector<KeyState>{}};
-  return {pad, std::move(keys)};
+bool menu_input(const std::array<std::optional<PadState>, PADS>& pads, std::span<const KeyState> keys) {
+  namespace menu = pending::settings;
+  const MenuPoll poll = menu_poll_state(pads, keys);
+  bool pad_pressed = false;
+  for (const auto& pad : pads) pad_pressed = pad_pressed || (pad && pad->pressed());
+  if (pad_pressed || !keys.empty()) menu::from_pad(pad_pressed && keys.empty());
+  const bool taken = menu::input_with_state(poll.held, poll.pad_buttons, poll.raw_vks);
+  g_menu_open.store(taken, std::memory_order_relaxed);
+  return taken;
 }
 
 std::optional<Path> env_path(const wchar_t* name) {
@@ -262,8 +406,9 @@ void init_device(Device& device, usize index) {
   info.id[31] = static_cast<u8>(index + 1);
   std::memcpy(info.root_id, info.id, sizeof info.id);
   info.supported_input = kind_of(index);
-  // Low and high frequency.
-  info.rumble_motors = index == PAD ? 0x3u : 0u;
+  // Low and high frequency, and the trigger motors with the PlayStation
+  // trigger hooks on (not ported: never).
+  info.rumble_motors = index < PADS ? (playstation::hooks_enabled() ? 0xFu : 0x3u) : 0u;
 }
 
 struct Value {
@@ -354,6 +499,9 @@ struct Slot {
 };
 
 struct State {
+  /// The keys were mapped onto the pads at the last poll.
+  bool mapped = true;
+  std::array<taps::Taps, FALLBACK + 1> taps{};
   std::array<Slot, DEVICES> slots;
   std::vector<Registration> callbacks;
   /// Asynchronous enumerations, delivered by the next poll.
@@ -370,7 +518,7 @@ struct State {
     slot.connected = value.has_value();
     if (value && (!was || slot.history.empty() || !(slot.history.back()->value == *value))) {
       slot.sequence += 1;
-      if (value->is_pad) stats::changed(index, slot.sequence, now_us);
+      if (value->is_pad) stats::changed(index, slot.sequence, now_us, value->pad);
       if (slot.history.size() == kHistory) slot.history.pop_front();
       slot.history.emplace_back(new Reading(&devices[index], slot.sequence, now_us, std::move(*value)));
     }
@@ -387,26 +535,46 @@ struct State {
     }
   }
 
-  /// A poll's state for the two devices: `pad` the host's pads joined, `keys`
-  /// the keyboard's.
-  std::vector<Event> poll(const std::array<Device, DEVICES>& devices, PadState pad, std::vector<KeyState> keys) {
+  /// A poll's state for the devices: `pads` the host's, `keys` the
+  /// keyboard's; `blocked`: the settings menu or the pipelines' making has
+  /// the input, and the title gets pads at rest and no keys.
+  std::vector<Event> poll(const std::array<Device, DEVICES>& devices, std::array<std::optional<PadState>, PADS> pads,
+                          std::vector<KeyState> keys, bool blocked) {
     const u64 now_us = now();
     std::vector<Event> events = std::move(pending);
     pending.clear();
-    // The keyboard's and mouse's presses on the pad: from bindings.ini when
-    // it is on (`mnk`), with a host pad or without; else the fixed table's
-    // keys until a host pad has pressed something (with a pad in the user's
-    // hands the keyboard is a keyboard).
-    PadState typed;
-    if (const auto sampled = mnk::sample(keys)) {
-      typed = *sampled;
-    } else if (!HOST_PAD_USED.load(std::memory_order_relaxed)) {
-      typed = fallback(keys);
+    if (blocked) {
+      for (auto& pad : pads) {
+        if (pad) pad = PadState{};
+      }
+      keys.clear();
     }
-    Value pad_value;
-    pad_value.is_pad = true;
-    pad_value.pad = with_keys(pad, typed);
-    update(devices, PAD, std::move(pad_value), now_us, events);
+    bool any_pad = false;
+    for (const auto& pad : pads) any_pad = any_pad || pad.has_value();
+    const bool now_mapped = !blocked && maps_keys();
+    if (std::exchange(mapped, now_mapped) != now_mapped) {
+      // Relative mouse packets received during the other device's turn must
+      // not all become one turn of the camera on hand-off.
+      mouse::discard_motion();
+    }
+    const PadState typed = now_mapped ? fallback(keys) : PadState{};
+    const bool capture = now_mapped && mouse::mouse_captured();
+    for (usize slot = 0; slot <= FALLBACK; ++slot) {
+      // The stand-in pad is there only while no host slot has one.
+      std::optional<PadState> pad = slot < PADS ? pads[slot] : (any_pad ? std::nullopt : std::optional(PadState{}));
+      // The keyboard also presses every connected pad: hosts list pads that
+      // press nothing (a keyboard's analog-joystick interface, a virtual
+      // copy of a pad), and with one listed the stand-in is gone, so a title
+      // waiting on "its" pad (at its start screen) never heard the keyboard.
+      const PadState pressed = taps[slot].poll(typed, capture && pad.has_value(), now_us);
+      std::optional<Value> value;
+      if (pad) {
+        value.emplace();
+        value->is_pad = true;
+        value->pad = with_keys(*pad, pressed);
+      }
+      update(devices, slot, std::move(value), now_us, events);
+    }
     Value key_value;
     key_value.keys = std::move(keys);
     update(devices, KEYBOARD, std::move(key_value), now_us, events);
@@ -452,15 +620,6 @@ std::vector<KeyState> record_keys(std::vector<KeyState> keys) {
 }
 #endif
 
-/// While the layer makes the title's pipelines the title gets a pad at rest
-/// and no keys: it stands at its menu, and its world starts with a press
-/// made after the last pipeline. The layer's own menu and keys are served
-/// before this.
-std::pair<PadState, std::vector<KeyState>> held_at_menu(std::pair<PadState, std::vector<KeyState>> input) {
-  if (holding_input()) return {PadState{}, std::vector<KeyState>{}};
-  return input;
-}
-
 }  // namespace
 
 struct Hub {
@@ -473,9 +632,10 @@ struct Hub {
   /// Sets motor speeds on the host; taken by the rumble thread alone.
   std::mutex rumbler_mutex;
   Rumbler rumbler;
-  /// The motor levels the title asked for last and the rumble thread has not
-  /// set yet: kRumbleSet, the low motor's level << 16, the high's.
-  std::atomic<u64> rumble_wanted{0};
+  /// The motor levels the title asked for last on each pad and the rumble
+  /// thread has not set yet: kRumbleSet, the low motor's level << 16, the
+  /// high's.
+  std::array<std::atomic<u64>, PADS> rumble_wanted{};
   std::mutex state_mutex;
   State state;
   /// A device callback returned.
@@ -488,13 +648,13 @@ struct Hub {
     return std::nullopt;
   }
 
-  /// Sets on the host the newest motor levels the title asked for since the
-  /// last time, on every host pad: they are all the one pad's.
+  /// Sets on the host the motor levels the title asked for since the last
+  /// time, the newest per pad.
   void rumble() {
-    const u64 wanted = rumble_wanted.exchange(0, std::memory_order_relaxed);
-    if ((wanted & kRumbleSet) != 0) {
-      std::lock_guard lock(rumbler_mutex);
-      for (usize slot = 0; slot < PADS; ++slot) {
+    for (usize slot = 0; slot < PADS; ++slot) {
+      const u64 wanted = rumble_wanted[slot].exchange(0, std::memory_order_relaxed);
+      if ((wanted & kRumbleSet) != 0) {
+        std::lock_guard lock(rumbler_mutex);
         rumbler(slot, static_cast<u16>((wanted >> 16) & 0xffff), static_cast<u16>(wanted & 0xffff));
       }
     }
@@ -539,19 +699,30 @@ struct Hub {
       std::lock_guard lock(source_mutex);
       const Duration wait = since(asked);
       for (usize slot = 0; slot < PADS; ++slot) pads[slot] = source->pad(slot);
+      // `LARP_TRAINER=1`: the host pads' buttons go to the mod menu's shared
+      // page, and its buttons are held back while it is open.
+      u32 all_buttons = 0;
+      for (const auto& pad : pads) all_buttons |= pad ? pad->buttons : 0u;
+      if (const u32 held_by_trainer = menu_share::exchange(all_buttons); held_by_trainer != 0) {
+        for (auto& pad : pads) {
+          if (pad) pad->buttons &= ~held_by_trainer;
+        }
+      }
       const Instant typed = Clock::now();
       keys = source->keys();
       stats::poll_host(wait, since(typed));
     }
-    stats::host_pads(pads, now());
 #if defined(LARP_DIAGNOSTICS)
     keys = record_keys(std::move(keys));
 #endif
-    auto input = held_at_menu(menu_input(merged(pads), perf_key(std::move(keys))));
+    keys = perf_key(std::move(keys));
+    // Mapped mouse buttons rest as well as the host's keys and pads while
+    // the settings menu or the pipelines' making has the input.
+    const bool blocked = menu_input(pads, keys) || holding_input();
     std::vector<Event> events;
     {
       std::lock_guard lock(state_mutex);
-      events = state.poll(devices, input.first, std::move(input.second));
+      events = state.poll(devices, pads, std::move(keys), blocked);
     }
     stats::polled();
     deliver(events);
@@ -663,7 +834,7 @@ Hresult current_reading(const Object* self, u32 kind, const Device* device, Out 
   const std::optional<usize> index = hub.index(device);
   stats::call(stats::Call::Current, index);
   std::lock_guard lock(hub.state_mutex);
-  const State& state = hub.state;
+  State& state = hub.state;
   const auto newest = [&](usize i) -> const Reading* {
     const auto& history = state.slots[i].history;
     if (history.empty() || (history.back()->kind() & kind) == 0) return nullptr;
@@ -685,7 +856,12 @@ Hresult current_reading(const Object* self, u32 kind, const Device* device, Out 
            log_arg("device", index ? static_cast<i64>(*index) : i64{-1}),
            log_arg("sequence", found != nullptr ? static_cast<i64>(found->sequence) : i64{-1}));
   counted(state, index, found, true);
-  return hand(out, found);
+  const Hresult result = hand(out, found);
+  // The pad's presses were read: its taps need not be kept down.
+  if (result == xgameruntime::kOk && found != nullptr && found->value.is_pad && found->device->index <= FALLBACK) {
+    state.taps[found->device->index].read(found->value.pad);
+  }
+  return result;
 }
 
 /// The reading after (`forward`) or before `reference` on its device.
@@ -893,9 +1069,11 @@ u32 device_status(const Device* self) {
 // (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
 // The title sends trigger levels in slot 0x50.
 void set_rumble(const Device* self, const float* params) {
-  if (self->index != PAD) return;
+  if (self->index >= PADS) return;
   const float low = params != nullptr ? params[0] : 0.0f;
   const float high = params != nullptr ? params[1] : 0.0f;
+  // The trigger motors' levels are the PlayStation pads' (not ported).
+  if (playstation::enabled()) playstation::set_levels(params != nullptr ? params[2] : 0.0f, params != nullptr ? params[3] : 0.0f);
   const auto speed = [](float level) -> u64 {
     if (std::isnan(level)) return 0;
     return static_cast<u64>(static_cast<u16>(std::clamp(level, 0.0f, 1.0f) * 65535.0f));
@@ -905,7 +1083,7 @@ void set_rumble(const Device* self, const float* params) {
   // from its input update; the host's call can block.
   const Instant asked = Clock::now();
   const u64 wanted = kRumbleSet | (speed(low) << 16) | speed(high);
-  self->hub->rumble_wanted.store(wanted, std::memory_order_relaxed);
+  self->hub->rumble_wanted[self->index].store(wanted, std::memory_order_relaxed);
   stats::rumble(since(asked));
 }
 
@@ -1046,11 +1224,19 @@ const void* const* reading_table() noexcept {
   return table;
 }
 
+/// The window's messages for the mouse (the Rust's window procedure calls
+/// `mouse::handle_window_message` itself; here it is one of gpu_hooks.h's
+/// window inputs): a message it takes answers 0.
+std::optional<iptr> mouse_window_input(void* hwnd, u32 message, uptr wparam, iptr lparam) {
+  if (mouse::handle_window_message(hwnd, message, wparam, lparam)) return iptr{0};
+  return std::nullopt;
+}
+
 }  // namespace
 
 Hresult GameInputCreate(const Object** out) {
   LARP_LOG(Debug, "gameinput", "GameInputCreate: called");
-  on_window_input(&mnk::window_message);
+  on_window_input(&mouse_window_input);
   if (out == nullptr) return xasync::kInvalidArg;
   *out = &the_hub()->object;
   return xgameruntime::kOk;
@@ -1253,17 +1439,33 @@ Rumbler Host::rumbler() const {
   };
 }
 
+void stop_xinput_rumble() {
+  XInputVibration zero{0, 0};
+  for (usize slot = 0; slot < PADS; ++slot) {
+    // An empty slot just fails.
+    if (g_connected[slot].exchange(false, std::memory_order_acq_rel)) set_state(slot, &zero);
+  }
+}
+
 std::vector<KeyState> keys() {
-  std::vector<KeyState> down;
-  if (!focused()) return down;
+  if (!focused()) return {};
   // Left/right modifier keys only, as devices report them; no mouse buttons
   // (below 0x08).
+  std::vector<u8> held;
   for (u32 vk = 0x08; vk <= 0xFE; ++vk) {
     if (vk >= 0x10 && vk <= 0x12) continue;
-    if (GetAsyncKeyState(static_cast<int>(vk)) >= 0) continue;
+    if (GetAsyncKeyState(static_cast<int>(vk)) < 0) held.push_back(static_cast<u8>(vk));
+  }
+  return key_states(held);
+}
+
+std::vector<KeyState> key_states(std::span<const u8> held) {
+  std::vector<KeyState> down;
+  down.reserve(held.size());
+  for (const u8 vk : held) {
     KeyState key;
     key.scan_code = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
-    key.virtual_key = static_cast<u8>(vk);
+    key.virtual_key = vk;
     // shortcut: no characters (code point 0); the title reads scan codes and
     // virtual keys only.
     down.push_back(key);
@@ -1272,5 +1474,13 @@ std::vector<KeyState> keys() {
 }
 
 }  // namespace host
+
+bool xinput_pad_present() {
+  for (usize slot = 0; slot < PADS; ++slot) {
+    host::XInputState state{};
+    if (host::get_state(slot, &state) == 0) return true;
+  }
+  return false;
+}
 
 }  // namespace larp::hle::gameinput

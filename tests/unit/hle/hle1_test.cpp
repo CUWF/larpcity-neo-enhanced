@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include <windows.h>
 
@@ -13,6 +16,7 @@
 #include "larp/hle/host.h"
 #include "larp/hle/modules/files.h"
 #include "larp/hle/modules/kernel.h"
+#include "larp/hle/modules/placement.h"
 #include "larp/hle/modules/waits.h"
 #include "larp/hle/registry.h"
 #include "larp/hle/resolver.h"
@@ -202,7 +206,8 @@ TEST(hle1_files_translate_wide) {
   CHECK(translate(L"Q:\\") == root + L"\\");
   // `\\?\X:\..` keeps the prefix, and `/` becomes `\`.
   CHECK(translate(L"\\\\?\\Q:\\dir/file.bin") == L"\\\\?\\" + root + L"\\dir\\file.bin");
-  CHECK(translate(L"\\\\?\\q:") == L"\\\\?\\" + root + L"\\");
+  // (A verbatim path is cleaned here: nothing is left to end with.)
+  CHECK(translate(L"\\\\?\\q:") == L"\\\\?\\" + root);
 
   // Not on a virtual drive: left to the host.
   CHECK(!translate(L"A:\\dir\\file.bin").has_value());
@@ -228,6 +233,35 @@ TEST(hle1_files_translate_wide) {
   CHECK(!translate(L"1:\\f").has_value());
 }
 
+// The rewriting itself (files.rs at 06c7b857).
+TEST(hle1_files_rewrite_with_root) {
+  using hle::files::detail::rewrite_with_root;
+  const std::wstring root = L"C:\\Games\\Title";
+  CHECK(rewrite_with_root(root, false, L"\\data\\foo.rpf") == L"C:\\Games\\Title\\data\\foo.rpf");
+  CHECK(rewrite_with_root(root, false, L"foo.rpf") == L"C:\\Games\\Title\\foo.rpf");
+  CHECK(rewrite_with_root(root, false, L"") == L"C:\\Games\\Title\\");
+  // A bare drive root ends with its separator: not doubled.
+  CHECK(rewrite_with_root(L"C:\\", false, L"foo.rpf") == L"C:\\foo.rpf");
+
+  // A root already verbatim gets no second prefix; a UNC root its form.
+  CHECK(rewrite_with_root(L"\\\\?\\C:\\Games\\Title", true, L"\\data/sub\\file.bin") ==
+        L"\\\\?\\C:\\Games\\Title\\data\\sub\\file.bin");
+  CHECK(rewrite_with_root(L"\\\\server\\share\\Title", true, L"\\data\\file.bin") ==
+        L"\\\\?\\UNC\\server\\share\\Title\\data\\file.bin");
+  // A bare drive root keeps its separator (without it: the volume's device).
+  CHECK(rewrite_with_root(L"C:\\", true, L"") == L"\\\\?\\C:\\");
+  CHECK(rewrite_with_root(L"C:\\", true, L"\\") == L"\\\\?\\C:\\");
+  // `..` stays inside the root.
+  CHECK(rewrite_with_root(root, true, L"\\a\\..\\b/./c") == L"\\\\?\\C:\\Games\\Title\\b\\c");
+  CHECK(rewrite_with_root(root, true, L"\\..\\..\\escape") == L"\\\\?\\C:\\Games\\Title\\escape");
+
+  // The long-path length counts the separator put in: 248 with it.
+  const std::wstring tail(248 - root.size() - 1, L'a');
+  CHECK(rewrite_with_root(root, false, tail) == L"\\\\?\\C:\\Games\\Title\\" + tail);
+  const std::wstring shorter(248 - root.size() - 2, L'a');
+  CHECK(rewrite_with_root(root, false, shorter) == L"C:\\Games\\Title\\" + shorter);
+}
+
 TEST(hle1_files_translate_narrow) {
   using hle::files::detail::narrow_host_path;
   hle::files::mount_at('Q', kRoot);
@@ -242,6 +276,7 @@ TEST(hle1_files_translate_narrow) {
   CHECK(!narrow_host_path(nullptr).has_value());
   CHECK(!narrow_host_path("").has_value());
   CHECK(!narrow_host_path("A:\\file.bin").has_value());
+  CHECK(!narrow_host_path("\\\\?\\A:\\file.bin").has_value());
   CHECK(!narrow_host_path("relative\\file.bin").has_value());
   CHECK(!narrow_host_path("\\\\server\\share\\file.bin").has_value());
   CHECK(!narrow_host_path("1:\\file.bin").has_value());
@@ -329,6 +364,233 @@ TEST(hle1_waits_sleep_direct) {
   hle::waits::Sleep(1);
 }
 
+// The opt-in poll before a wait blocks (waits.rs at 06c7b857).
+TEST(hle1_waits_spin_setting_is_off_by_default_and_bounded) {
+  namespace waits = hle::waits;
+  CHECK(waits::parse_wait_spin_us(std::nullopt) == 0);
+  CHECK(waits::parse_wait_spin_us("0") == 0);
+  CHECK(waits::parse_wait_spin_us(" 50 ") == 50);
+  CHECK(waits::parse_wait_spin_us("200") == 200);
+  CHECK(waits::parse_wait_spin_us("201") == waits::kMaxWaitSpinUs);
+  CHECK(waits::parse_wait_spin_us("99999999999") == 0);
+  CHECK(waits::parse_wait_spin_us("not-a-number") == 0);
+
+  // The waits are exported only for a window.
+  CHECK(waits::module_with(0).exports.size() == 1);
+  const hle::HleModule spun = waits::module_with(50);
+  REQUIRE(spun.exports.size() == 3);
+  CHECK(spun.exports[0].name == "Sleep");
+  CHECK(spun.exports[1].name == "WaitForSingleObject");
+  CHECK(spun.exports[2].name == "WaitForSingleObjectEx");
+}
+
+TEST(hle1_waits_spin_calls) {
+  namespace waits = hle::waits;
+  // A signaled poll is the caller's wait: no second one.
+  std::vector<u32> calls;
+  CHECK(waits::wait_with_spin(100, 50, [&](u32 t) { calls.push_back(t); return u32{WAIT_OBJECT_0}; }) == WAIT_OBJECT_0);
+  CHECK(calls == std::vector<u32>{0});
+  // A wait of zero is not made longer.
+  calls.clear();
+  CHECK(waits::wait_with_spin(0, 50, [&](u32 t) { calls.push_back(t); return u32{WAIT_TIMEOUT}; }) == WAIT_TIMEOUT);
+  CHECK(calls == std::vector<u32>{0});
+  // Off: the caller's timeout, once.
+  calls.clear();
+  CHECK(waits::wait_with_spin(17, 0, [&](u32 t) { calls.push_back(t); return u32{WAIT_TIMEOUT}; }) == WAIT_TIMEOUT);
+  CHECK(calls == std::vector<u32>{17});
+  // The last wait has the caller's timeout.
+  for (const u32 original : {u32{17}, u32{0xFFFF'FFFF}}) {
+    calls.clear();
+    const u32 result = waits::wait_with_spin(original, 1, [&](u32 t) {
+      calls.push_back(t);
+      return t == 0 ? u32{WAIT_TIMEOUT} : u32{WAIT_OBJECT_0};
+    });
+    CHECK(result == WAIT_OBJECT_0);
+    CHECK(!calls.empty() && calls.front() == 0 && calls.back() == original);
+  }
+  // Any other status is returned without another try.
+  for (const u32 status : {u32{0x80}, u32{0xFFFF'FFFF}}) {
+    int count = 0;
+    CHECK(waits::wait_with_spin(17, 50, [&](u32) { ++count; return status; }) == status);
+    CHECK(count == 1);
+  }
+  // Alertable waits are not polled.
+  std::vector<std::pair<u32, larp::i32>> ex_calls;
+  CHECK(waits::wait_ex_with_spin(17, 50, 1, [&](u32 t, larp::i32 a) {
+          ex_calls.emplace_back(t, a);
+          return u32{WAIT_TIMEOUT};
+        }) == WAIT_TIMEOUT);
+  CHECK(ex_calls.size() == 1 && ex_calls[0].first == 17 && ex_calls[0].second == 1);
+}
+
+TEST(hle1_waits_spin_on_host_objects) {
+  namespace waits = hle::waits;
+  // An auto-reset event's signal is taken exactly once.
+  {
+    const HANDLE event = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    REQUIRE(event != nullptr);
+    CHECK(::SetEvent(event) != 0);
+    const u32 result = waits::wait_ex_with_spin(INFINITE, 50, 0, [&](u32 t, larp::i32 a) -> u32 {
+      return ::WaitForSingleObjectEx(event, t, a);
+    });
+    CHECK(result == WAIT_OBJECT_0);
+    CHECK(::WaitForSingleObject(event, 0) == WAIT_TIMEOUT);
+    CHECK(::CloseHandle(event) != 0);
+  }
+  // An abandoned mutex: the status is returned, and ownership given once.
+  {
+    const HANDLE mutex = ::CreateMutexW(nullptr, FALSE, nullptr);
+    REQUIRE(mutex != nullptr);
+    std::thread owner([&] { CHECK(::WaitForSingleObject(mutex, INFINITE) == WAIT_OBJECT_0); });
+    owner.join();
+    std::vector<u32> calls;
+    const u32 result = waits::wait_ex_with_spin(1000, 50, 0, [&](u32 t, larp::i32 a) -> u32 {
+      calls.push_back(t);
+      return ::WaitForSingleObjectEx(mutex, t, a);
+    });
+    CHECK(result == WAIT_ABANDONED_0);
+    CHECK(calls == std::vector<u32>{0});
+    CHECK(::ReleaseMutex(mutex) != 0);
+    CHECK(::CloseHandle(mutex) != 0);
+  }
+  // A signal after the window is seen by the final wait.
+  {
+    const HANDLE event = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    REQUIRE(event != nullptr);
+    std::thread signaler([&] {
+      ::Sleep(5);
+      CHECK(::SetEvent(event) != 0);
+    });
+    const u32 result = waits::wait_ex_with_spin(1000, 50, 0, [&](u32 t, larp::i32 a) -> u32 {
+      return ::WaitForSingleObjectEx(event, t, a);
+    });
+    CHECK(result == WAIT_OBJECT_0);
+    signaler.join();
+    CHECK(::CloseHandle(event) != 0);
+  }
+  // The exports themselves pass a wait on.
+  {
+    const HANDLE event = ::CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    REQUIRE(event != nullptr);
+    CHECK(waits::WaitForSingleObject(event, 0) == WAIT_OBJECT_0);
+    CHECK(waits::WaitForSingleObjectEx(event, 10, 0) == WAIT_OBJECT_0);
+    CHECK(::CloseHandle(event) != 0);
+  }
+}
+
+// LARP_CORES and the better cores (placement.rs at 06c7b857).
+TEST(hle1_placement_cores_mode_words) {
+  using hle::placement::Mode;
+  using hle::placement::parse_mode;
+  CHECK(parse_mode(std::nullopt) == Mode::Fast);
+  CHECK(parse_mode("fast") == Mode::Fast);
+  CHECK(parse_mode("title") == Mode::Title);
+  CHECK(parse_mode("free") == Mode::Free);
+  CHECK(parse_mode("FREE") == Mode::Free);
+  CHECK(parse_mode(" Title\r") == Mode::Title);
+  // Empty and other values are fast.
+  for (const std::string_view value : {"", " ", "fre", "freely", "1"}) CHECK(parse_mode(value) == Mode::Fast);
+  // `ccd` is a word of the AMD flavor alone (placement.rs of the AMD line, 15c6efcd); the build's flavor
+  // is what the one-argument form reads.
+  CHECK(parse_mode("ccd", true) == Mode::Ccd);
+  CHECK(parse_mode(" CCD ", true) == Mode::Ccd);
+  CHECK(parse_mode("ccd", false) == Mode::Fast);
+  CHECK(parse_mode("ccd") == (larp::flavor::kAmd ? Mode::Ccd : Mode::Fast));
+  for (const bool amd : {false, true}) {
+    CHECK(parse_mode("title", amd) == Mode::Title && parse_mode("free", amd) == Mode::Free);
+    CHECK(parse_mode("fast", amd) == Mode::Fast && parse_mode(std::nullopt, amd) == Mode::Fast);
+  }
+  // Which modes pick one die of a symmetric processor: all of the NVIDIA flavor, `ccd` of the AMD flavor.
+  using hle::placement::one_domain;
+  CHECK(one_domain(Mode::Fast, false) && !one_domain(Mode::Fast, true) && one_domain(Mode::Ccd, true));
+  CHECK(one_domain(Mode::Fast) == !larp::flavor::kAmd);
+}
+
+TEST(hle1_placement_largest_cache_mask) {
+  using hle::placement::kConsoleProcessors;
+  using hle::placement::largest_cache_mask;
+  using Caches = std::vector<std::pair<larp::u64, larp::u64>>;
+  using larp::u64;
+  // With one die picked (the release's placement; the AMD line's `ccd`).
+  const auto mask_of = [](const Caches& caches, u64 fast) { return largest_cache_mask(caches, fast, true); };
+  // Without (the AMD line's `fast`): a symmetric processor's cores are all alike.
+  const auto alike_of = [](const Caches& caches, u64 fast) { return largest_cache_mask(caches, fast, false); };
+  // Equal caches over two dies: one that holds the console's processors, or all of them.
+  {
+    const u64 first = 0xffff, second = 0xffff'0000;
+    CHECK((mask_of(Caches{{32, second}, {32, first}}, first | second) == first));
+    CHECK((alike_of(Caches{{32, second}, {32, first}}, first | second) == (first | second)));
+  }
+  // Smaller than the console: the union stays.
+  {
+    const u64 first = 0x0fff, second = 0x0fff'0000;
+    CHECK((mask_of(Caches{{32, first}, {32, second}}, first | second) == (first | second)));
+    CHECK((alike_of(Caches{{32, first}, {32, second}}, first | second) == (first | second)));
+  }
+  // The threshold is exactly the console's processors.
+  {
+    const u64 fourteen = (u64{1} << kConsoleProcessors) - 1;
+    const u64 second_fourteen = fourteen << 16;
+    CHECK((mask_of(Caches{{32, second_fourteen}, {32, fourteen}}, fourteen | second_fourteen) == fourteen));
+    const u64 thirteen = (u64{1} << (kConsoleProcessors - 1)) - 1;
+    const u64 second_thirteen = thirteen << 16;
+    CHECK((mask_of(Caches{{32, second_thirteen}, {32, thirteen}}, thirteen | second_thirteen) ==
+          (thirteen | second_thirteen)));
+  }
+  // Unequal sizes: the largest.
+  {
+    const u64 first = 0xffff, second = 0xffff'0000;
+    CHECK((mask_of(Caches{{32, first}, {96, second}}, first | second) == second));
+    const u64 larger = 0x0fff;
+    CHECK((mask_of(Caches{{96, larger}, {32, second}}, larger | second) == larger));
+    // The same in either mode (a stacked-cache die).
+    CHECK((alike_of(Caches{{32, first}, {96, second}}, first | second) == second));
+    CHECK((alike_of(Caches{{96, larger}, {32, second}}, larger | second) == larger));
+  }
+  // Only the fastest class; nothing without caches.
+  CHECK((mask_of(Caches{{96, 0xffff}}, 0x00ff) == 0x00ff));
+  CHECK((mask_of(Caches{}, ~u64{0}) == 0));
+  CHECK((alike_of(Caches{{96, 0xffff}}, 0x00ff) == 0x00ff));
+  CHECK((alike_of(Caches{}, ~u64{0}) == 0));
+}
+
+// The crate-level pieces of the release (lib.rs, modules/mod.rs, runtime.rs at 06c7b857).
+TEST(hle1_hook_return_lost_text_names_the_hook_and_the_thread) {
+  namespace runtime = hle::runtime;
+  const std::string text = runtime::hook_return_lost_text("the map camera hook", "title 7");
+  CHECK(text.starts_with("larp: the map camera hook returned on thread title 7 "));
+  CHECK(text == "larp: the map camera hook returned on thread title 7 with no call of it pending (its return "
+                "address is lost); ending");
+  CHECK(runtime::hook_return_lost_text("x", std::nullopt).find("thread ?") != std::string::npos);
+}
+
+TEST(hle1_trainer_switch_ignores_surrounding_white_space) {
+  using hle::modules::trainer_said;
+  for (const std::string_view on : {"1", "1 ", " 1", "1\r\n"}) CHECK(trainer_said(on));
+  for (const std::string_view off : {"0", "", " ", "10", "on"}) CHECK(!trainer_said(off));
+  CHECK(!trainer_said(std::nullopt));
+}
+
+TEST(hle1_modules_release_hook_only_for_title_memory) {
+  const std::vector<hle::HleModule> plain = hle::modules::all_with(false);
+  const std::vector<hle::HleModule> told = hle::modules::all_with(true);
+  REQUIRE(told.size() == plain.size() + 1);
+  for (larp::usize i = 0; i < plain.size(); ++i) CHECK(plain[i].name == told[i].name);
+  CHECK(plain.back().name == "device type");
+  // xmem's release module comes last and hooks the title's VirtualFree.
+  bool frees = false;
+  for (const hle::HleExport& e : told.back().exports) frees = frees || e.name == "VirtualFree";
+  CHECK(frees);
+}
+
+TEST(hle1_runtime_image_size_reads_the_headers) {
+  const uptr base = reinterpret_cast<uptr>(::GetModuleHandleW(nullptr));
+  const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+  const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + static_cast<uptr>(dos->e_lfanew));
+  CHECK(hle::runtime::image_size(base) == nt->OptionalHeader.SizeOfImage);
+  CHECK(hle::runtime::image_size(base) != 0);
+}
+
 TEST(hle1_kernel_exports_direct) {
   namespace kernel = hle::kernel;
   namespace runtime = hle::runtime;
@@ -395,4 +657,44 @@ TEST(hle1_kernel_exports_direct) {
   CHECK(kernel::__p___argc() != nullptr);
   CHECK(kernel::__p___argv() != nullptr);
   kernel::_register_thread_local_exe_atexit_callback(0);
+}
+
+// larpcity-neo#14: the millisecond timers are winmm's request (counted with
+// every other caller's in the process), so another component's
+// timeBeginPeriod/timeEndPeriod pair does not end them. With ntdll's request
+// alone the pair below took the process back to 15.6 ms ticks (seen when no
+// other process on the PC holds a fine timer; with one that does, this test
+// cannot tell, and `by_winmm` is the check).
+TEST(hle1_console_timers_are_winmm_s_and_outlive_another_caller) {
+  const hle::runtime::ConsoleTimers made = hle::runtime::use_console_timers();
+  CHECK(made.by_winmm);
+  CHECK(!made.by_ntdll);
+  CHECK(made.resolution_100ns != 0);
+  CHECK(made.resolution_100ns <= 10'500);
+  const HMODULE winmm = ::LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  REQUIRE(winmm != nullptr);
+  using Period = UINT(WINAPI*)(UINT);
+  const auto begin = reinterpret_cast<Period>(::GetProcAddress(winmm, "timeBeginPeriod"));
+  const auto end = reinterpret_cast<Period>(::GetProcAddress(winmm, "timeEndPeriod"));
+  REQUIRE(begin != nullptr);
+  REQUIRE(end != nullptr);
+  // Somebody else's use of a fine timer, started and finished.
+  CHECK(begin(1) == 0);
+  CHECK(end(1) == 0);
+  CHECK(begin(2) == 0);
+  CHECK(end(2) == 0);
+  ::Sleep(20);
+  const u32 after = hle::runtime::timer_resolution_100ns();
+  CHECK(after != 0);
+  CHECK(after <= 10'500);
+  // And a 1 ms sleep is one: far from a 15.6 ms tick, on average.
+  LARGE_INTEGER f{};
+  LARGE_INTEGER a{};
+  LARGE_INTEGER b{};
+  ::QueryPerformanceFrequency(&f);
+  ::QueryPerformanceCounter(&a);
+  for (int i = 0; i < 20; ++i) ::Sleep(1);
+  ::QueryPerformanceCounter(&b);
+  const double mean_ms = static_cast<double>(b.QuadPart - a.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart) / 20.0;
+  CHECK(mean_ms < 12.0);
 }

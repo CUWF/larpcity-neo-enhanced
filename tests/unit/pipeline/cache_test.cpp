@@ -1,4 +1,7 @@
 #include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
 #include <filesystem>
 #include <string_view>
 
@@ -41,7 +44,9 @@ TEST(pipeline_cache_key_matches_rust) {
 
 TEST(pipeline_cache_converts_once_and_keys_on_version) {
   std::error_code ec;
-  const Path root = std::filesystem::current_path(ec) / "larp-pipeline-test";
+  // Under the temporary folder: a cache inside a source tree is refused (rule #1), and a build folder may be
+  // inside the checkout.
+  const Path root = std::filesystem::temp_directory_path(ec) / "larp-pipeline-test";
   std::filesystem::remove_all(root, ec);
   auto cache = pipeline::Cache::open(root);
   REQUIRE(cache.has_value());
@@ -61,5 +66,69 @@ TEST(pipeline_cache_converts_once_and_keys_on_version) {
   bad.fail = true;
   CHECK(!cache->get_or_convert(bad, bytes("abc")));
   CHECK(!std::filesystem::exists(cache->path_for(pipeline::CacheKey::of(bad, bytes("abc"))), ec));
+  std::filesystem::remove_all(root, ec);
+}
+
+// cache.rs (release): one conversion for callers that miss on one key at
+// once, keys apart convert side by side, a failed conversion can be tried
+// again and leaves no flight behind.
+TEST(pipeline_cache_concurrent_misses_convert_once) {
+  struct Slow final : pipeline::Converter {
+    mutable std::atomic<int> runs{0};
+    mutable std::atomic<int> inside{0};
+    mutable std::atomic<int> most{0};
+    mutable std::atomic<bool> fail_once{false};
+    std::string_view id() const noexcept override { return "t.slow"; }
+    u32 version() const noexcept override { return 1; }
+    Result<std::vector<u8>> convert(std::span<const u8> in) const noexcept override {
+      ++runs;
+      const int now = ++inside;
+      int seen = most.load();
+      while (now > seen && !most.compare_exchange_weak(seen, now)) {
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      --inside;
+      if (fail_once.exchange(false)) return err(Errc::Malformed);
+      return std::vector<u8>(in.rbegin(), in.rend());
+    }
+  };
+  std::error_code ec;
+  const Path root = std::filesystem::temp_directory_path(ec) / "larp-pipeline-flight-test";
+  std::filesystem::remove_all(root, ec);
+  auto cache = pipeline::Cache::open(root);
+  REQUIRE(cache.has_value());
+  Slow slow;
+  {
+    std::vector<std::thread> workers;
+    std::atomic<int> ok{0};
+    for (int i = 0; i < 16; ++i) {
+      workers.emplace_back([&] {
+        const auto p = cache->get_or_convert(slow, bytes("test"));
+        if (p && std::filesystem::file_size(*p) == 4) ++ok;
+      });
+    }
+    for (auto& w : workers) w.join();
+    CHECK(ok == 16);
+    CHECK(slow.runs == 1);
+  }
+  const Path warm = cache->path_for(pipeline::CacheKey::of(slow, bytes("test")));
+  CHECK(!pipeline::detail::in_flight(warm));
+  // Two keys: both conversions are inside at the same time.
+  slow.most = 0;
+  {
+    std::thread a([&] { CHECK(cache->get_or_convert(slow, bytes("one")).has_value()); });
+    std::thread b([&] { CHECK(cache->get_or_convert(slow, bytes("two")).has_value()); });
+    a.join();
+    b.join();
+  }
+  CHECK(slow.most == 2);
+  // A failed conversion publishes nothing, leaves no flight, and the next call converts.
+  slow.fail_once = true;
+  const int before = slow.runs;
+  CHECK(!cache->get_or_convert(slow, bytes("retry")));
+  const Path retry = cache->path_for(pipeline::CacheKey::of(slow, bytes("retry")));
+  CHECK(!pipeline::detail::in_flight(retry));
+  CHECK(cache->get_or_convert(slow, bytes("retry")).has_value());
+  CHECK(slow.runs == before + 2);
   std::filesystem::remove_all(root, ec);
 }

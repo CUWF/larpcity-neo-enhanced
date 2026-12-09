@@ -1,10 +1,8 @@
 // XStore as an offline console answers it (port of larp-hle
 // modules/xstore.rs): the game's own licence is local and active (a full,
-// owned game); the user owns no add-ons but those named in `LARP_OWNED`
-// (durables the user bought on their console account, whose licences are
-// then valid); what needs the store service (catalog, consumables, purchase
-// and update pages, collection ids, update checks) fails with the documented
-// store network error.
+// owned game); the user owns no add-ons; what needs the store service
+// (catalog, consumables, purchase and update pages, collection ids, update
+// checks) fails with the documented store network error.
 #pragma once
 
 #include <span>
@@ -52,12 +50,6 @@ namespace detail {
 // The licence handles: which one a title holds says whether it is valid.
 [[nodiscard]] const void* valid_license() noexcept;
 [[nodiscard]] const void* invalid_license() noexcept;
-// `LARP_OWNED` as ids: separated by commas, trimmed, upper case, no empty
-// ones.
-[[nodiscard]] std::vector<std::string> parse_owned(std::string_view text);
-// The store ids of add-ons the user owns on their console account
-// (`LARP_OWNED`, read once). Not set: none.
-[[nodiscard]] const std::vector<std::string>& owned_ids();
 }  // namespace detail
 
 }  // namespace larp::hle::xstore

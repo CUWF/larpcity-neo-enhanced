@@ -28,7 +28,8 @@
 //
 // The sixth batch (gameinput and its sdl and script) needs the in-game
 // settings menu (`crate::settings`, F10), which goes with the GPU layer:
-// `settings` below is its stand-in, a menu that is never open.
+// `settings` below was its stand-in, a menu that is never open; the menu is
+// ported now (larp/hle/settings_menu.h) and the three functions pass on to it.
 #pragma once
 
 #include <span>
@@ -52,32 +53,36 @@ namespace larp::hle::pending {
 [[nodiscard]] std::span<const xgameruntime::Interface> xstore_interfaces() noexcept;
 
 // The settings menu over the game (`crate::settings`, re-exported from its
-// `menu` module): what gameinput's poll needs of it.
-//
-// PLACEHOLDER VALUES: settings.rs only re-exports these constants from
-// settings/menu.rs, which was not among the files this port was made from,
-// so their numbers could not be copied. They are distinct bits here, in the
-// order gameinput's tables name them, and nothing but `input` below (which
-// ignores them) reads them. Take the exact values from menu.rs when the
-// menu is ported.
+// `menu` module): what gameinput's poll and the mouse need of it. The
+// actions' values are settings/menu.rs's at 06c7b857.
 namespace settings {
 
-/// The menu's actions, bits of `input`'s `held`.
-inline constexpr u32 TOGGLE = 1u << 0;
-inline constexpr u32 UP = 1u << 1;
-inline constexpr u32 DOWN = 1u << 2;
-inline constexpr u32 LEFT = 1u << 3;
-inline constexpr u32 RIGHT = 1u << 4;
-inline constexpr u32 CONFIRM = 1u << 5;
-inline constexpr u32 BACK = 1u << 6;
+/// The menu's actions, bits of `input_with_state`'s `held`.
+inline constexpr u32 UP = 1u << 0;
+inline constexpr u32 DOWN = 1u << 1;
+inline constexpr u32 LEFT = 1u << 2;
+inline constexpr u32 RIGHT = 1u << 3;
+inline constexpr u32 CONFIRM = 1u << 4;
+inline constexpr u32 BACK = 1u << 5;
+inline constexpr u32 PREV_PAGE = 1u << 6;
 inline constexpr u32 NEXT_PAGE = 1u << 7;
-inline constexpr u32 PREV_PAGE = 1u << 8;
+inline constexpr u32 TOGGLE = 1u << 8;
+/// F7: the first-person view's switch.
+inline constexpr u32 FIRST_PERSON = 1u << 9;
+/// Back to the default: the row (Space, X), the tab (F, Y).
+inline constexpr u32 RESET = 1u << 10;
+inline constexpr u32 RESET_ALL = 1u << 11;
 
-/// A poll's actions held on the host's pads and keyboard (`held`), and
-/// whether anything at all is held (`anything`). Returns whether the menu
-/// takes the input (the title then gets a pad at rest and no keys).
-/// Stand-in: there is no menu to open, so it never takes the input.
-[[nodiscard]] bool input(u32 held, bool anything) noexcept;
+/// The last input came from a pad alone (the menu's prompts follow it).
+void from_pad(bool pad) noexcept;
+
+/// A poll's actions held on the host's pads and keyboard (`held`), the pads'
+/// digital buttons and the keyboard's virtual keys. Returns whether the menu
+/// takes the input (the title then gets pads at rest and no keys).
+[[nodiscard]] bool input_with_state(u32 held, u32 pad_buttons, std::span<const u8> raw_vks) noexcept;
+
+/// The menu is open.
+[[nodiscard]] bool is_open() noexcept;
 
 }  // namespace settings
 

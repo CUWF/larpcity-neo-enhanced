@@ -19,6 +19,7 @@
 #include "check.h"
 #include "larp/gpu/device.h"
 #include "larp/gpu/list.h"
+#include "larp/gpu/pix.h"
 #include "larp/gpu/query.h"
 #include "larp/gpu/queue.h"
 #include "larp/gpu/resource.h"
@@ -63,7 +64,10 @@ using Constants = void (*)(ob::This, u32, u32, const u32*, u32);
 using Targets = void (*)(ob::This, u32, const u64*, i32, const u64*);
 using Write32 = void (*)(ob::This, u64, u32, u32, u32);
 using Write64 = void (*)(ob::This, u64, u64, u32, u32);
-using WaitValue = void (*)(ob::This, u64, u32, u64);
+// The 32-bit wait (address, comparison, reference, mask, flags) and the
+// 64-bit one (address, comparison, reference, flags).
+using Wait32 = void (*)(ob::This, u64, u32, u32, u32, u32);
+using Wait64 = void (*)(ob::This, u64, u32, u64, u32);
 using Sync = void (*)(ob::This, u32, u32, u64, u64);
 using Indirect = void (*)(ob::This, ob::This, u32, ob::This, u64, ob::This, u64);
 using ResolveQueries = void (*)(ob::This, ob::This, u32, u32, u32, ob::This, u64);
@@ -77,7 +81,6 @@ using ClearRtv = void (*)(ob::This, u64, const std::array<f32, 4>*, u32, const l
 using AllocateUpload = u8* (*)(ob::This, u32, u32);
 using Execute = void (*)(ob::This, u32, const ob::This*);
 
-using Counts = std::pair<u64, u64>;
 using Kept = std::pair<usize, u64>;
 using Use = std::pair<ob::This, u32>;
 
@@ -124,7 +127,8 @@ u64 address_of(const void* p) { return reinterpret_cast<u64>(p); }
 
 struct FakeHost {
   int id = 0;
-  bool open = false, touched = false, ends = false;
+  bool open = false, touched = false, ends = false, title = false;
+  int barriers_noted = 0, pix_depth = 0;
   int opens = 0, closes = 0, resets = 0, releases = 0;
   u64 scratch = 0;
   std::optional<li::Repeat> mark;
@@ -168,6 +172,7 @@ ID3D12CommandQueue* g_queue = nullptr;
 struct Seen {
   int hosts_made = 0, closed_made = 0, hosts_dropped = 0, states_made = 0, states_dropped = 0;
   bool host = true, late = false, fail_lists = false, indirect_runs = true;
+  int discards = 0;
   ob::This bound = nullptr;
   u64 piece = 0, owned = 0;
   int refused_writes = 0, sync_waits = 0;
@@ -265,6 +270,20 @@ li::ListHooks standin() {
     let_kept_go(fh(l));
   };
   h.host_list_untouched = [](const li::HostList* l) { return !fh(l)->touched; };
+  h.host_list_mark_title = [](li::HostList* l) { fh(l)->title = true; };
+  h.host_list_noted_barrier = [](const li::HostList* l) { ++fh(l)->barriers_noted; };
+  h.host_list_pix_set_marker = [](const li::HostList* l, std::string_view name) {
+    fh(l)->log.push_back("pix marker " + std::string(name));
+  };
+  h.host_list_pix_begin_event = [](const li::HostList* l, std::string_view name) {
+    fh(l)->log.push_back("pix begin " + std::string(name));
+    ++fh(l)->pix_depth;
+  };
+  h.host_list_pix_end_event = [](const li::HostList* l) {
+    fh(l)->log.push_back("pix end");
+    --fh(l)->pix_depth;
+  };
+  h.dlssfg_discard_recording = [](ob::This) { ++g.discards; };
   h.host_list_scratch_kept = [](const li::HostList* l) { return fh(l)->scratch; };
   h.host_list_end_at_write = [](const li::HostList* l) { fh(l)->ends = true; };
   h.host_list_ends_at_write = [](const li::HostList* l) { return fh(l)->ends; };
@@ -525,7 +544,6 @@ TEST(gpu_list_objects_with_no_host) {
   at<DispatchX>(list, 78)(list, 1, 1, 1, 1 << 5);
   at<Dispatch>(list, 127)(list, 1, 1, 1);
   at<DispatchMeshX>(list, 98)(list, 1, 0, 0, 0);
-  CHECK(li::take_counts() == Counts(4, 2) && li::take_counts() == Counts(0, 0));
   at<One>(list, 20)(list, 4);
   at<Table>(list, 35)(list, 0, 0x1000);
   at<Targets>(list, 50)(list, 0, nullptr, 0, nullptr);
@@ -547,8 +565,8 @@ TEST(gpu_list_objects_with_no_host) {
   at<Write64>(list, 70)(list, 0, 5, 0, 0);
   at<Write32>(list, 69)(list, 0, 5, 0, 0);
   // A wait is noted and cuts nothing.
-  at<WaitValue>(list, 71)(list, address_of(&word), 3, 1);
-  at<WaitValue>(list, 72)(list, 0, 3, 1);
+  at<Wait32>(list, 71)(list, address_of(&word), 3, 1, 0xFFFF'FFFFu, 0);
+  at<Wait64>(list, 72)(list, 0, 3, 1, 0);
   CHECK(!li::cut_list(list));
 
   // Query results: occlusion answers of a heap of ours, plausible values otherwise; nothing outside the buffer.
@@ -595,7 +613,6 @@ TEST(gpu_list_objects_with_no_host) {
   at<Indirect>(list, 59)(list, signature, 4, buffer, 0, nullptr, 0);
   at<Indirect>(list, 59)(list, nullptr, 4, buffer, 0, nullptr, 0);  // no signature: nothing
   CHECK(li::take_indirect() == 2 && li::take_indirect() == 0);
-  CHECK(li::take_counts() == Counts(3, 0));
 
   // Newer titles' lists (a device made as ID3D12Device11): every slot from 0x1d8 on two later, and
   // three methods of their own.
@@ -609,6 +626,12 @@ TEST(gpu_list_objects_with_no_host) {
   CHECK(table != older && table[58] == older[58] && table[61] == older[59] && table[62] == older[60]);
   CHECK(table[59] != older[59] && table[139] == older[137] && table[132] == older[130] && table[52] == older[52]);
   CHECK(table[142] != older[142] && table[146] != older[146] && table[148] != older[148]);
+  // list.rs's old_and_newer_list_marker_slots_match_title_layout: SetMarker, BeginEvent and EndEvent at
+  // 0x1c0..0x1d0 in both; InsertGpuMarker and InsertTimingMarker at 0x1d8 and 0x1e0 in newer lists only.
+  for (const usize slot : {56u, 57u, 58u}) CHECK(table[slot] == older[slot] && older[slot] != older[55]);
+  CHECK(older[56] != older[57] && older[57] != older[58] && table[60] != older[60] && table[59] != table[60]);
+  at<void (*)(ob::This, u8, const void*, u32)>(newer, 59)(newer, 1, nullptr, 0);  // no PIX module: nothing
+  at<void (*)(ob::This, u8)>(newer, 60)(newer, 1);
   CHECK(at<ResetX>(newer, 139)(newer, allocator, nullptr, 0) == ob::kOk);
   // Memory of the list's until its reset: zeroed, aligned, the CPU's to write.
   u8* const block = at<AllocateUpload>(newer, 148)(newer, 100, 64);
@@ -629,7 +652,6 @@ TEST(gpu_list_objects_with_no_host) {
 
   CHECK(drop(signature) == 0 && drop(heap) == 0 && drop(buffer) == 0);
   CHECK(drop(list) == 0 && drop(allocator) == 0);
-  (void)li::take_counts();
 }
 
 TEST(gpu_list_recording_cuts_and_submissions) {
@@ -707,7 +729,6 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   CHECK(!h0->touched);
 
   // Draws and dispatches, counted.
-  (void)li::take_counts();
   at<Draw>(list, 12)(list, 3, 1, 0, 0);
   at<DrawIndexed>(list, 13)(list, 6, 2, 1, -2, 3);
   at<Dispatch>(list, 14)(list, 1, 2, 3);
@@ -720,7 +741,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   CHECK(same(take(state_of(list)->log),
              {"draw 3 1 0 0", "indexed 6 2 1 -2 3", "dispatch 1 2 3 groups", "dispatch 8 8 1 threads",
               "dispatch 8 8 1 groups", "mesh 5", "mesh 6", ("pipeline " + hex(address_of(&other_pipeline))).c_str()}));
-  CHECK(li::take_counts() == Counts(5, 3) && g.bound == &other_pipeline && h0->touched);
+  CHECK(g.bound == &other_pipeline && h0->touched);
 
   // Indirect execution: one argument, its records in a buffer; the console's single-pass dispatch runs as a
   // dispatch; what the draw state does not run is counted.
@@ -746,7 +767,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
               "queried true",
               std::format("indirect 0 16 4 {} {}", (buffer_at + 32) % 4096, (buffer_at + 8) % 4096).c_str(),
               "queried false"}));
-  CHECK(li::take_indirect() == 3 && li::take_counts() == Counts(5, 0));
+  CHECK(li::take_indirect() == 3);
 
   // Queries and barrier groups go to their parts with the host list.
   at<void (*)(ob::This, ob::This, u32, u32)>(list, 28)(list, nullptr, 0, 5);
@@ -761,19 +782,19 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   // A wait before any work cuts nothing: it stands before the host list.
   u32 value32 = 0;
   u64 value64 = 0;
-  at<WaitValue>(list, 71)(list, address_of(&value32), 3, 5);
+  at<Wait32>(list, 71)(list, address_of(&value32), 3, 5, 0xFFFF'FFFFu, 0);
   CHECK(li::cut_list(list) && host_of(list) == h0 && g.hosts_made == 1 && h0->closes == 0);
   // A wait after work cuts the list: the host list so far is closed and kept, a new one takes what the title
   // set so far and its open queries.
   at<Draw>(list, 12)(list, 3, 1, 0, 0);
-  at<WaitValue>(list, 72)(list, address_of(&value64), 7, 9);
+  at<Wait64>(list, 72)(list, address_of(&value64), 7, 9, 0);
   FakeHost* const h1 = host_of(list);
   CHECK(h1 != h0 && h1->open && g.hosts_made == 2 && h0->closes == 1 && !h0->open);
   CHECK(same(take(h0->log), {"hand over"}) && same(take(h1->log), {"take over 0x77"}));
   CHECK(same(take(state_of(list)->log), {"draw 3 1 0 0", "replay on 1"}));
   CHECK(ids(li::host_lists_of(list)) == std::vector<int>({0, 1}));
   // A wait right after another joins it.
-  at<WaitValue>(list, 71)(list, address_of(&value32), 3, 6);
+  at<Wait32>(list, 71)(list, address_of(&value32), 3, 6, 0xFFFF'FFFFu, 0);
   CHECK(host_of(list) == h1 && g.hosts_made == 2);
   at<Draw>(list, 12)(list, 1, 1, 0, 0);
   CHECK(at<Plain>(list, 9)(list) == ob::kOk && h1->closes == 1);
@@ -786,10 +807,10 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   // The submission takes it part by part: an entry begins at every part with waits.
   std::vector<qu::Part> parts = li::detach_parts(named);
   REQUIRE(parts.size() == 2);
-  CHECK(parts[0].waits.size() == 1 && parts[0].waits[0].address == address_of(&value32) && !parts[0].waits[0].wide);
+  CHECK(parts[0].waits.size() == 1 && parts[0].waits[0].address == address_of(&value32) && parts[0].waits[0].mask == 0xFFFF'FFFFu);
   CHECK(parts[0].waits[0].comparison == 3 && parts[0].waits[0].reference == 5);
   CHECK(ids(li::hosts_of(parts[0].taken)) == std::vector<int>({0}) && parts[0].taken.order() == std::vector<usize>{0});
-  CHECK(parts[1].waits.size() == 2 && parts[1].waits[0].wide && parts[1].waits[1].reference == 6);
+  CHECK(parts[1].waits.size() == 2 && !parts[1].waits[0].mask && parts[1].waits[1].reference == 6);
   CHECK(ids(li::hosts_of(parts[1].taken)) == std::vector<int>({1}) && parts[1].taken.order() == std::vector<usize>{0});
   // The list is left a closed host list and a state for its next reset.
   FakeHost* const h2 = host_of(list);
@@ -809,7 +830,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   // The next cut takes one of them, opened, and makes none; a reset lets the parts not submitted go.
   CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk && h2->open);
   at<Draw>(list, 12)(list, 1, 1, 0, 0);
-  at<WaitValue>(list, 71)(list, address_of(&value32), 3, 5);
+  at<Wait32>(list, 71)(list, address_of(&value32), 3, 5, 0xFFFF'FFFFu, 0);
   CHECK(host_of(list) == h1 && h1->opens == 1 && g.hosts_made == 2 && li::detail::idle().first == 1);
   CHECK(li::detail::idle().second == 0 && li::cut_list(list));
   CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk);
@@ -853,7 +874,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   const ob::This writer = make_list(allocator);
   REQUIRE(writer != nullptr);
   FakeHost* const w0 = host_of(writer);
-  at<WaitValue>(writer, 72)(writer, address_of(&slot), 7, 1);  // names the slot
+  at<Wait64>(writer, 72)(writer, address_of(&slot), 7, 1, 0);  // names the slot
   at<Draw>(writer, 12)(writer, 1, 1, 0, 0);
   at<Write64>(writer, 70)(writer, address_of(&other), 4, 0, 0);  // not waited for: where it stands
   CHECK(host_of(writer) == w0 && w0->writes.size() == 1 && !w0->ends);
@@ -921,7 +942,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   CHECK(at<Reset>(second, 10)(second, allocator, nullptr) == ob::kOk);
   at<Draw>(list, 12)(list, 1, 1, 0, 0);
   value32 = 0;
-  at<WaitValue>(second, 71)(second, address_of(&value32), 3, 1);
+  at<Wait32>(second, 71)(second, address_of(&value32), 3, 1, 0xFFFF'FFFFu, 0);
   at<Draw>(second, 12)(second, 1, 1, 0, 0);
   const int list_host = host_of(list)->id, second_host = host_of(second)->id;
   (void)take(state_of(list)->log);
@@ -950,7 +971,7 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   const qu::Taken nothing = li::detach(std::span(&list, 1));
   CHECK(li::hosts_of(nothing).empty() && nothing.order().empty() && host_of(list) == kept);
   // A wait with no host list to go on in stands before the part it was recorded in.
-  at<WaitValue>(list, 71)(list, address_of(&value32), 3, 1);
+  at<Wait32>(list, 71)(list, address_of(&value32), 3, 1, 0xFFFF'FFFFu, 0);
   CHECK(host_of(list) == kept && li::cut_list(list) && li::host_lists_of(list).size() == 1);
   g.fail_lists = false;
 
@@ -959,7 +980,6 @@ TEST(gpu_list_recording_cuts_and_submissions) {
   li::detail::reset();
   CHECK(g.hosts_made + g.closed_made == g.hosts_dropped && g.states_made == g.states_dropped);
   li::set_list_hooks({});
-  (void)li::take_counts();
   (void)li::take_indirect();
 }
 
@@ -1315,5 +1335,97 @@ TEST(gpu_list_copies_and_clears_through_host_d3d12) {
   g_dev = nullptr;
   rs::set_resource_hooks({});
   li::set_list_hooks({});
-  (void)li::take_counts();
+}
+
+// list.rs's replay_open_pix_restores_scopes_across_cut_and_end_at_write and
+// list_event_cap_keeps_open_events_and_host_pix_depth_in_sync, through the
+// lists' own slots.
+TEST(gpu_list_pix_events_follow_the_title_list) {
+  gpu::device::detail::reset_newer();
+  li::detail::reset();
+  g = {};
+  li::set_list_hooks(standin());
+  gpu::pix::PixHooks p;
+  p.enabled = [] { return true; };
+  p.forward_enabled = [] { return true; };
+  p.decode_marker_ptr = [](gpu::pix::EventKind kind, u32, const void* data, u32 size) {
+    gpu::pix::DecodedMarker m;
+    m.kind = kind;
+    m.name.assign(static_cast<const char*>(data), size);
+    return std::optional(m);
+  };
+  gpu::pix::set_pix_hooks(p);
+  using Marker = void (*)(ob::This, u32, const void*, u32);
+  const auto named = [](ob::This list, usize slot, const char* name) {
+    at<Marker>(list, slot)(list, 0, name, static_cast<u32>(std::strlen(name)));
+  };
+  const auto end = [](ob::This list) { at<void (*)(ob::This)>(list, 58)(list); };
+  // What a host list was told after a cut: the queries taken over from `from`, then `rest`.
+  const auto continued = [](FakeHost* host, const FakeHost* from, std::initializer_list<const char*> rest) {
+    std::vector<std::string> log = take(host->log);
+    if (log.empty() || log[0] != "take over " + hex(0x77 + static_cast<u64>(from->id))) return false;
+    log.erase(log.begin());
+    return same(log, rest);
+  };
+
+  const ob::This allocator = make_allocator();
+  const ob::This list = make_list(allocator);
+  REQUIRE(allocator != nullptr && list != nullptr);
+  FakeHost* const h0 = host_of(list);
+  REQUIRE(h0 != nullptr);
+  CHECK(h0->title);  // a host list made for a title list is marked as one
+  named(list, 57, "Frame");
+  named(list, 57, "Shadows");
+  named(list, 56, "Here");
+  CHECK(same(take(h0->log), {"pix begin Frame", "pix begin Shadows", "pix marker Here"}));
+  // A cut: the events open on the title list are begun again on the host list that continues it.
+  u32 value = 0;
+  at<Draw>(list, 12)(list, 3, 1, 0, 0);
+  at<Wait32>(list, 71)(list, address_of(&value), 3, 1, 0xFFFF'FFFFu, 0);
+  FakeHost* const h1 = host_of(list);
+  REQUIRE(h1 != h0);
+  CHECK(h1->title && continued(h1, h0, {"pix begin Frame", "pix begin Shadows"}));
+  end(list);
+  CHECK(same(take(h1->log), {"pix end"}));
+  // And at a bottom-of-pipe write a queue may wait for.
+  g.late = true;
+  at<Draw>(list, 12)(list, 3, 1, 0, 0);
+  at<Write32>(list, 69)(list, address_of(&value), 1, 0, 0);
+  FakeHost* const h2 = host_of(list);
+  REQUIRE(h2 != h1);
+  CHECK(h1->ends && continued(h2, h1, {"pix begin Frame"}));
+  end(list);
+  end(list);  // none open: not passed on
+  CHECK(same(take(h2->log), {"pix end"}) && h2->pix_depth == 0);
+
+  // The limit: the events over it are counted, not begun, and their ends taken first.
+  const usize limit = gpu::pix::kMaxListEventDepth;
+  for (usize i = 0; i < limit + 2; ++i) named(list, 57, "Deep");
+  CHECK(h2->pix_depth == static_cast<int>(limit) && h2->log.size() == limit);
+  end(list);
+  end(list);
+  CHECK(h2->pix_depth == static_cast<int>(limit) && h2->log.size() == limit);
+  end(list);
+  CHECK(h2->pix_depth == static_cast<int>(limit) - 1 && h2->log.back() == "pix end");
+  // A reset forgets the open events (the host list's own reset ends its scopes).
+  const int discards = g.discards;
+  CHECK(at<Reset>(list, 10)(list, allocator, nullptr) == ob::kOk && g.discards == discards + 1);
+  FakeHost* const h3 = host_of(list);
+  h3->log.clear();
+  h3->pix_depth = 0;
+  end(list);
+  CHECK(h3->log.empty());
+  at<Draw>(list, 12)(list, 3, 1, 0, 0);
+  at<Wait32>(list, 71)(list, address_of(&value), 3, 1, 0xFFFF'FFFFu, 0);
+  CHECK(host_of(list) != h3 && continued(host_of(list), h3, {}));
+
+  // Not forwarded: nothing reaches the host list, and nothing is kept.
+  p.forward_enabled = [] { return false; };
+  gpu::pix::set_pix_hooks(p);
+  named(list, 57, "Quiet");
+  CHECK(host_of(list)->log.empty());
+  CHECK(drop(list) == 0 && g.discards == discards + 2 && drop(allocator) == 0);
+  gpu::pix::set_pix_hooks({});
+  li::detail::reset();
+  li::set_list_hooks({});
 }

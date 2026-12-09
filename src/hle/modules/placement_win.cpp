@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include "larp/core/log.h"
+#include "larp/core/switch.h"
 #include "larp/hle/gpu_hooks.h"
 #include "larp/hle/host.h"
 
@@ -29,7 +30,6 @@ namespace larp::hle::placement {
 namespace {
 
 // Processors the console gives a title, numbered from 0.
-constexpr usize kConsoleProcessors = 14;
 
 // Why the host has no core for each console processor.
 struct NoCores {
@@ -138,9 +138,13 @@ ClassedCores classed_cores() {
 
 // The host's better cores, as a mask of their processors: of its cores of
 // the fastest class, those under the largest third-level cache where the
-// sizes of those caches differ (a processor with the stacked cache on one
-// half of its cores), else all of that class. nullopt where the host does
-// not describe its cores or has several processor groups.
+// sizes of those caches differ, or one large enough where caches of equal
+// size lie over several dies and the mode picks one (one_domain(),
+// largest_cache_mask()); otherwise all of that
+// class. nullopt where the host does not describe its cores or has several
+// processor groups.
+Mode mode();  // below: the mode, read when first asked
+
 std::optional<u64> better() {
   // A cache's entry: its level at 8, its size at 12, its processors' mask at
   // 40 and their group at 48.
@@ -162,12 +166,7 @@ std::optional<u64> better() {
       if ((cache.second & fast) != 0) caches.push_back(cache);
     }
   }
-  u64 largest = 0;
-  for (const auto& cache : caches) largest = std::max(largest, cache.first);
-  u64 under = 0;
-  for (const auto& cache : caches) {
-    if (cache.first == largest) under |= cache.second;
-  }
+  const u64 under = largest_cache_mask(caches, fast, one_domain(mode()));
   return (under & fast) != 0 ? (under & fast) : fast;
 }
 
@@ -225,9 +224,6 @@ const Cores& cores() {
   return all;
 }
 
-// What `LARP_CORES` asks for (the module's text).
-enum class Mode : u8 { Fast, Title, Free };
-
 // The variable's value; nullopt when it is not set.
 std::optional<std::string> environment(const char* name) {
   const DWORD need = ::GetEnvironmentVariableA(name, nullptr, 0);
@@ -239,22 +235,8 @@ std::optional<std::string> environment(const char* name) {
 }
 
 Mode read_mode() {
-  Mode mode = Mode::Fast;
-  if (const std::optional<std::string> value = environment("LARP_CORES")) {
-    std::string_view text = *value;
-    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; };
-    while (!text.empty() && space(text.front())) text.remove_prefix(1);
-    while (!text.empty() && space(text.back())) text.remove_suffix(1);
-    if (text == "title") {
-      mode = Mode::Title;
-    } else if (text == "free") {
-      mode = Mode::Free;
-    } else if (text != "fast") {
-      LARP_LOG(Warn, "hle.placement",
-               "thread placement: LARP_CORES is none of fast, title and free; fast is used",
-               log_arg("LARP_CORES", text));
-    }
-  }
+  const std::optional<std::string> value = environment("LARP_CORES");
+  const Mode mode = parse_mode(value ? std::optional<std::string_view>(*value) : std::nullopt);
   if (mode == Mode::Free) LARP_LOG(Info, "hle.placement", "thread placement: LARP_CORES=free; nothing is bound");
   return mode;
 }
@@ -304,7 +286,7 @@ std::optional<uptr> chosen() {
 // process's processors, where they are fewer than those; otherwise none, and
 // nothing is bound.
 std::optional<uptr> bound_to() {
-  static const std::optional<uptr> bound = mode() == Mode::Fast ? chosen() : std::nullopt;
+  static const std::optional<uptr> bound = mode() == Mode::Fast || mode() == Mode::Ccd ? chosen() : std::nullopt;
   return bound;
 }
 
@@ -474,6 +456,41 @@ i32 SetThreadGroupAffinity(void* thread, const GroupAffinity* affinity, GroupAff
   if (previous == nullptr) return 1;
   // What the thread has, as the call would have told it.
   return LARP_HLE_HOST("kernel32.dll", "GetThreadGroupAffinity", i32(void*, GroupAffinity*))(thread, previous);
+}
+
+Mode parse_mode(std::optional<std::string_view> value, bool amd) {
+  static constexpr std::string_view kWords[] = {"fast", "title", "free"};
+  static constexpr std::string_view kAmdWords[] = {"fast", "ccd", "title", "free"};
+  const std::optional<std::string_view> word =
+      switches::word_in("LARP_CORES", value, amd ? std::span<const std::string_view>(kAmdWords) : std::span<const std::string_view>(kWords));
+  if (word == "ccd") return Mode::Ccd;
+  if (word == "title") return Mode::Title;
+  if (word == "free") return Mode::Free;
+  return Mode::Fast;
+}
+
+u64 largest_cache_mask(std::span<const std::pair<u64, u64>> caches, u64 fast, bool one_domain) {
+  std::optional<u64> largest;
+  for (const auto& [size, mask] : caches) {
+    if ((mask & fast) != 0 && (!largest || size > *largest)) largest = size;
+  }
+  if (!largest) return 0;
+  std::vector<u64> masks;
+  for (const auto& [size, mask] : caches) {
+    if (size == *largest && (mask & fast) != 0) masks.push_back(mask & fast);
+  }
+  std::sort(masks.begin(), masks.end());
+  masks.erase(std::unique(masks.begin(), masks.end()), masks.end());
+  std::stable_sort(masks.begin(), masks.end(),
+                   [](u64 a, u64 b) { return std::countr_zero(a) < std::countr_zero(b); });
+  if (one_domain && masks.size() > 1) {
+    for (const u64 mask : masks) {
+      if (static_cast<usize>(std::popcount(mask)) >= kConsoleProcessors) return mask;
+    }
+  }
+  u64 all = 0;
+  for (const u64 mask : masks) all |= mask;
+  return all;
 }
 
 HleModule module() {

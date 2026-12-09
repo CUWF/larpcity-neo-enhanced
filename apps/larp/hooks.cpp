@@ -7,9 +7,21 @@
 // count), and the render phases' zones, which exist only in a build that is
 // a profiler's client (`render_phases` returns at once, as the Rust's does
 // without one).
+//
+// Synced to the released source (06c7b857). Of its hooks, not here: the
+// spatial audio initializer's detour (larp-hle spatial_fallback.rs, not
+// ported; `spatial_audio_init` says so) and the virtual HUD (hud_virtual.rs:
+// `frame_reset_for_hud`, the calls at the frame's begin and at the frame
+// reset, the staged legacy size and live pool size of `ultrawide_output`).
+// The camera selector is hooked with the loader's entry hook, which keeps
+// the registers as the Rust's own thunk does.
 #include "hooks.h"
 
 #include <intrin.h>
+#include <windows.h>
+// windows.h: `near` and `far` are names here.
+#undef near
+#undef far
 
 #include <array>
 #include <atomic>
@@ -18,9 +30,11 @@
 #include <cstdlib>
 #include <mutex>
 
+#include "larp/core/hash.h"
 #include "larp/hle/modules/dstorage.h"
 #include "larp/hle/modules/xmem.h"
 #include "larp/hle/rainrange.h"
+#include "larp/loader/callhook.h"
 #include "larp/loader/tls.h"
 #include "title.h"
 
@@ -73,52 +87,117 @@ u64 wc_heap_free(u64 allocator, u64 at) {
 
 SettingsCalls g_settings;
 
-std::array<game::Tuple3<usize, u8, u32>, 2> g_budget_sites{};
-uptr g_budget_base = 0;
-
 std::array<u8, 5> imm32(u8 opcode, u32 n) noexcept {
   std::array<u8, 5> code{opcode, 0, 0, 0, 0};
   std::memcpy(code.data() + 1, &n, 4);
   return code;
 }
 
-// The back-buffer block's budget patched for a `w` x `h` output, once a run.
-void patch_backbuffer_budget(u32 w, u32 h) {
-  static std::atomic<bool> done{false};
-  const std::optional<u32> size = backbuffer_budget_for(w, h);
-  if (!size) return;
-  if (done.exchange(true, std::memory_order_acq_rel)) return;
-  usize patched = 0;
-  for (const auto& [rva, opcode, stock] : g_budget_sites) {
-    // The table is for this exact image; the stock bytes are compared before
-    // the write; the back buffers' creation, the only code that runs these,
-    // has not run yet.
-    if (const auto r = detour::patch(g_budget_base + rva, imm32(opcode, stock), imm32(opcode, *size)); r) {
-      ++patched;
-    } else {
-      say(Level::Warn, "hook: back-buffer budget at title+{:#x} not patched: {}", rva, why(r.error()));
-    }
+// ------------------------------------------------------ the audio output
+
+// Whether the title is in its mode without an audio output, as the last
+// `audio_output_mode` saw it.
+std::atomic<bool> g_audio_no_output{false};
+
+// Entered at `aud_engine_set_no_output_q(engine, on)`: says when the title
+// gives up on an audio output, and when it has one again after that.
+void audio_output_mode(callhook::Regs* regs) {
+  const bool on = (regs->rdx & 0xFF) != 0;
+  const bool was = g_audio_no_output.exchange(on, std::memory_order_relaxed);
+  if (on && !was) {
+    say(Level::Warn,
+        "audio: the title found no audio output it could use and runs without sound (it may stay silent until the "
+        "playback device changes or the game restarts)");
+  } else if (!on && was) {
+    say(Level::Info, "audio: the title has an output again");
   }
-  say(Level::Info,
-      "hook: back-buffer block of {:#x} bytes for a {}x{} output (the UI plane at 4K), {} of 2 budgets patched", *size,
-      w, h, patched);
 }
 
-// The budget of the block the title's back buffers are carved from, sized
-// for this run's output where it is not 4K. `tex_backbuffers_create_q` hands
-// a budget by console class to an allocation hook, which takes one block of
-// that size and carves every back buffer from it; the title then breaks
-// unless under 2 MiB of the block is left. So the budget is the use rounded
-// up to 2 MiB, not a most. Patched now where the run's size is known (the
-// environment), else at the title's first settings apply, which names it
-// and comes before the device is made.
-void backbuffer_budget(const game::hooks::Capacities& c, uptr base) {
-  g_budget_sites = c.backbuffer_budget;
-  g_budget_base = base;
-  if (g_settings.output_size != nullptr) {
-    if (const auto size = g_settings.output_size()) patch_backbuffer_budget(size->first, size->second);
-  }
-  if (g_settings.on_output != nullptr) g_settings.on_output(&patch_backbuffer_budget);
+// ------------------------------------------------------ the range allocator
+
+// `sub_140BC0380(this, size, slot)` as it was.
+std::atomic<uptr> g_slot_ensure{0};
+// The allocator's recursive critical section, as the image has it: the
+// object, the lock and the unlock.
+std::atomic<uptr> g_allocator_lock_object{0};
+std::atomic<uptr> g_allocator_lock{0};
+std::atomic<uptr> g_allocator_unlock{0};
+// The allocator's capacity, watermark and two list heads, and whether the
+// one-shot log of them has run.
+std::array<std::atomic<uptr>, 4> g_range_globals{};
+std::atomic<bool> g_range_logged{false};
+
+// Says once what the allocator's globals hold: the node array's capacity,
+// the free-range watermark and the two reserved list heads, and whether the
+// heads are the init's adjacent top pair (values capacity-2/capacity-1, one
+// apart; the globals themselves sit two bytes apart). That is what makes the
+// free-node patch's `jbe` exactly the out-of-range half rather than a guess
+// (issue #395).
+void range_geometry_once() {
+  if (g_range_logged.exchange(true, std::memory_order_relaxed)) return;
+  // The title's four globals in its mapped image, read as the title writes
+  // them (a u32 and three u16).
+  const u32 capacity = *reinterpret_cast<const volatile u32*>(g_range_globals[0].load(std::memory_order_relaxed));
+  const u16 watermark = *reinterpret_cast<const volatile u16*>(g_range_globals[1].load(std::memory_order_relaxed));
+  const u16 head_a = *reinterpret_cast<const volatile u16*>(g_range_globals[2].load(std::memory_order_relaxed));
+  const u16 head_b = *reinterpret_cast<const volatile u16*>(g_range_globals[3].load(std::memory_order_relaxed));
+  say(Level::Info,
+      "hook: range allocator's nodes, watermark, heads (heads adjacent, capacity-2/capacity-1: {}) capacity={} "
+      "watermark={} head_a={} head_b={}",
+      static_cast<u16>(head_a + 1) == head_b, capacity, watermark, head_a, head_b);
+}
+
+// In place of `sub_140BC0380`: the slot's A and B sizes are read, the four
+// free/alloc helpers are called and the tail call runs as one step under the
+// allocator's own lock, so two workers cannot both pass the size test on one
+// slot and overwrite a live node (issue #395: a list cycle a walker spins on,
+// or a dangling -1 link whose merge writes 20 bytes times 0xFFFFFFFF past
+// the array). The helpers take the same object and it is recursive, so their
+// own lock/unlock nest.
+uptr slot_ensure_locked(uptr self, u32 size, uptr slot) {
+  // All stored before the detour is placed, and never changed.
+  const auto lock = fn<void (*)(uptr)>(g_allocator_lock.load(std::memory_order_relaxed));
+  const auto unlock = fn<void (*)(uptr)>(g_allocator_unlock.load(std::memory_order_relaxed));
+  const auto original = fn<uptr (*)(uptr, u32, uptr)>(g_slot_ensure.load(std::memory_order_acquire));
+  const uptr object = g_allocator_lock_object.load(std::memory_order_relaxed);
+  range_geometry_once();
+  lock(object);
+  const uptr out = original(self, size, slot);
+  unlock(object);
+  return out;
+}
+
+// ----------------------------------------------------------- the UI pool
+
+constexpr std::string_view kRetailBuild = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+
+// The settings collection's copy (0x1D70750), which every settings store
+// goes through (the init's apply, the runtime updates, the backups): its
+// last store of the video block and the `vzeroupper` after it (11 bytes).
+// The video settings start at collection +0x450, so the legacy UI flag is at
+// +0x638 (settings +0x1E8, byte), the legacy UI size at +0x63C/+0x640
+// (+0x1EC/+0x1F0) and the output size at +0x654/+0x658 (+0x204/+0x208).
+constexpr u32 kSettingsCopy = 0x01d7'0b98;
+constexpr std::string_view kStockSettingsCopy = "9d8829e6720f7624fd7004b8905ccfd6e1d9c6610ec186100f8350e091344038";
+constexpr usize kSettingsCopyLen = 11;
+// Padding (`int3`, 60 bytes from 0x55FF284) between two functions, inside
+// the mapped code: the cave is kSettingsCave (hooks.h), this long.
+constexpr usize kSettingsCaveLen = 59;
+
+// `jmp cave` and NOPs over the copy's last store.
+std::array<u8, kSettingsCopyLen> settings_copy_bytes() noexcept {
+  std::array<u8, kSettingsCopyLen> site;
+  site.fill(0x90);
+  site[0] = 0xe9;
+  const i32 to = static_cast<i32>(i64{kSettingsCave} - (i64{kSettingsCopy} + 5));
+  std::memcpy(site.data() + 1, &to, 4);
+  return site;
+}
+
+std::string hex_of(std::span<const u8> bytes) {
+  std::string hex;
+  for (const u8 b : blake3_256(bytes)) hex += std::format("{:02x}", b);
+  return hex;
 }
 
 // ------------------------------------------------------- streamed chunks
@@ -363,8 +442,11 @@ std::atomic<uptr> g_ingame_tick{0};
 
 // In place of `frame_game_state_ingame_tick_q(state)`: the function, between
 // the driver's sleep with the start of a frame's simulation and that
-// simulation's end (larp_gpu::reflex).
+// simulation's end (larp_gpu::reflex). In the AMD flavor (hooks.rs of the AMD
+// line) the driver's Anti-Lag 2 update goes first, as its SDK asks for the
+// update immediately before the input is read (larp_gpu::antilag).
 uptr ingame_ticking(uptr state) {
+  layer::antilag_tick_start();
   layer::reflex_tick_begin();
   const uptr result = fn<uptr (*)(uptr)>(g_ingame_tick.load(std::memory_order_acquire))(state);
   layer::reflex_tick_end();
@@ -541,11 +623,14 @@ std::atomic<uptr> g_upscaler_caps{0};
 // where it picked the title's own upscaler (6) on a device that is not a
 // Series S, FidelityFX (7) under the same condition on the caps as its
 // Series S branch (0x40), read after the call (it fills them on first use),
-// while the settings have DLSS or FSR as the title last took them.
+// while the settings have DLSS or FSR as the title last took them. When no PC
+// upscaler answers (or the settings chose the title's own), a console's
+// FidelityFX pick (7) falls back to the title's own upscaler (6), so that the
+// console's FidelityFX shaders, which do not translate, are not run.
 u32 upscaler_mode_picked() {
   const u32 picked = fn<u32 (*)()>(g_pick_mode.load(std::memory_order_acquire))();
   const u8 caps = *reinterpret_cast<const volatile u8*>(g_upscaler_caps.load(std::memory_order_relaxed));
-  const u32 answered = picked == 6 && (caps & 0x40) != 0 && layer::dlss_answers() ? 7 : picked;
+  const u32 answered = map_upscaler_mode(picked, caps, layer::dlss_answers());
   layer::dlss_mode_picked(picked, answered);
   return answered;
 }
@@ -778,13 +863,94 @@ uptr title_tls_block() noexcept {
   return get<uptr>(array + index * 8);
 }
 
-std::optional<u32> backbuffer_budget_for(u32 w, u32 h) noexcept {
-  if ((w == 3840 && h == 2160) || w == 0 || h == 0) return std::nullopt;
-  const auto surface = [](u32 sw, u32 sh) { return u64{(sw + 127) / 128} * u64{(sh + 127) / 128} * 0x10000; };
-  const u64 use = 2 * surface(3840, 2160) + 2 * surface(w, h);
-  const u64 rounded = (use + 0x1F'FFFF) / 0x20'0000 * 0x20'0000;
-  if (rounded > 0xFFFF'FFFFull) return std::nullopt;
-  return static_cast<u32>(rounded);
+u32 ui_pool_bytes_for(u32 w, u32 h) noexcept { return ui_pool_bytes_for_layout({3840, 2160}, {w, h}); }
+
+u32 ui_pool_bytes_for_layout(std::pair<u32, u32> legacy, std::pair<u32, u32> output) noexcept {
+  const auto surface_64k = [](std::pair<u32, u32> size) {
+    return u64{(size.first + 127) / 128} * u64{(size.second + 127) / 128} * 65'536;
+  };
+  const u64 total = surface_64k(legacy) * 2 + surface_64k(output) * 2;
+  const u64 unit = u64{2} << 20;
+  return static_cast<u32>((total + unit - 1) / unit * unit);
+}
+
+// Our code for the cave: the copy's store (as `vmovdqu`, the same store),
+// then the three settings as the smaller console has them, with `output` as
+// the output, and the jump back after the patched site.
+std::optional<std::vector<u8>> settings_cave_bytes(uptr base, std::pair<u32, u32> output, std::pair<u32, u32> legacy,
+                                                   std::optional<uptr> stage) {
+  const auto fits = [](i64 d) { return d >= INT32_MIN && d <= INT32_MAX; };
+  std::vector<u8> cave;
+  cave.reserve(kSettingsCaveLen);
+  const auto bytes = [&cave](std::initializer_list<u8> b) { cave.insert(cave.end(), b); };
+  const auto le32 = [&cave](i32 v) {
+    u8 b[4];
+    std::memcpy(b, &v, 4);
+    cave.insert(cave.end(), b, b + 4);
+  };
+  const auto pair = [&cave](u32 w, u32 h) {
+    const u64 v = (u64{h} << 32) | u64{w};
+    u8 b[8];
+    std::memcpy(b, &v, 8);
+    cave.insert(cave.end(), b, b + 8);
+  };
+  bytes({0xc5, 0xfe, 0x7f, 0x86, 0x38, 0x06, 0, 0});  // vmovdqu [rsi+0x638], ymm0
+  bytes({0xc6, 0x86, 0x38, 0x06, 0, 0, 0x01});        // mov byte [rsi+0x638], 1
+  if (stage) {
+    // The same aligned pair is read by the redirected UI-size references.
+    bytes({0x48, 0x8b, 0x05});  // mov rax, [rip + disp32]
+    const i64 next = static_cast<i64>(base) + kSettingsCave + static_cast<i64>(cave.size()) + 4;
+    const i64 displacement = static_cast<i64>(*stage) - next;
+    if (!fits(displacement)) return std::nullopt;
+    le32(static_cast<i32>(displacement));
+  } else {
+    bytes({0x48, 0xb8});  // mov rax, legacy size
+    pair(legacy.first, legacy.second);
+  }
+  bytes({0x48, 0x89, 0x86, 0x3c, 0x06, 0, 0});  // mov [rsi+0x63c], rax
+  bytes({0x48, 0xb8});                          // mov rax, output size
+  pair(output.first, output.second);
+  bytes({0x48, 0x89, 0x86, 0x54, 0x06, 0, 0});  // mov [rsi+0x654], rax
+  bytes({0xc5, 0xf8, 0x77});                    // vzeroupper
+  const i64 back = i64{kSettingsCopy} + static_cast<i64>(kSettingsCopyLen) -
+                   (i64{kSettingsCave} + static_cast<i64>(cave.size()) + 5);
+  cave.push_back(0xe9);  // jmp back
+  if (!fits(back)) return std::nullopt;
+  le32(static_cast<i32>(back));
+  if (cave.size() > kSettingsCaveLen) return std::nullopt;
+  return cave;
+}
+
+u32 map_upscaler_mode(u32 picked, u8 caps, bool pc_upscaler_answers) noexcept {
+  if (pc_upscaler_answers) return picked == 6 && (caps & 0x40) != 0 ? 7 : picked;
+  return picked == 7 ? 6 : picked;
+}
+
+// ---- the first-person view (larp-hle firstperson.rs)
+namespace {
+constexpr u32 kFirstPerson = 2;
+std::atomic<bool> g_first_person_on{false};
+// The mode is ours, and what the title's was.
+std::atomic<bool> g_first_person_held{false};
+std::atomic<u32> g_first_person_saved{0};
+}  // namespace
+
+void first_person_set(bool on) noexcept { g_first_person_on.store(on, std::memory_order_release); }
+bool first_person_on() noexcept { return g_first_person_on.load(std::memory_order_acquire); }
+
+void first_person_selecting(u32* mode) noexcept {
+  u32 now;
+  std::memcpy(&now, mode, 4);
+  if (first_person_on()) {
+    if (now != kFirstPerson) {
+      if (!g_first_person_held.exchange(true, std::memory_order_relaxed))
+        g_first_person_saved.store(now, std::memory_order_relaxed);
+      std::memcpy(mode, &kFirstPerson, 4);
+    }
+  } else if (g_first_person_held.exchange(false, std::memory_order_relaxed)) {
+    const u32 saved = g_first_person_saved.load(std::memory_order_relaxed);
+    std::memcpy(mode, &saved, 4);
+  }
 }
 
 // The physical chunks of a resource map as the title lays it out: counts of
@@ -858,6 +1024,70 @@ void constant_uploads(std::string_view blake3_hex, uptr base) {
       h->constant_alignments.size());
 }
 
+// Points the early return of the title's audio mix, taken when it has no
+// output stream, at the function's own exit that gives the stream manager's
+// lock back, and says when the title runs without an output
+// (`game::hooks::AudioMixUnlock`), if it is a build we have them for.
+// Without the first, once the title's setup of the playback device has
+// failed the audio thread waits for the lock forever and the title breaks
+// when an effect command buffer is full.
+void audio_mix_unlock(std::string_view blake3_hex, uptr base) {
+  const game::hooks::Hooks* const h = table(blake3_hex);
+  if (h == nullptr || !h->audio_mix_unlock) {
+    say(Level::Warn,
+        "hook: none for this build (audio mix lock): without a playback device the title's audio stalls and it "
+        "breaks");
+    return;
+  }
+  const game::hooks::AudioMixUnlock& p = *h->audio_mix_unlock;
+  const Function& f = p.no_output;
+  // The table is for this exact image, and no title code runs yet;
+  // `hook_entry` checks the prologue, which is whole instructions without a
+  // relative operand.
+  if (const auto r = callhook::hook_entry(base + f.rva, f.entry, &audio_output_mode); !r) {
+    say(Level::Warn, "hook: audio output mode not watched: {}", errc_text(r.error().code));
+  }
+  if (!same(base + p.tail, p.tail_bytes)) {
+    const auto list = [](const u8* at, usize n) {
+      std::string text;
+      for (usize i = 0; i < n; ++i) text += std::format("{}{:02x}", i == 0 ? "" : ", ", at[i]);
+      return text;
+    };
+    say(Level::Warn, "hook: audio mix lock not patched: the unlocking exit at title+{:#x} is [{}], expected [{}]",
+        p.tail, list(reinterpret_cast<const u8*>(base + p.tail), p.tail_bytes.size()),
+        list(p.tail_bytes.data(), p.tail_bytes.size()));
+    return;
+  }
+  const std::optional<std::array<u8, 6>> code = p.patched();
+  if (!code) {
+    say(Level::Warn, "hook: audio mix lock not patched: the unlocking exit is out of a jump's reach");
+    return;
+  }
+  // A `je rel32` becomes one of the same length to another exit of the same
+  // function.
+  if (const auto r = detour::patch(base + p.rva, p.bytes, *code); r) {
+    say(Level::Debug, "hook: the audio mix gives the stream lock back when it has no output stream");
+  } else {
+    say(Level::Warn, "hook: audio mix lock at title+{:#x} not patched: {}", p.rva, why(r.error()));
+  }
+}
+
+// The Rust detours the title's spatial audio endpoint initializer
+// (`game::hooks::SpatialAudioInit`) to diagnose COM failures on the default
+// endpoint and fall back to a working spatial render endpoint (larp-hle
+// spatial_fallback.rs). That module is not ported: nothing is placed, and
+// `audio_mix_unlock` stays the guard when the title finds no output.
+void spatial_audio_init(std::string_view blake3_hex, uptr /*base*/) {
+  const game::hooks::Hooks* const h = table(blake3_hex);
+  if (h == nullptr || !h->spatial_audio_init) {
+    say(Level::Debug, "hook: none for this build (spatial audio fallback)");
+    return;
+  }
+  say(Level::Debug,
+      "hook: spatial audio initializer at title+{:#x} not hooked: the endpoint fallback is not in this build",
+      h->spatial_audio_init->init.rva);
+}
+
 // Gives the title's write-combined heap and its alias pool room past the
 // console's, if it is a build we have them for. Both are sized for the
 // console's memory, by the model the title sees, and the title stops at a
@@ -878,7 +1108,6 @@ void capacities(std::string_view blake3_hex, uptr base) {
   }
   const game::hooks::Capacities& c = *h->capacities;
   layer::title_wc_heap(base + c.wc_heap_allocator);
-  backbuffer_budget(c, base);
   // The heap committed as it is used: both entries hooked, or the heap
   // stays the title's own commit (at the size patched below).
   struct Entry {
@@ -973,6 +1202,139 @@ void capacities(std::string_view blake3_hex, uptr base) {
   say(Level::Debug,
       "hook: alias pool of {:#x} pages ({} MiB) in {} of {} console models' counts, its page table moved to {:#x}",
       kAliasPages, kAliasPages >> 4, pages, c.alias_pages.size(), moved_table);
+}
+
+// Wraps the title's 16-bit range allocator's slot ensure in the allocator's
+// own lock and makes its free-node check reject the -1 link, if it is a
+// build we have them for (`game::hooks::RangeAllocator`). Without the first,
+// two workers can both pass the slot size test and overwrite a live node:
+// the free lists take a cycle (a walker spins for good) or a link becomes -1
+// (the merge scales it by the node's 20 bytes and writes far outside the
+// array). Without the second, `is_free_node(-1)` is true and the "mint a
+// node" path hands -1 to that merge.
+//
+// Ported from Victory-xmem's `crates/victory-loader/src/range_allocator.rs`
+// (upstream PR #466, by vMohammad24, GPL-3.0-or-later; ported 2026-12-06),
+// by way of apps/larp hooks.rs: the same two fixes at the same three RVAs,
+// with the loader's detour building the relay, the copy of the displaced
+// prologue and the jump back.
+void range_allocator(std::string_view blake3_hex, uptr base) {
+  static constexpr std::string_view kWithout = "#395's hang and its -1 crash are not fixed";
+  const game::hooks::Hooks* const h = table(blake3_hex);
+  if (h == nullptr || !h->range_allocator) {
+    say(Level::Warn, "hook: none for this build (range allocator): {}", kWithout);
+    return;
+  }
+  const game::hooks::RangeAllocator& r = *h->range_allocator;
+  const usize globals[4] = {r.capacity, r.watermark, r.head_a, r.head_b};
+  for (usize i = 0; i < 4; ++i) g_range_globals[i].store(base + globals[i], std::memory_order_relaxed);
+  g_allocator_lock_object.store(base + r.lock_object, std::memory_order_relaxed);
+  g_allocator_lock.store(base + r.lock, std::memory_order_relaxed);
+  g_allocator_unlock.store(base + r.unlock, std::memory_order_relaxed);
+  const Function& f = r.slot_ensure;
+  // The entry bytes are whole instructions with no rip-relative operand and
+  // no branch into them, and no title code runs yet.
+  if (const auto d = detour_at(base, f, address_of(&slot_ensure_locked), g_slot_ensure); d) {
+    say(Level::Info,
+        "hook: range allocator's slot ensure runs under the allocator's lock (the race between workers is gone) "
+        "site={:#x}",
+        f.rva);
+  } else {
+    say(Level::Warn, "hook: range allocator's slot ensure at title+{:#x} not placed: {}; {}", f.rva, why(d.error()),
+        kWithout);
+  }
+  const game::hooks::Load& p = r.is_free_node_head;
+  // The patch replaces bytes it compares first with as many.
+  if (const auto d = detour::patch(base + p.rva, p.old, p.new_); d) {
+    say(Level::Info,
+        "hook: range allocator's free-node check rejects the -1 link (the merge's wild write is unreachable from "
+        "there) site={:#x}",
+        p.rva);
+  } else {
+    say(Level::Warn, "hook: range allocator's free-node check at title+{:#x} not patched: {}; {}", p.rva,
+        why(d.error()), kWithout);
+  }
+}
+
+// Patches the larger console's (+0x247AD4A) and the smaller one's
+// (+0x247AD45) UI memory pool sizes in the retail build when a custom output
+// resolution is asked for: the title asserts at +0x247AF2D that at most
+// 0x1FFFFF bytes of the pool stay unused.
+void ui_pool_for_resolution(std::string_view blake3_hex, uptr base, bool series_s, std::pair<u32, u32> size) {
+  constexpr usize kUiPoolX = 0x0247'AD4A;  // mov ecx, 0x04000000 (64 MiB)
+  constexpr usize kUiPoolS = 0x0247'AD45;  // mov eax, 0x05200000 (82 MiB)
+  if (blake3_hex != kRetailBuild) return;
+  const auto [w, h] = size;
+  // The stock sizes need no patch.
+  if ((!series_s && w == 3840 && h == 2160) || (series_s && w == 1920 && h == 1080)) return;
+  const u32 pool = ui_pool_bytes_for(w, h);
+  const usize rva = series_s ? kUiPoolS : kUiPoolX;
+  const std::array<u8, 5> expected =
+      series_s ? std::array<u8, 5>{0xB8, 0x00, 0x00, 0x20, 0x05} : std::array<u8, 5>{0xB9, 0x00, 0x00, 0x00, 0x04};
+  std::array<u8, 5> replacement{expected[0], 0, 0, 0, 0};
+  std::memcpy(replacement.data() + 1, &pool, 4);
+  // The retail build's hash and the exact stock bytes are checked first.
+  if (const auto r = detour::patch(base + rva, expected, replacement); r) {
+    say(Level::Info, "hook: UI memory pool patched for custom resolution width={} height={} pool_mb={}", w, h,
+        pool >> 20);
+    const std::string line = std::format("resolution     UI memory pool adjusted to {} MiB for {}x{}\n", pool >> 20, w, h);
+    std::fwrite(line.data(), 1, line.size(), stdout);
+    std::fflush(stdout);
+  } else {
+    say(Level::Warn, "hook: UI pool at title+{:#x} not patched: {}", rva, why(r.error()));
+  }
+}
+
+// The native output profile (Darner's, GPL-3.0-or-later, by way of apps/larp
+// hooks.rs): the mode, the scale and the pool are verified together before
+// the mapped image is changed, and no title thread runs yet. The Rust's
+// virtual HUD (hud_virtual.rs: a staged legacy size and a live pool size) is
+// not ported: the legacy size is an immediate and the pool's size is patched
+// in place.
+std::optional<std::string> ultrawide_output(std::string_view blake3_hex, uptr base, bool series_s,
+                                            std::pair<u32, u32> output, std::pair<u32, u32> legacy) {
+  if (blake3_hex != kRetailBuild) return "unsupported build for native ultrawide output";
+  const uptr mode = base + 0x0615'c100;
+  const uptr scale = base + 0x028f'1e7e;
+  const uptr pool = base + (series_s ? 0x0247'ad45 : 0x0247'ad4a);
+  const std::array<u8, 5> stock_pool =
+      series_s ? std::array<u8, 5>{0xb8, 0, 0, 0x20, 5} : std::array<u8, 5>{0xb9, 0, 0, 0, 4};
+  std::array<u8, 16> stock_mode;
+  std::memcpy(stock_mode.data(), reinterpret_cast<const void*>(mode), stock_mode.size());
+  if (hex_of(stock_mode) != "abfb5438d8153b6a0b8d08f33f4f0066e5383925b55aacc5f669131f3f51d4cf")
+    return "unexpected SDR mode";
+  const float two_thirds = 2.0f / 3.0f;
+  std::array<u8, 4> stock_scale;
+  std::memcpy(stock_scale.data(), &two_thirds, 4);
+  if (!same(scale, stock_scale)) return "unexpected temporal scale";
+  if (!same(pool, stock_pool)) return "unexpected UI pool";
+  const uptr copy = base + kSettingsCopy;
+  const uptr cave = base + kSettingsCave;
+  std::array<u8, kSettingsCopyLen> stock_copy;
+  std::memcpy(stock_copy.data(), reinterpret_cast<const void*>(copy), stock_copy.size());
+  if (hex_of(stock_copy) != kStockSettingsCopy) return "unexpected settings copy";
+  const std::optional<std::vector<u8>> code = settings_cave_bytes(base, output, legacy, std::nullopt);
+  if (!code) return "settings cave code too long";
+  const std::array<u8, kSettingsCopyLen> jump = settings_copy_bytes();
+  std::array<u8, kSettingsCaveLen> padding;
+  padding.fill(0xcc);
+  if (!same(cave, padding)) return "unexpected settings padding";
+  std::array<u8, 16> new_mode = stock_mode;
+  std::memcpy(new_mode.data(), &output.first, 4);
+  std::memcpy(new_mode.data() + 4, &output.second, 4);
+  std::array<u8, 5> new_pool = stock_pool;
+  const u32 pool_bytes = ui_pool_bytes_for_layout(legacy, output);
+  std::memcpy(new_pool.data() + 1, &pool_bytes, 4);
+  const float one = 1.0f;
+  std::array<u8, 4> new_scale;
+  std::memcpy(new_scale.data(), &one, 4);
+  if (const auto r = detour::patch(cave, std::span<const u8>(padding).first(code->size()), *code); !r)
+    return why(r.error());
+  if (const auto r = detour::patch(copy, stock_copy, jump); !r) return why(r.error());
+  if (const auto r = detour::patch(mode, stock_mode, new_mode); !r) return why(r.error());
+  if (const auto r = detour::patch(scale, stock_scale, new_scale); !r) return why(r.error());
+  if (const auto r = detour::patch(pool, stock_pool, new_pool); !r) return why(r.error());
+  return std::nullopt;
 }
 
 // Detours the streaming pager's placement and releases of chunks, if it is
@@ -1119,6 +1481,7 @@ void render_phases_create(std::string_view blake3_hex, uptr base) {
   }
   const Function& f = *h->render_phases_create;
   if (const auto r = detour_at(base, f, address_of(&phases_created), g_phases_create); r) {
+    layer::render_phases_hooked();
     say(Level::Debug, "hook: frame_render_phases_create at title+{:#x} (held until every pipeline is made)", f.rva);
   } else {
     say(Level::Warn, "hook: frame_render_phases_create at title+{:#x} not placed: {}; {}", f.rva, why(r.error()),
@@ -1319,6 +1682,25 @@ bool camera_source(std::string_view blake3_hex, uptr base) {
   if (!g_viewports.set) g_viewports = ViewportsAt{.v = *h->viewports, .base = base, .tls_index = *tls_index, .set = true};
   layer::dlssfg_set_camera_source(&camera);
   return true;
+}
+
+// Detours only `frame_upscaler_pick_mode` so that a console's FidelityFX
+// pick (7) falls back to the title's own upscaler (6) when no PC upscaler is
+// active (LARP_UPSCALER=off or none ready).
+bool upscaler_mode_pick_only(uptr base, const game::hooks::UpscalerMode& mode) {
+  if (g_pick_mode.load(std::memory_order_acquire) != 0) return true;
+  g_upscaler_caps.store(base + mode.caps, std::memory_order_relaxed);
+  const Function& f = mode.pick;
+  if (const auto r = detour_at(base, f, address_of(&upscaler_mode_picked), g_pick_mode); r) {
+    say(Level::Debug,
+        "hook: frame_upscaler_pick_mode at title+{:#x}: fallback to the title's own upscaler when PC upscalers are "
+        "off",
+        f.rva);
+    return true;
+  } else {
+    say(Level::Warn, "upscaler: frame_upscaler_pick_mode at title+{:#x} not placed: {}", f.rva, why(r.error()));
+    return false;
+  }
 }
 
 // Detours the title's upscaler pick so that the FidelityFX path is taken,
@@ -1529,6 +1911,91 @@ void settings(std::string_view blake3_hex, uptr base) {
         m.needs_update.rva, why(r.error()));
   }
   if (g_settings.hooked != nullptr) g_settings.hooked(m, live);
+}
+
+// Holds the title's world LOD scale at the value the layer's `lod_scale`
+// option asked for, if it is a build we have them for
+// (`game::hooks::LodScale`). The title's LOD start-up stores 1.0 into it and
+// a subsystem init stores 0.0, and its per-frame consumer divides by it, so
+// either would leave the setting ignored (or the distances infinite) for the
+// rest of the session. The check runs inside the settings manager update's
+// condition, which the title asks every frame in the world; when that is not
+// hooked, a thread every half second instead. The metres global beside it is
+// only written by the title's own settings apply, so the hold never writes
+// it. After `settings`.
+void lod_scale(std::string_view blake3_hex, uptr base) {
+  static constexpr std::string_view kWithout = "the title's LOD start-up wins after it runs";
+  const game::hooks::Hooks* const h = table(blake3_hex);
+  if (h == nullptr || !h->lod_scale) {
+    say(Level::Warn, "hook: none for this build (lod scale hold): {}", kWithout);
+    return;
+  }
+  if (g_settings.lod_scale_at == nullptr || g_settings.lod_scale_once == nullptr || g_settings.live == nullptr) {
+    say(Level::Warn, "hook: lod scale hold not placed: the settings of this build hold none; {}", kWithout);
+    return;
+  }
+  g_settings.lod_scale_at(base + h->lod_scale->scale);
+  if (g_settings.live()) return;
+  say(Level::Info, "settings: the update's condition is not watched: object detail distance held by a thread");
+  static void (*once)() = nullptr;
+  once = g_settings.lod_scale_once;
+  const HANDLE thread = CreateThread(
+      nullptr, 0,
+      [](void*) -> DWORD {
+        for (;;) {
+          once();
+          Sleep(500);
+        }
+      },
+      nullptr, 0, nullptr);
+  if (thread == nullptr) {
+    say(Level::Warn, "settings: object detail distance is not held, its thread did not start: error {}",
+        GetLastError());
+    return;
+  }
+  SetThreadDescription(thread, L"larp-lod");
+  CloseHandle(thread);
+}
+
+namespace {
+// The accessor of the object that holds the view mode, and the mode's offset
+// in it (`game::hooks::FirstPerson`).
+std::atomic<uptr> g_first_person_state{0};
+std::atomic<usize> g_first_person_mode_at{0};
+
+// At the entry of the title's camera selector, on its camera thread: the
+// view mode is held at first person or given back. The selector's arguments
+// are not known: the thunk keeps the flags and every register a caller may
+// pass something in (callhook.h), then the selector runs with them.
+void first_person_selector(callhook::Regs*) {
+  // The title's own accessor, which takes no arguments, called on the camera
+  // thread as the title calls it.
+  const uptr state = fn<uptr (*)()>(g_first_person_state.load(std::memory_order_acquire))();
+  if (state != 0)
+    first_person_selecting(reinterpret_cast<u32*>(state + g_first_person_mode_at.load(std::memory_order_acquire)));
+}
+}  // namespace
+
+// Hooks the entry of the title's camera selector, if it is a build we have
+// it for: the `first_person` option then switches the title's first-person
+// view. The Rust places a detour whose hook keeps the registers itself; here
+// the loader's entry hook does the same at the same site.
+void first_person(std::string_view blake3_hex, uptr base) {
+  const game::hooks::Hooks* const h = table(blake3_hex);
+  if (h == nullptr || !h->first_person) {
+    say(Level::Warn, "hook: none for this build (camera selector): the first-person option does nothing");
+    return;
+  }
+  const game::hooks::FirstPerson& p = *h->first_person;
+  g_first_person_state.store(base + p.view_state, std::memory_order_release);
+  g_first_person_mode_at.store(p.view_mode_at, std::memory_order_release);
+  const Function& f = p.select;
+  if (const auto r = callhook::hook_entry(base + f.rva, f.entry, &first_person_selector); r) {
+    say(Level::Debug, "hook: the camera selector at title+{:#x} (first-person view, F7 or the menu)", f.rva);
+  } else {
+    say(Level::Warn, "hook: the camera selector at title+{:#x} not placed: {}; the first-person option does nothing",
+        f.rva, errc_text(r.error().code));
+  }
 }
 
 // Detours the video player's write-back of a decoded frame's planes, if it

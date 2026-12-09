@@ -7,25 +7,34 @@ namespace larp::app {
 
 namespace {
 
-constexpr std::array<std::string_view, 6> kRustOnly = {"inspect",     "census",    "lib-exports",
-                                                       "shader-info", "translate", "nvprofile"};
+constexpr std::array<std::string_view, 7> kRustOnly = {"inspect",   "census",   "lib-exports", "shader-info",
+                                                       "translate", "zip-logs", "nv-profile"};
 
 std::unexpected<std::string> fail(std::string text) { return std::unexpected<std::string>(std::move(text)); }
 
 std::expected<u64, std::string> megabytes(std::string_view flag, std::string_view value) {
-  u64 n = 0;
-  const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
-  if (ec != std::errc{} || end != value.data() + value.size() || value.empty())
-    return fail("error: invalid value '" + std::string(value) + "' for '" + std::string(flag) + " <MB>'");
-  return n;
+  if (const std::optional<u64> mb = parse_budget_mb(value)) return *mb;
+  return fail("error: invalid value '" + std::string(value) + "' for '" + std::string(flag) +
+              " <MB>': budget must be a positive integer in MB (1..=" + std::to_string(kMaxBudgetMb) + ")");
 }
 
 }  // namespace
 
+std::optional<u64> parse_budget_mb(std::string_view value) noexcept {
+  // As Rust's `u64::from_str`: digits, with one `+` allowed before them.
+  if (value.starts_with('+')) value.remove_prefix(1);
+  u64 n = 0;
+  const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), n);
+  if (ec != std::errc{} || end != value.data() + value.size() || value.empty() || value.front() == '-')
+    return std::nullopt;
+  if (n < 1 || n > kMaxBudgetMb) return std::nullopt;
+  return n;
+}
+
 std::string_view usage() noexcept {
   return "Run an Xbox Series title natively on Windows\n"
          "\n"
-         "Usage: larp <COMMAND>\n"
+         "Usage: larp [OPTIONS] <COMMAND>\n"
          "\n"
          "Commands:\n"
          "  run     Prepare, map and bind a title executable; with --execute, run it\n"
@@ -36,12 +45,32 @@ std::string_view usage() noexcept {
          "          LARP_DATA_DIR) and check them\n"
          "\n"
          "Options:\n"
+         "      --lang <TAG>  Display language (e.g. en, de, fr, es, pl, pt-BR, ru, tr, zh-CN, zh-TW, auto)\n"
          "  -h, --help     Print help\n"
          "  -V, --version  Print version\n";
 }
 
 std::expected<Cli, std::string> parse(std::span<const std::string> args) {
   Cli cli;
+  // `--lang` is global: before the command or among its arguments.
+  std::vector<std::string> kept;
+  kept.reserve(args.size());
+  for (usize i = 0; i < args.size(); ++i) {
+    const std::string_view arg = args[i];
+    if (arg == "--") {
+      kept.insert(kept.end(), args.begin() + static_cast<std::ptrdiff_t>(i), args.end());
+      break;
+    }
+    if (arg == "--lang") {
+      if (i + 1 >= args.size()) return fail("error: a value is required for '--lang <TAG>' but none was supplied");
+      cli.lang = args[++i];
+    } else if (arg.starts_with("--lang=")) {
+      cli.lang = std::string(arg.substr(7));
+    } else {
+      kept.push_back(args[i]);
+    }
+  }
+  args = kept;
   if (args.empty()) return fail("error: no command given\n\n" + std::string(usage()));
   const std::string_view command = args[0];
   if (command == "--help" || command == "-h" || command == "help") return cli;

@@ -10,6 +10,7 @@
 
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -18,6 +19,9 @@
 #include <thread>
 
 #include "edition.h"
+#if defined(LARP_FLAVOR_AMD)
+#include "flavor_amd.h"  // the AMD flavor's start options
+#endif
 #include "larp_build_name.h"  // generated: LARP_BUILD_NAME (CMakeLists.txt)
 
 #include "gpu.h"
@@ -25,20 +29,26 @@
 #include "hooks.h"
 #include "imports.h"
 #include "mips.h"
+#include "prompts.h"
+#include "start.h"
 #include "subrender.h"
 #include "larp/core/arena.h"
 #include "larp/core/config.h"
 #include "larp/core/log.h"
 #include "larp/game/builds.h"
 #include "larp/gpu/console.h"
+#include "larp/gpu/dxgi.h"
 #include "larp/hle/host.h"
 #include "larp/hle/modules/d3d12x.h"
 #include "larp/hle/modules/dstorage.h"
 #include "larp/hle/modules/files.h"
+#include "larp/hle/modules/gameinput.h"
 #include "larp/hle/modules/kernel.h"
 #include "larp/hle/modules/lifecycle.h"
 #include "larp/hle/modules/placement.h"
-#include "larp/hle/mouselook.h"
+#include "larp/hle/modules/xmem.h"
+#include "larp/hle/mapmouse.h"
+#include "larp/hle/mousehook.h"
 #include "larp/hle/registry.h"
 #include "larp/hle/resolver.h"
 #include "larp/hle/runtime.h"
@@ -211,6 +221,19 @@ struct LateDlls {
   }
 };
 
+// `LARP_TITLE_WATCHDOG=0`: the title's watchdog is told to quit (start.h).
+std::unique_ptr<start::QuietTitleWatchdog> quiet_title_watchdog(uptr base, std::span<const u8, 32> hash) {
+  const char* const value = std::getenv("LARP_TITLE_WATCHDOG");
+  if (!start::title_watchdog_off(value ? std::optional<std::string_view>(value) : std::nullopt)) return nullptr;
+  const std::optional<uptr> flag = hooks::watchdog_quit_flag(base, hash);
+  if (!flag) {
+    std::fputs("LARP_TITLE_WATCHDOG=0: the title's watchdog is not where it is in 1.0.2.1; left alone\n", stderr);
+    return nullptr;
+  }
+  std::fputs("LARP_TITLE_WATCHDOG=0: the title's 30 s watchdog is told to quit\n", stderr);
+  return std::make_unique<start::QuietTitleWatchdog>(*flag);
+}
+
 }  // namespace
 
 int run(const RunArgs& args) {
@@ -251,13 +274,38 @@ int run(const RunArgs& args) {
     say("build          unknown ({})", hash);
   }
 
+  const Path title_dir = exe.has_parent_path() ? exe.parent_path() : Path(".");
+  // A missing manifest leaves id 0 and no storage quota.
+  std::string manifest;
+  if (std::ifstream in(title_dir / "MicrosoftGame.config", std::ios::binary); in)
+    manifest.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  hle::runtime::Title title = hle::runtime::Title::from_manifest(manifest);
+  // The layer's own keys of the settings file, before the title starts.
+  const Path settings_path = cfg->data_dir / std::format("{:08X}", title.id) / "settings.ini";
+  {
+    const std::optional<std::string> keep = hle::settings::layer_value(settings_path, "keep_graphics_pipelines");
+    const wchar_t* const keep_env = _wgetenv(L"LARP_KEEP_GRAPHICS_PIPELINES");
+    hle::d3d12x::configure_graphics_pipeline_residency(start::keep_graphics_pipelines(
+        keep_env ? std::optional<std::wstring_view>(keep_env) : std::nullopt,
+        keep ? std::optional<std::string_view>(*keep) : std::nullopt));
+  }
+#if defined(LARP_FLAVOR_AMD)
+  // The AMD flavor's own start options of the settings file (flavor_amd.h): the layer's AMD switches and
+  // LARP_CORES, before the layer or the placement reads its variables.
+  say("flavor         amd: the GPU and shader code of the AMD line, the AMD placement and options");
+  amd::start_options(settings_path);
+#endif
   const Result<Path> images = cfg->cache_subdir("images");
   const Result<Path> shaders = cfg->cache_subdir("shaders");
+  const Result<Path> pipelines = start::pipelines_dir(*cfg, settings_path);
   const Result<Path> dstorage_dir = cfg->cache_subdir("dstorage");
-  if (!images || !shaders || !dstorage_dir)
+  if (!images || !shaders || !pipelines || !dstorage_dir)
     return failed(std::format("making the cache folders under {}: {}", utf8(cfg->cache_dir),
-                              why(!images ? images.error() : !shaders ? shaders.error() : dstorage_dir.error())));
-  hle::d3d12x::use_shader_cache(*shaders);
+                              why(!images      ? images.error()
+                                  : !shaders   ? shaders.error()
+                                  : !pipelines ? pipelines.error()
+                                               : dstorage_dir.error())));
+  hle::d3d12x::use_shader_cache(*shaders, *pipelines);
   // Our replacement shaders, before the title starts.
   if (std::string error; !hle::d3d12x::shader_replace_open(&error)) return failed(error);
   // DirectStorage's decoded results, beside the translations.
@@ -277,12 +325,6 @@ int run(const RunArgs& args) {
   say("mapped at      {:#x} (preferred {:#x})", image->base(), image->info().image_base);
   const hle::HleResolver resolver{args.strict ? hle::HostPolicy::none() : hle::HostPolicy()};
   const loader::Wanted wanted = [&](std::string_view dll) { return title_dll(resolver.host, dll); };
-  const Path title_dir = exe.has_parent_path() ? exe.parent_path() : Path(".");
-  // A missing manifest leaves id 0 and no storage quota.
-  std::string manifest;
-  if (std::ifstream in(title_dir / "MicrosoftGame.config", std::ios::binary); in)
-    manifest.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  hle::runtime::Title title = hle::runtime::Title::from_manifest(manifest);
   const Result<Path> storage = cfg->data_subdir(std::format("{:08X}/storage", title.id));
   if (!storage) return failed(std::format("making the title's storage folder: {}", why(storage.error())));
   say("title          {:08X}, storage {} ({} MB)", title.id, utf8(*storage), title.storage_bytes >> 20);
@@ -293,8 +335,12 @@ int run(const RunArgs& args) {
   hle::files::mount_at('T', *temp);
   title.storage = *storage;
   hle::runtime::set_title(std::move(title));
-  gpu::console::set(args.console == ConsoleArg::SeriesX ? gpu::console::Console::SeriesX
-                                                         : gpu::console::Console::SeriesS);
+  // The command line's console, else the one chosen in the settings menu
+  // (kept beside the settings file), else Series X.
+  const std::optional<bool> chosen = hle::settings::chosen_console(hle::runtime::title().settings_file());
+  hle::settings::console_from_command_line(args.console.has_value());
+  const ConsoleArg console = args.console.value_or(chosen == true ? ConsoleArg::SeriesS : ConsoleArg::SeriesX);
+  gpu::console::set(console == ConsoleArg::SeriesX ? gpu::console::Console::SeriesX : gpu::console::Console::SeriesS);
   say("console        {}", gpu::console::name(gpu::console::current()));
   hle::d3d12x::cardmem_ask(args.card_budget.has_value(), args.card_budget.value_or(0) << 20);
   Result<std::vector<TitleDll>> dlls_loaded = loader::load_title_dlls(image->info(), title_dir, *images, wanted);
@@ -307,6 +353,10 @@ int run(const RunArgs& args) {
 
   const UnimplementedPolicy policy =
       args.unimplemented == Unimplemented::Trap ? UnimplementedPolicy::Trap : UnimplementedPolicy::ReturnZero;
+  // The Rust puts the title's Bink exports behind its movie skipper here
+  // (larp-hle modules/bink.rs, LARP_SKIP_BINK / LARP_SKIP_INTRO), and for
+  // DLLs loaded later in `LateDlls::load`; that module is not ported, the
+  // imports are bound as before.
   const loader::WithTitleDlls with_dlls(resolver, dlls);
   BindReport total;
   const auto bind = [&](std::string_view name, const LoadedImage& what) -> bool {
@@ -339,15 +389,55 @@ int run(const RunArgs& args) {
   log_text(Level::Info, "larp_gpu::host",
            std::format("LarpCity (github.com/larpcity/larp): larp build {0} build=\"{0}\"", LARP_BUILD_NAME));
 #endif
+  // Keyboard key caps in place of the title's button pictures (LARP_PROMPTS).
+  if (const std::optional<std::string> line = prompts::place(*image, hash)) say("{}", *line);
+  hle::gameinput::install_dualsense_triggers();
+  // A virtual-only cushion below 4 GiB before the host D3D12 device (a
+  // driver's DLL) is created, so the title's 32-bit descriptor heap
+  // reservation always fits.
+  hle::xmem::reserve_low4g_cushion();
+  // The pads are let go (stiff DualSense triggers, rumble) when `run`
+  // returns or unwinds after the start.
+  struct PadReleaseGuard {
+    PadReleaseGuard() = default;
+    PadReleaseGuard(const PadReleaseGuard&) = delete;
+    PadReleaseGuard& operator=(const PadReleaseGuard&) = delete;
+    ~PadReleaseGuard() { hle::gameinput::shutdown(); }
+  };
+  const PadReleaseGuard pad_release;
   // Which processors title threads run on, before anything starts one.
   hle::placement::start();
   // The settings file before the hooks that read it.
   hle::settings::load(hle::runtime::title().settings_file());
   title_hooks::set_settings_calls({.output_size = &hle::settings::output_size,
-                                   .on_output = &hle::settings::on_output,
+                                   .live = &hle::settings::live,
+                                   .lod_scale_at = &hle::settings::lod_scale_at,
+                                   .lod_scale_once = &hle::settings::lod_scale_once,
                                    .applying = &hle::settings::applying,
                                    .asking = &hle::settings::asking,
                                    .hooked = &hle::settings::hooked});
+  if (const std::optional<std::pair<u32, u32>> size = hle::settings::output_size()) {
+    // The two hooks of hooks.rs for a size asked for: the native ultrawide
+    // output (3440x1440, 5120x1440) and the UI pool's size for any other.
+    // Not here: the virtual HUD of hud_virtual.rs (the legacy UI plane stays
+    // 3840x2160).
+    const bool series_s = console == ConsoleArg::SeriesS;
+    if (*size == std::pair<u32, u32>{3440, 1440} || *size == std::pair<u32, u32>{5120, 1440}) {
+      if (const auto e = title_hooks::ultrawide_output(hash, image->base(), series_s, *size, {3840, 2160}))
+        return failed(*e);
+      // The Rust's `larp_core::NATIVE_OUTPUT`, in both layers: the C++ one's
+      // own (gpu/dxgi.h) and the installed one's (the Rust bridge's export).
+      gpu::dxgi::set_native_output(size->first, size->second);
+      hle::d3d12x::set_native_output(size->first, size->second);
+      say("resolution     native SDR display mode {}x{}", size->first, size->second);
+    } else {
+      title_hooks::ui_pool_for_resolution(hash, image->base(), series_s, *size);
+    }
+  } else if (console == ConsoleArg::SeriesS) {
+    // No size named: a 4K UI plane does not make the smaller console's
+    // swap chain 4K.
+    hle::d3d12x::set_default_present_cap(1920, 1080);
+  }
   crash::report_crashes();
   crash::log_crashes_to(temp->parent_path() / "crashes.log");
   hle::kernel::report_host_aborts();
@@ -367,7 +457,10 @@ int run(const RunArgs& args) {
     if (const auto e = imports::bvh_builder(*image, hash, &title_hooks::bvh_memory)) return failed(*e);
     // ---- hooks.cpp, pieces.cpp, copyback.cpp (apps/larp/hooks.h) ----
     title_hooks::constant_uploads(hash, base);
+    title_hooks::audio_mix_unlock(hash, base);
+    title_hooks::spatial_audio_init(hash, base);
     title_hooks::capacities(hash, base);
+    title_hooks::range_allocator(hash, base);
     if (const auto e = title_hooks::pieces::install(hash, base)) return failed(*e);
     if (const auto e = title_hooks::stream_pager(hash, base, args.stream_budget ? std::optional<u64>(*args.stream_budget << 20)
                                                                            : std::nullopt))
@@ -375,7 +468,10 @@ int run(const RunArgs& args) {
     // After the stream pager (mips.h).
     if (const auto e = mips::install(hash, base, mips::rust_layer()); !e) return failed(e.error());
     title_hooks::streamed_final(hash, base);
-    hle::mouselook::install_for(hash, base);
+    // The world map's mouse and the direct camera (the release also places
+    // larp-hle vehicle.rs's seat and weapon reads here: not ported).
+    hle::mapmouse::install(base);
+    hle::mousehook::install(base);
     title_hooks::render_phases(hash, base);
     title_hooks::render_phases_create(hash, base);
     title_hooks::reflex(hash, base);
@@ -383,11 +479,14 @@ int run(const RunArgs& args) {
     title_hooks::descriptor_tables(hash, base);
     title_hooks::wcheap_final(hash, base);
     // The upscaler's imports (imports.h).
-    if (const auto e = imports::dlss(hash, *image, &title_hooks::upscaler_mode, &title_hooks::camera_source))
+    if (const auto e = imports::dlss(hash, *image, &title_hooks::upscaler_mode, &title_hooks::camera_source,
+                                     &title_hooks::upscaler_mode_pick_only))
       return failed(*e);
     title_hooks::view_pool_free(hash, base);
     title_hooks::stream_band_choice(hash, base);
     title_hooks::settings(hash, base);
+    title_hooks::lod_scale(hash, base);
+    title_hooks::first_person(hash, base);
     title_hooks::rain_height_range(hash, base);
     // After the mips' hooks.
     if (const auto e = title_hooks::copyback::install(hash, base)) return failed(*e);
@@ -408,6 +507,9 @@ int run(const RunArgs& args) {
   LARP_LOG(Info, "larp::run", "title: starting its main thread", log_arg("entry_rva", image->info().entry_rva),
            log_arg("stack_reserve", image->info().stack_reserve));
   log_flush();
+  // Started only after the setup succeeded, immediately before title code
+  // can run; the guard joins its worker before the mapped image can go.
+  const std::unique_ptr<start::QuietTitleWatchdog> title_watchdog = quiet_title_watchdog(image->base(), original_hash);
   // Imports are bound; from here on we run title code.
   Result<loader::TitleThread> main_thread = LoadedImage::spawn_main(image, dlls, &hle::placement::title_thread);
   if (!main_thread) return failed(std::format("starting the title: {}", why(main_thread.error())));

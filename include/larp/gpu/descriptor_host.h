@@ -9,16 +9,19 @@
 // draw reads one through a table and finds the slot changed.
 //
 // What it asks of parts not ported yet (the host device and its buffers,
-// heapfeed, byteviews, shadow, rt, texevents, formatviews, stage) goes
-// through HostHooks; with no device there is no host heap.
+// heapfeed, byteviews, shadow, rt, texevents, formatviews, stage,
+// shader_replace) goes through HostHooks; with no device there is no host
+// heap.
 //
 // Not ported: what the Rust builds only with its `diagnostics` feature
 // (drawstat, nullviews, the slot descriptions and pick keys, the loop
 // report's slot, the device-write counts), and Tracy's zones.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <expected>
 #include <memory>
@@ -26,6 +29,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -64,6 +68,17 @@ inline constexpr u32 kSamplers = 2048;
 // larp_shader::emit::SLOT_STRIDES_COUNT and CONSTANTS_REACH.
 inline constexpr u32 kSlotStridesCount = u32{1} << 21;
 inline constexpr u64 kConstantsReach = 0x7fff'0000;
+// larp_shader::emit's bits of a dword of the table of strides: the stride,
+// and above it that the view is a typed buffer view of an integer format
+// (VIEW_INTEGER: its 16-bit typed accesses move the channels' low 16 bits),
+// and of a signed one (VIEW_SIGNED).
+inline constexpr u32 kViewStrideBits = (u32{1} << 30) - 1;
+inline constexpr u32 kViewInteger = u32{1} << 31;
+inline constexpr u32 kViewSigned = u32{1} << 30;
+// larp_shader::emit::SHIFT_STRUCTURE: the shift of a host slot that shows a
+// structure, the mark the programs that pick one from the heap trace only a
+// slot with.
+inline constexpr u32 kShiftStructure = 0x80;
 
 // A host object held by reference (a COM pointer of ours).
 class Kept {
@@ -169,6 +184,7 @@ struct HostHooks {
   // --- heapfeed.rs ---
   bool (*heapfeed_card_buffer)(ID3D12Resource** buffer, u64* from, u64* len) = nullptr;
   bool (*heapfeed_copy_holding)(u64 base, u64 width) = nullptr;  // copy_holding(..).is_some()
+  Shadow (*heapfeed_copy)(u64 at, u64 len) = nullptr;            // copy_holding(..): the fed heap's copy
   bool (*heapfeed_holds)(u64 at, u64 len) = nullptr;
   // --- byteviews.rs: srv(device, buffer, desc, bytes, at); null: by element ---
   void (*byteviews_srv)(ID3D12Device* device, ID3D12Resource* buffer, const D3D12_SHADER_RESOURCE_VIEW_DESC* desc,
@@ -185,6 +201,7 @@ struct HostHooks {
                             u64* bytes) = nullptr;
   bool (*shadow_has_grids)(const void* shadow) = nullptr;
   u64 (*shadow_view_extent)(u64 base, u64 width, u64 read_end) = nullptr;  // null: `width`
+  void (*shadow_used_again)(const void* shadow) = nullptr;                 // Shadow::used_again
   // --- rt.rs: show(handle, title, cpu): the host top level, or null ---
   ID3D12Resource* (*rt_show)(u64 handle, u64 title, usize at) = nullptr;
   // --- texevents.rs (takes: DescriptorHooks') ---
@@ -204,6 +221,10 @@ struct HostHooks {
   // --- descriptor/stage.rs: use_region(heap, cpu, step, first, count, shifts) ---
   void (*stage_use_region)(ID3D12DescriptorHeap* heap, usize cpu, u32 step, u32 first, u32 count,
                            const std::shared_ptr<Shifts>& shifts) = nullptr;
+  u64 (*stage_seq)() = nullptr;  // stage::seq (null: 0)
+  // --- shader_replace.rs: active replacements that cannot be used with the
+  // wide descriptor heap (null: none) ---
+  usize (*shader_replace_missing_wide_variants)() = nullptr;
 };
 void set_host_hooks(const HostHooks& hooks) noexcept;
 [[nodiscard]] const HostHooks& host_hooks() noexcept;
@@ -300,6 +321,254 @@ enum class NotFed : u8 { Typed, Outside };
 [[nodiscard]] std::expected<std::pair<u64, u32>, NotFed> fed_bytes(const std::array<u32, 14>& resource,
                                                                   const std::array<u32, 16>& desc);
 
+// ---- The per-list memo of host copies (LARP_COPY_MEMO) ----
+
+// Whether `raw`, LARP_COPY_MEMO's value (none: unset), turns the memo on: 1,
+// on, true or yes, in any case, spaces around it aside.
+[[nodiscard]] bool parse_copy_memo(std::optional<std::string_view> raw) noexcept;
+// Whether opt-in per-list thread-local buffer copy memoization
+// (find_in_list) is enabled (LARP_COPY_MEMO, default off).
+[[nodiscard]] bool copy_memo();
+
+// Slots in a thread's per-list shadow lookup memo (CopyMemo).
+inline constexpr usize kListMemoSlots = 64;
+
+// Direct-mapped per-list shadow lookup cache invalidated whenever the active
+// list, shadow stage sequence (stage::seq), or frame counter (frame::current)
+// advances.
+//
+// Stores weak pointers rather than shared ones so thread-local slots never
+// raise a copy's use count above its owners' or pin idle streaming windows
+// across threads when a command list is closed or reset on another thread.
+template <class T>
+class CopyMemo {
+ public:
+  void clear() {
+    if (filled_ > 0) {
+      for (auto& slot : slots_) slot.reset();
+      filled_ = 0;
+    }
+    list_ = 0;
+  }
+  void clear_for(usize list) {
+    if (list == 0 || list_ == list) clear();
+  }
+  [[nodiscard]] static usize slot_index(u64 address, u64 len) noexcept {
+    const u64 h = (address ^ (address >> 17) ^ std::rotl(len, 29)) * 0x9E37'79B9'7F4A'7C15ull;
+    return static_cast<usize>(h >> 58) % kListMemoSlots;
+  }
+  [[nodiscard]] usize filled() const noexcept { return filled_; }
+
+  // The copy of [address, address + len) for `list` at stage sequence
+  // `seq_before` and frame `frame_before`: the one kept, told to `on_hit`, if
+  // it is still alive and neither moved since; else `lookup`'s, kept if
+  // neither moved while it ran.
+  template <class ReadSeq, class ReadFrame, class OnHit, class Lookup>
+  std::shared_ptr<T> get_or_insert_with(usize list, u64 seq_before, u64 frame_before, u64 address, u64 len,
+                                        ReadSeq&& read_seq, ReadFrame&& read_frame, OnHit&& on_hit,
+                                        Lookup&& lookup) {
+    if (list_ != list || seq_ != seq_before || frame_ != frame_before) {
+      clear();
+      list_ = list;
+      seq_ = seq_before;
+      frame_ = frame_before;
+    }
+    if (slots_.empty()) slots_.resize(kListMemoSlots);
+    const usize i = slot_index(address, len);
+    if (slots_[i] && slots_[i]->address == address && slots_[i]->len == len) {
+      if (std::shared_ptr<T> found = slots_[i]->copy.lock()) {
+        // Re-validate stage sequence and frame after taking the reference: a
+        // concurrent stage change between the initial sequence read and the
+        // hit can leave the old copy alive via another list, so the weak
+        // pointer's lock alone cannot prove freshness.
+        if (read_seq() == seq_before && read_frame() == frame_before) {
+          on_hit(found);
+          return found;
+        }
+        clear_for(list);
+        found.reset();
+        return lookup(address, len);
+      }
+      // The cached target was evicted: clear the dead weak entry and fall
+      // through to a fresh lookup.
+      slots_[i].reset();
+      --filled_;
+    }
+    std::shared_ptr<T> found = lookup(address, len);
+    if (found == nullptr) return nullptr;
+    // Only populate the cache if neither the stage sequence nor the frame
+    // advanced while `lookup` ran; otherwise discard stale entries for this
+    // list without caching a potentially superseded mapping.
+    if (read_seq() == seq_before && read_frame() == frame_before) {
+      if (!slots_[i]) ++filled_;
+      slots_[i] = Entry{address, len, found};
+    } else {
+      clear_for(list);
+    }
+    return found;
+  }
+
+ private:
+  struct Entry {
+    u64 address;
+    u64 len;
+    std::weak_ptr<T> copy;
+  };
+  usize list_ = 0;
+  u64 seq_ = 0;
+  u64 frame_ = 0;
+  std::vector<std::optional<Entry>> slots_;
+  usize filled_ = 0;
+};
+
+// Restores the list a thread's lookups are scoped to when a bind scope
+// exits. Holds nothing when LARP_COPY_MEMO is off, so neither entry nor exit
+// touches the thread's state.
+class MemoScope {
+ public:
+  ~MemoScope();
+  MemoScope(const MemoScope&) = delete;
+  MemoScope& operator=(const MemoScope&) = delete;
+
+ private:
+  friend MemoScope memo_scope(usize list);
+  friend MemoScope memo_scope_with(usize list, bool enabled);
+  explicit MemoScope(std::optional<usize> previous) noexcept : previous_(previous) {}
+  std::optional<usize> previous_;
+};
+// Scopes find_in_list lookups on this thread to `list` (the address of the
+// host list whose draw or dispatch the thread is binding) until the scope
+// goes. A scope that does nothing when LARP_COPY_MEMO is off.
+[[nodiscard]] MemoScope memo_scope(usize list);
+[[nodiscard]] MemoScope memo_scope_with(usize list, bool enabled);
+// The list this thread's lookups are scoped to (0: outside a bind scope).
+[[nodiscard]] usize memo_list() noexcept;
+// Clears this thread's memo if it holds entries for `list` (or whatever it
+// holds when `list` is 0).
+void clear_list_memo(usize list);
+// Looks up a title-memory shadow copy via the fed-heap fast path and this
+// thread's per-list weak memo while inside memo_scope and LARP_COPY_MEMO=1;
+// falls back directly to shadow::find when it is off (default) or outside a
+// bind scope.
+[[nodiscard]] Shadow find_in_list(u64 address, u64 len);
+
+// ---- Dynamic slots given back ----
+
+// Marks the dynamic slots `at..at + n` of `taken` (`dynamic` of them; from
+// `base` on among the `kept_count` kept slots) free and returns what they
+// kept, for the caller to retire; `given` is told, under `next_mu`, how many
+// of them were taken. `take(index)` empties kept slot `index` under that
+// slot's lock and returns what it held (a T that is false for nothing).
+//
+// A list's slots keep nothing (the list holds what they show): what another
+// user of the slots kept goes here, not when the slot is next written. It is
+// taken while the slots still read taken and `next_mu` is held: once they
+// read free, another taker may get them and keep its own resources there,
+// which a later take here would retire from under it. Only slots that were
+// taken are emptied.
+template <class T, class Take, class Given>
+std::vector<T> give_back(std::mutex& next_mu, std::vector<bool>& taken, usize kept_count, u32 base, u32 dynamic,
+                         u32 at, u32 n, Take&& take, Given&& given) {
+  std::vector<T> old;
+  std::lock_guard lock(next_mu);
+  const usize end = std::min<u64>(u64{at} + u64{n}, dynamic);
+  if (usize{at} > end || end > taken.size()) return old;
+  u32 count = 0;
+  for (usize i = at; i < end; ++i) {
+    if (!taken[i]) continue;
+    ++count;
+    const usize index = usize{base} + i;
+    if (index < kept_count)
+      if (T resource = take(index)) old.push_back(std::move(resource));
+    taken[i] = false;
+  }
+  given(count);
+  return old;
+}
+
+// ---- The locks over a heap's made slots ----
+
+// Which of a heap's locks is over each slot's record of what it was made
+// from. LARP_DESCRIPTOR_STRIPES selects the mapping once per heap: the
+// default keeps 64 locks by the slot's low bits; modes 1 and 2 hash the slot
+// into at most 1024 and 16384 cache-line-sized locks (64 KiB and 1 MiB per
+// large heap). The mapping is fixed for the heap's whole life: every reader,
+// writer, eviction check and try-lock must choose the same stripe.
+class Stripes {
+ public:
+  constexpr Stripes(usize count, u8 mode) noexcept {
+    const u32 cap = mode == 1 ? 10 : mode == 2 ? 14 : 6;
+    const usize capped = count < (usize{1} << cap) ? count : usize{1} << cap;
+    const u32 log = static_cast<u32>(std::countr_zero(std::bit_ceil(capped)));
+    bits_ = log < 6 ? 6 : log > cap ? cap : log;
+    hash_ = cap != 6;
+  }
+  [[nodiscard]] constexpr usize len() const noexcept { return usize{1} << bits_; }
+  [[nodiscard]] constexpr usize at(u32 index) const noexcept {
+    return hash_ ? static_cast<usize>((index * 0x9e37'79b1u) >> (32 - bits_)) : usize{index} & 63;
+  }
+
+ private:
+  u32 bits_ = 6;
+  bool hash_ = false;
+};
+
+// ---- What a null slot is ----
+
+// The null descriptor kind resident in a title slot: 0, non-null or a
+// texture-specific null; then a null constant view, a null buffer shader
+// view, a null typed unordered buffer view of unsigned channels, the default
+// null 2D shader view, a null raw unordered buffer view, a null typed
+// unordered buffer view of float channels.
+inline constexpr u8 kNullKindOther = 0, kNullKindCbv = 1, kNullKindBufSrv = 2, kNullKindBufUav = 3,
+                    kNullKindDefaultSrv = 4, kNullKindBufUavRaw = 5, kNullKindBufUavFloat = 6;
+[[nodiscard]] u8 null_kind_for(const View& view);
+// The null kind of a null unordered buffer view: a raw one, a typed one of
+// float channels and a typed one of unsigned channels are different nulls.
+[[nodiscard]] u8 null_kind_buf_uav(const View& view);
+
+// How a shader takes the channels of a view's format.
+enum class Channels : u8 {
+  Float,     // float and normalized formats (FLOAT, UNORM, SNORM, sRGB)
+  Unsigned,  // UINT
+  Signed,    // SINT
+};
+// The channel class of a view in the title's `format`. Depth formats are read
+// as their colour formats and a typeless format as floats; a stencil plane is
+// unsigned. None for no format, and for block-compressed, video and other
+// formats no unordered or buffer view has.
+[[nodiscard]] std::optional<Channels> channels(u32 format) noexcept;
+// Bytes per element of a buffer view, as the console's descriptor holds them
+// for indexed reads (structured: the stride; raw: 1, the index is the byte;
+// typed: the format's); none if `view` is not a buffer view.
+[[nodiscard]] std::optional<u32> view_stride(const View& view);
+// What else the table of strides says of a typed buffer view of an integer
+// format (kViewInteger, kViewSigned), OR'ed into the stride; 0 for any other view.
+[[nodiscard]] u32 view_kind(const View& view);
+// The format the title names for unordered view `view`: its description's,
+// or the resource description's for a placed view that names none.
+[[nodiscard]] std::optional<u32> unordered_format(const View& view);
+// The descriptions of the null views, as dwords (view_words): the null
+// unordered buffer view standing for `view` (raw unless `view` is typed; a
+// typed one in R32_FLOAT where its format's channels are float or
+// normalized, else R32_UINT); the null unordered texture view of the title's
+// view dimension (2D if it names none) with the channel class of its
+// `format`; the null 2D shader view; the null raw buffer shader view; the
+// null texture shader view like the title's `words` (none if they name no
+// texture dimension).
+[[nodiscard]] std::array<u32, 10> null_uav_buffer_words(const View& view);
+[[nodiscard]] std::array<u32, 10> null_uav_words(std::optional<u32> dimension, std::optional<u32> format) noexcept;
+[[nodiscard]] std::array<u32, 10> null_view_words() noexcept;
+[[nodiscard]] std::array<u32, 10> null_buffer_view_words() noexcept;
+[[nodiscard]] std::optional<std::array<u32, 10>> null_like_words(const std::array<u32, 10>& words) noexcept;
+// A sampler's record in a heap of views: the title's view heap lies in its
+// frame allocator memory, so a slot can hold a sampler record left from
+// earlier use. D3D12 allows CreateSampler only in a sampler heap; on AMD (RX
+// 9070 XT) it writes over a CPU descriptor entry in a GPU-invisible heap, and
+// the later copy faults. A sampler is never read through a view-heap slot, so
+// it gets a null view there instead. Counted and told (`place`: where).
+[[nodiscard]] bool sampler_in_views(const View& view, const char* place);
+
 // What a slot made by `make` shows: the host resource it views, if any, and
 // for a raw buffer view the bytes by which it begins before the title's view.
 struct MadeView {
@@ -382,9 +651,10 @@ class HostHeap {
   bool unmake_shown(u32 index, u64 handle, ID3D12Resource* texture) const;
   // Whether title slot `index` holds a host resource for what it shows.
   [[nodiscard]] bool keeps(u32 index) const;
-  // Runs `f`, a write of a slot's record, under the lock every making holds
-  // over its read of the record and its judgement.
-  void apart(void (*f)(void* context), void* context) const;
+  // Runs `f`, a write of the record of title slot `index`, under the lock
+  // every making of that slot holds over its read of the record and its
+  // judgement.
+  void apart(u32 index, void (*f)(void* context), void* context) const;
   // The title slots that hold buffer views.
   [[nodiscard]] std::vector<u32> buffer_slots() const;
   // The title slots whose buffer view was written, or went, since the last call.
@@ -425,7 +695,8 @@ class HostHeap {
   struct Slot;
   HostHeap() = default;
   void fill_null(i32 kind, u32 total) const;
-  void unmake(std::vector<u64>& made, u32 index) const;
+  void unmake(u32 index) const;
+  [[nodiscard]] std::mutex& made_lock(u32 index) const noexcept;
   void note_buffer(u32 index, const View* view) const;
   [[nodiscard]] bool held_by_lists(u32 index) const noexcept { return index >= count_; }
   void keep(u32 index, Kept resource) const;
@@ -450,11 +721,17 @@ class HostHeap {
   mutable std::array<std::atomic<u64>, 2> heap_view_{};
   mutable std::mutex heap_view_mu_;
   mutable bool heap_view_tried_ = false;
-  // The record (view index and generation) each slot was last made from. Its
-  // lock is held by every making from the read of the record to the end of
-  // its judgement.
-  mutable std::mutex made_mu_;
-  mutable std::vector<u64> made_;
+  // The record (view index and generation) each slot was last made from,
+  // each under the lock its slot maps to (`stripes_`), so the recording
+  // threads do not all wait on one lock. A slot's lock is held by every
+  // making of it from the read of the record to the end of its judgement.
+  struct MadeStripe;
+  Stripes stripes_{0, 0};
+  std::unique_ptr<MadeStripe[]> made_locks_;
+  std::unique_ptr<std::atomic<u64>[]> made_;
+  // Per slot, the null descriptor kind it holds (under the same lock), so
+  // buffer views written again and again skip making the same null again.
+  std::unique_ptr<std::atomic<u8>[]> null_kind_;
   // The host resource each slot views, held while the slot does: shaders
   // index heaps directly, so a slot the title has not rewritten since it
   // released the resource may still be read, and a freed host resource read
@@ -476,6 +753,10 @@ class HostHeap {
   Kept strides_;
   u64 strides_gpu_ = 0;
   u32* strides_data_ = nullptr;
+  // What the table of strides holds, in memory of ours, so a write of what
+  // is there already does not touch the write-combined mapping.
+  std::unique_ptr<std::atomic<u32>[]> strides_held_;
+  u32 strides_held_count_ = 0;
   // View heaps: the bytes by which the raw buffer view at each host slot
   // begins before the console's view it was made from.
   Kept shifts_buffer_;
@@ -485,6 +766,9 @@ class HostHeap {
   // left the set the ones written since buffer_changes last took them.
   mutable std::mutex buffers_mu_;
   mutable std::set<u32> buffers_;
+  // A bit per slot, set while the slot is in `buffers_`, read with no lock:
+  // views that are no buffer views skip the locks of `buffers_` and `changed_`.
+  std::unique_ptr<std::atomic<u64>[]> is_buffer_;
   mutable std::mutex changed_mu_;
   mutable std::unordered_set<u32> changed_;
 };

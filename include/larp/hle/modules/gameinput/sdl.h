@@ -35,8 +35,10 @@ struct SdlButton {
   u32 bit;
 };
 
-/// Not given to the title: guide, touchpad, paddles, misc.
-inline constexpr std::array<SdlButton, 14> BUTTONS = {{
+/// Touchpad click (20) maps to `VIEW` alongside Back (4), matching the
+/// native PlayStation HID of the Rust. Not given to the title: guide,
+/// paddles, misc.
+inline constexpr std::array<SdlButton, 15> BUTTONS = {{
     {0, A},  // south
     {1, B},  // east
     {2, X},  // west
@@ -51,7 +53,17 @@ inline constexpr std::array<SdlButton, 14> BUTTONS = {{
     {12, DOWN},
     {13, LEFT},
     {14, RIGHT},
+    {20, VIEW},  // touchpad click
 }};
+
+/// Our bits of the SDL buttons `pressed` says are down.
+template <class Pressed>
+[[nodiscard]] constexpr u32 buttons_from(Pressed&& pressed) {
+  u32 all = 0;
+  for (const SdlButton& b : BUTTONS)
+    if (pressed(b.button)) all |= b.bit;
+  return all;
+}
 
 /// `SDL_GamepadAxis`: left x and y, right x and y, left and right trigger.
 inline constexpr usize AXES = 6;

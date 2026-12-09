@@ -40,12 +40,12 @@ constexpr usize CAP = usize{1} << 14;
 /// Changes followed to their pickup and presents, per device not yet read by
 /// the title (a device the title does not read must not push out another's).
 constexpr usize UNREAD = 128;
-/// States kept per host slot for matching another slot's (`trails`).
+/// States kept per pad device for matching another pad's (`trails`).
 constexpr usize KEPT = 128;
-/// How far back another slot's state is matched (microseconds).
+/// How far back another pad's state is matched (microseconds).
 constexpr u64 TRAIL_WINDOW_US = 10'000'000;
-/// Pad devices of the title's: the one (gameinput::PAD).
-constexpr usize PAD_DEVICES = 1;
+/// Pad devices: host slots and the keyboard's stand-in.
+constexpr usize PAD_DEVICES = PADS + 1;
 
 constexpr usize CALLS = 4;
 constexpr std::array<std::string_view, CALLS> CALL_NAMES = {"current", "next", "previous", "temporal"};
@@ -130,21 +130,28 @@ struct Stats {
   Samples pickup_to_first;
   Samples pickup_to_second;
   /// Pad readings made per pad device, and those no longer followed because
-  /// UNREAD newer ones of the device were not read yet.
+  /// UNREAD newer ones of the device were not read yet; each one's recent
+  /// active states and when; for each ordered pair, how long after one pad
+  /// had a state the other reached the same: two devices of one controller,
+  /// one late.
   std::array<u64, PAD_DEVICES> made{};
   std::array<u64, PAD_DEVICES> dropped{};
-  /// Per host slot: its state at the last poll; its recent active states and
-  /// when; and for each ordered pair of slots, how long after one had a
-  /// state the other reached the same (one controller the host lists twice,
-  /// one copy late).
-  std::array<std::optional<PadState>, PADS> last{};
-  std::array<std::deque<std::pair<PadState, u64>>, PADS> recent;
-  std::array<std::array<Samples, PADS>, PADS> trails;
+  std::array<std::deque<std::pair<PadState, u64>>, PAD_DEVICES> recent;
+  std::array<std::array<Samples, PAD_DEVICES>, PAD_DEVICES> trails;
   u64 last_poll_start = 0;
   u64 last_frame = 0;
 };
 
 std::mutex g_mutex;
+/// What a test set in place of the log's level: 0 none, 1 off, 2 on.
+std::atomic<u8> g_collect{0};
+
+/// Whether debug logging is enabled, so input statistics will ever be
+/// reported.
+bool collecting() noexcept {
+  const u8 set = g_collect.load(std::memory_order_relaxed);
+  return set != 0 ? set == 2 : log_cap() >= Level::Debug;
+}
 /// When the poll thread last finished reading the host, by `now`.
 std::atomic<u64> g_polled{0};
 
@@ -302,13 +309,13 @@ std::string input_line() {
   }
 
   std::string trails;
-  for (usize late = 0; late < PADS; ++late) {
-    for (usize early = 0; early < PADS; ++early) {
+  for (usize late = 0; late < PAD_DEVICES; ++late) {
+    for (usize early = 0; early < PAD_DEVICES; ++early) {
       Samples& t = s.trails[late][early];
       const u64 n = t.count;
       if (n == 0) continue;
       if (!trails.empty()) trails += ", ";
-      trails += std::format("host slot {} after host slot {} {} ms ({})", late, early, t.ms(), n);
+      trails += std::format("device {} after device {} {} ms ({})", late, early, t.ms(), n);
     }
   }
 
@@ -340,7 +347,7 @@ std::string input_line() {
       "of its own ({} calls); "
       "rumble: {:.2f} calls/frame, XInputSetState {} ms on the rumble thread, the call itself {} ms; pad changes "
       "by device: "
-      "{}; the same active state reached by another host slot later: {}; from a change: to the title's first "
+      "{}; the same active state reached by another pad later: {}; from a change: to the title's first "
       "read {} ms ({} frames "
       "begun), to the next present {} ms ({} frames begun), the first read to the first present after it {} ms, "
       "to the second {} ms",
@@ -351,15 +358,27 @@ std::string input_line() {
       to_present_frames, pickup_to_first, pickup_to_second);
 }
 
+void collect(std::optional<bool> on) noexcept {
+  g_collect.store(on ? (*on ? u8{2} : u8{1}) : u8{0}, std::memory_order_relaxed);
+}
+
 }  // namespace detail
 
+void host_packet(usize slot, u32 steps) {
+  if (!collecting() || slot >= PADS) return;
+  HOST_PACKETS[slot].fetch_add(1, std::memory_order_relaxed);
+  HOST_PACKET_STEPS[slot].fetch_add(steps, std::memory_order_relaxed);
+}
+
 void call(Call which, std::optional<usize> device) {
+  if (!collecting()) return;
   const u64 frame = frame_now();
   const std::lock_guard lock(g_mutex);
   state().calls[device_slot(device)].count(which, frame);
 }
 
 void failed(std::optional<usize> device, bool too_old) {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   Calls& c = state().calls[device_slot(device)];
   if (too_old) {
@@ -370,11 +389,13 @@ void failed(std::optional<usize> device, bool too_old) {
 }
 
 void timestamp() {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   state().timestamps += 1;
 }
 
 void pad_reading(usize device, u64 sequence, u64 timestamp_us, u64 newest, bool current) {
+  if (!collecting()) return;
   const u64 at = now();
   const u64 frame = frame_now();
   const u32 me = thread::current_id();
@@ -397,6 +418,7 @@ void pad_reading(usize device, u64 sequence, u64 timestamp_us, u64 newest, bool 
 }
 
 void poll_begins() {
+  if (!collecting()) return;
   const u64 at = now();
   const std::lock_guard lock(g_mutex);
   Stats& s = state();
@@ -405,15 +427,20 @@ void poll_begins() {
 }
 
 void poll_host(Duration wait, Duration keys) {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   Stats& s = state();
   s.poll_wait.add_duration(wait);
   s.keys.add_duration(keys);
 }
 
-void polled() { g_polled.store(now(), std::memory_order_relaxed); }
+void polled() {
+  if (!collecting()) return;
+  g_polled.store(now(), std::memory_order_relaxed);
+}
 
 void get_state(Duration took, bool connected) {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   Stats& s = state();
   if (connected) {
@@ -424,49 +451,42 @@ void get_state(Duration took, bool connected) {
 }
 
 void set_state(Duration took) {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   state().set_state.add_duration(took);
 }
 
 void rumble(Duration wait) {
+  if (!collecting()) return;
   const std::lock_guard lock(g_mutex);
   Stats& s = state();
   s.rumbles += 1;
   s.rumble_wait.add_duration(wait);
 }
 
-void host_pads(const std::array<std::optional<PadState>, PADS>& pads, u64 at) {
-  const std::lock_guard lock(g_mutex);
-  Stats& s = state();
-  for (usize slot = 0; slot < PADS; ++slot) {
-    const std::optional<PadState>& pad = pads[slot];
-    if (s.last[slot] == pad) continue;
-    s.last[slot] = pad;
-    if (!pad || !detail::active(*pad)) continue;
-    const PadState& now_state = *pad;
-    for (usize other = 0; other < PADS; ++other) {
-      if (other == slot) continue;
-      const auto& recent = s.recent[other];
-      for (auto it = recent.rbegin(); it != recent.rend(); ++it) {
-        if (sat_sub(at, it->second) > TRAIL_WINDOW_US) break;
-        if (detail::same(it->first, now_state)) {
-          s.trails[slot][other].add(sat_sub(at, it->second));
-          break;
-        }
-      }
-    }
-    auto& recent = s.recent[slot];
-    if (recent.size() == KEPT) recent.pop_front();
-    recent.emplace_back(now_state, at);
-  }
-}
-
-void changed(usize device, u64 sequence, u64 at) {
+void changed(usize device, u64 sequence, u64 at, const PadState& pad) {
+  if (!collecting()) return;
   if (device >= PAD_DEVICES) return;
   const u64 frame = frame_now();
   const std::lock_guard lock(g_mutex);
   Stats& s = state();
   s.made[device] += 1;
+  if (detail::active(pad)) {
+    for (usize other = 0; other < PAD_DEVICES; ++other) {
+      if (other == device) continue;
+      const auto& recent = s.recent[other];
+      for (auto it = recent.rbegin(); it != recent.rend(); ++it) {
+        if (sat_sub(at, it->second) > TRAIL_WINDOW_US) break;
+        if (detail::same(it->first, pad)) {
+          s.trails[device][other].add(sat_sub(at, it->second));
+          break;
+        }
+      }
+    }
+    auto& recent = s.recent[device];
+    if (recent.size() == KEPT) recent.pop_front();
+    recent.emplace_back(pad, at);
+  }
   usize unread = 0;
   std::optional<u64> oldest;
   for (const Change& c : s.followed) {
@@ -484,6 +504,7 @@ void changed(usize device, u64 sequence, u64 at) {
 }
 
 void presented() {
+  if (!collecting()) return;
   const u64 at = now();
   const u64 frame = frame_now();
   const std::lock_guard lock(g_mutex);
@@ -508,6 +529,7 @@ void presented() {
 }
 
 void report() {
+  if (!collecting()) return;
   debug_line(detail::host_line());
   debug_line(detail::input_line());
 }

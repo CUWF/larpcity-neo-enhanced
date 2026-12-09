@@ -5,6 +5,11 @@
 // Win64 signature, then list it with LARP_HLE_EXPORT in the module's
 // `module()`. Run `larp census` over your titles to see what is still
 // missing.
+#include <cstdlib>
+#include <optional>
+#include <string_view>
+
+#include "larp/core/switch.h"
 #include "larp/hle/modules/apu.h"
 #include "larp/hle/modules/audio.h"
 #include "larp/hle/modules/d3d12x.h"
@@ -26,7 +31,9 @@
 
 namespace larp::hle::modules {
 
-std::vector<HleModule> all() {
+std::vector<HleModule> all() { return all_with(xmem::report_title_memory()); }
+
+std::vector<HleModule> all_with(bool title_memory) {
   // The Rust order.
   // xasync, xuser, xgameui, xpackage, xnetworking, speech, xgame, storage,
   // display, xgamesave and xstore are not listed, as in the Rust: titles
@@ -50,7 +57,23 @@ std::vector<HleModule> all() {
   out.push_back(waits::module());
   out.push_back(xmem::module());
   out.push_back(xsystem::module());
+  if (title_memory) out.push_back(xmem::release_module());
   return out;
+}
+
+bool trainer() {
+  static const bool on = [] {
+    const auto said = [](const char* name) {
+      const char* const value = std::getenv(name);
+      return trainer_said(value != nullptr ? std::optional<std::string_view>(value) : std::nullopt);
+    };
+    return said("LARP_TRAINER") || said("DARNER_TRAINER");
+  }();
+  return on;
+}
+
+bool trainer_said(std::optional<std::string_view> value) noexcept {
+  return value && switches::detail::trimmed(*value) == "1";
 }
 
 }  // namespace larp::hle::modules

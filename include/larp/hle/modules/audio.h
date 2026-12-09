@@ -15,11 +15,22 @@
 // inside `System_Create` and waits there for its first command to be
 // acknowledged; the title uses only XMA contexts.
 //
-// The Rust's `diagnostics` feature is LARP_DIAGNOSTICS here.
+// Synced to the released source (06c7b857): the heap's state and its
+// optional hold in the working set, the decoder's scheduling (slot states,
+// context snapshots, publication against the live read block), overlap
+// buffers carrying a voice from one context to the next, input refilled
+// while a context stays enabled, the decoder thread's priority, the
+// coprocessor table's spare entries.
+//
+// The Rust's `diagnostics` feature is LARP_DIAGNOSTICS here; its
+// LARP_XMA_DUMP and LARP_VOICE_LOG helpers are not ported.
 #pragma once
 
+#include <array>
 #include <map>
 #include <optional>
+#include <set>
+#include <string_view>
 
 #include "larp/core/base.h"
 #include "larp/hle/modules/xgameruntime.h"
@@ -31,8 +42,28 @@ using xgameruntime::Hresult;
 
 inline constexpr Hresult kFail = static_cast<Hresult>(0x80004005u);         // E_FAIL
 inline constexpr Hresult kOutOfMemory = static_cast<Hresult>(0x8007000Eu);  // E_OUTOFMEMORY
+inline constexpr Hresult kNotImpl = static_cast<Hresult>(0x80004001u);      // E_NOTIMPL
 // ApuCreateHeap after the heap exists.
 inline constexpr Hresult kAlreadyAllocated = static_cast<Hresult>(0x8ACA0001u);
+// ApuHeapGetState before it does.
+inline constexpr Hresult kNotAllocated = static_cast<Hresult>(0x8ACA0002u);
+
+// `ApuAlloc` flags and `ApuHeapGetState` heaps (`APU_ALLOC_CACHED`,
+// `APU_ALLOC_NONCACHED`).
+inline constexpr u32 kAllocCached = 1;
+inline constexpr u32 kAllocNonCached = 2;
+
+// `ApuHeapState`.
+struct ApuHeapState {
+  u32 bytes_free = 0;
+  u32 bytes_allocated = 0;
+  u32 bytes_lost = 0;
+  u32 largest_free_block = 0;
+  u32 allocations = 0;
+
+  friend bool operator==(const ApuHeapState&, const ApuHeapState&) = default;
+};
+static_assert(sizeof(ApuHeapState) == 20);
 
 // Device addresses start above 0, which means "none" to titles.
 inline constexpr u32 kApuBase = 0x00010000;
@@ -81,6 +112,26 @@ inline constexpr usize kSamplesPerBlock = kBlockBytes / 2;
 // Error status: the input ran out.
 inline constexpr u32 kInputInvalid = 4;
 
+// The marker in an overlap buffer: a tag, the channel count, three bytes
+// unused, then the key of the carry we keep for it.
+inline constexpr u8 kCarryTag[4] = {'V', 'X', 'O', '2'};
+inline constexpr usize kCarryMarkBytes = 16;
+// Carries kept at most; past this the oldest go (a voice that never went on
+// from its buffer).
+inline constexpr usize kCarriesKept = 1024;
+
+// Whether `len` bytes at `offset` lie inside a block of `size` bytes.
+[[nodiscard]] constexpr bool heap_range_fits(usize size, usize offset, usize len) noexcept {
+  return len <= ~usize{0} - offset && offset + len <= size;
+}
+
+// Whether an opt-in `LARP_*` switch, given as the environment returns it
+// (none: unset), is on: set to anything but nothing, 0, off or false.
+[[nodiscard]] bool env_switch_on_value(std::optional<std::string_view> value) noexcept;
+
+// Whether a flowgraph is reported: the first time its id is seen.
+[[nodiscard]] bool should_report_flowgraph(std::set<u32>& seen, u32 flowgraph);
+
 // The heap's device address ranges.
 struct ApuRanges {
   // Free ranges, start to end, merged with neighbours.
@@ -93,9 +144,31 @@ struct ApuRanges {
   void give_back(u32 start, u32 end);
 };
 
+// A worker's private view of a context's shared words, taken under the
+// slot's ring lock. Different fields of a word are still one memory
+// location: the mixer's writable-bit update conflicts with an unguarded
+// format read.
+struct ContextWords {
+  std::array<u32, 16> words{};
+
+  [[nodiscard]] u32 get(usize word) const noexcept { return words[word]; }
+  [[nodiscard]] u32 field(usize word, u32 shift, u32 bits) const noexcept {
+    return (get(word) >> shift) & ((1u << bits) - 1);
+  }
+  void set_field(usize word, u32 shift, u32 bits, u32 value) noexcept {
+    const u32 mask = ((1u << bits) - 1) << shift;
+    words[word] = (get(word) & ~mask) | ((value << shift) & mask);
+  }
+  [[nodiscard]] usize channels() const noexcept { return 1 + static_cast<usize>(field(1, 29, 1)); }
+  [[nodiscard]] u32 rate() const noexcept {
+    constexpr u32 kRates[4] = {24'000, 32'000, 44'100, 48'000};
+    return kRates[field(1, 27, 2)];
+  }
+};
+
 // An XMA context's words in title memory (16 words; see the .cpp for the
 // fields). The title reads and writes them concurrently, like the
-// hardware's.
+// hardware's; our side reads and writes them under the slot's ring lock.
 class Context {
  public:
   explicit Context(u32* words) noexcept : words_(words) {}
@@ -110,6 +183,12 @@ class Context {
     set(word, (get(word) & ~mask) | ((value << shift) & mask));
   }
   [[nodiscard]] usize channels() const noexcept { return 1 + static_cast<usize>(field(1, 29, 1)); }
+  // All sixteen words; the caller holds the slot's ring lock.
+  [[nodiscard]] ContextWords snapshot() const noexcept {
+    ContextWords out;
+    for (usize w = 0; w < 16; ++w) out.words[w] = get(w);
+    return out;
+  }
 
  private:
   u32* words_;
@@ -123,7 +202,23 @@ struct AcpMethods {
   bool (*pop_message)(Acp* self, Message* out);
   u32 (*message_count)(Acp* self);
   void (*release)(Acp* self);
+  // So that a method a newer title adds logs (and answers E_NOTIMPL)
+  // instead of jumping into whatever follows the table.
+  Hresult (*spare[8])(Acp* self);
 };
+static_assert(sizeof(AcpMethods) == (6 + 8) * 8);
+
+// For tests. One decoding pass on the calling thread (the decoder thread
+// runs them too): every enabled context's ring filled as far as it has room.
+void pump_once();
+// Samples per channel written to context `index`'s ring since it was
+// enabled; none while it is not.
+[[nodiscard]] std::optional<usize> produced(u32 index);
+// Carries kept for overlap buffers.
+[[nodiscard]] usize carries_kept();
+// Whether the decoder thread started; one that did not is logged, and
+// nothing takes its place.
+[[nodiscard]] bool decoder_thread(bool spawned);
 
 }  // namespace detail
 
@@ -140,6 +235,12 @@ Hresult ApuCreateHeap(u32 cached, u32 non_cached);
 // The host address of a device address, null outside the heap.
 void* ApuMapApuAddress(u32 apu);
 Hresult ApuAlloc(void** out, u32* apu, u32 size, u32 align, u32 flags);
+// What the title allocated from the cached (1) or non-cached (2) heap; free
+// is what is left of the size it created the heap with (nothing for a heap
+// made by the first allocation), lost what blocks were rounded up by.
+// shortcut: blocks are separate host allocations, so the free space is one
+// block, as large as all of it.
+Hresult ApuHeapGetState(ApuHeapState* state, u32 flags);
 void ApuFree(void* ptr);
 // The device address of any byte of a heap block, 0 elsewhere.
 u32 ApuMapVirtualAddress(const void* ptr);

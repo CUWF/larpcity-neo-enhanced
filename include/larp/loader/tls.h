@@ -29,7 +29,9 @@ inline constexpr usize kThunkSize = 32;  // one per register, 16 in a page
 // Rewrites each `mov r64, gs:[0x58]` (r64 not RSP) in `code`, which is at
 // address `at`, as `call thunks + r * 32; nop4`. Returns how many. A byte
 // match, not a decode (in the title every hit is an instruction start).
-usize patch(std::span<u8> code, uptr at, uptr thunks) noexcept;
+// A thunk out of rel32 reach of a site is an error (Errc::OutOfRange) before
+// that site's bytes are written; sites patched earlier in `code` stay patched.
+[[nodiscard]] Result<usize> patch(std::span<u8> code, uptr at, uptr thunks) noexcept;
 
 // The 16 thunks for `index`: `mov r, gs:[0x58]; lea r, [r + index*8]; ret`.
 [[nodiscard]] std::array<u8, 16 * kThunkSize> thunk_page(u32 index) noexcept;

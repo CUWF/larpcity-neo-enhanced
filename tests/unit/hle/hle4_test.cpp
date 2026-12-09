@@ -15,11 +15,17 @@
 //   helpers; its only sample conversion is the decoder's 16-bit output.
 //   Nothing needs an audio device.
 // Nothing is written to disk.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <numbers>
+#include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -263,7 +269,7 @@ TEST(net_module_table) {
 
 namespace {
 
-constexpr usize kBlock = dsp::conv::kBlock;
+constexpr usize kBlock = dsp::kBlockSize;
 constexpr usize kN = 2 * kBlock;
 
 struct Lcg {
@@ -327,26 +333,60 @@ double max_error(const std::vector<float>& got, const std::vector<double>& want)
   return worst;
 }
 
+// A mono 1024-frame convolution over `ir` (the Rust's `test_desc`).
+dsp::StreamDesc conv_desc(std::span<const float> ir, u32 kind = dsp::kConvolution, u32 frames = 0x400,
+                          u32 channels = 1) {
+  dsp::StreamDesc d{};
+  d.kind = kind;
+  d.frames = frames;
+  d.channels = channels;
+  d.ir_floats = static_cast<u32>(ir.size());
+  d.ir = ir.empty() ? nullptr : ir.data();
+  return d;
+}
+
+// What one unit bin 4 of response gives for a unit impulse at sample 0.
+float bin4_expected(usize i, float gain) {
+  const float n = static_cast<float>(kBlock + i);
+  return 2.0f * std::cos(2.0f * std::numbers::pi_v<float> * 4.0f * n / static_cast<float>(kN)) *
+         dsp::fft::kIfftScale * gain;
+}
+
+bool all_below(const std::vector<float>& v, float limit) {
+  for (const float x : v) {
+    if (!(std::abs(x) < limit)) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 TEST(dsp_convolver_partitions) {
+  using dsp::convolution::ConvolutionState;
   std::vector<float> ir(2 * kN, 0.25f);
-  CHECK(!dsp::conv::Convolver::create(std::span<const float>(ir.data(), kN - 1)).has_value());
-  CHECK(!dsp::conv::Convolver::create({}).has_value());
-  const auto two = dsp::conv::Convolver::create(ir);
+  CHECK(!ConvolutionState::from_desc(conv_desc(std::span<const float>(ir.data(), kN - 1))).has_value());
+  CHECK(!ConvolutionState::from_desc(conv_desc({})).has_value());
+  // No response pointer, another kind, stereo, 512 frames: not computed.
+  dsp::StreamDesc null_ir = conv_desc(ir);
+  null_ir.ir = nullptr;
+  CHECK(!ConvolutionState::from_desc(null_ir).has_value());
+  CHECK(!ConvolutionState::from_desc(conv_desc(ir, 2)).has_value());
+  CHECK(!ConvolutionState::from_desc(conv_desc(ir, dsp::kConvolution, 0x400, 2)).has_value());
+  CHECK(!ConvolutionState::from_desc(conv_desc(ir, dsp::kConvolution, 0x200, 1)).has_value());
+  const auto two = ConvolutionState::from_desc(conv_desc(ir));
   REQUIRE(two.has_value());
-  CHECK(two->partitions() == 2);
+  CHECK(two->num_partitions() == 2);
   // A trailing partition that starts with the marker word is not response.
   const u32 marker = 0xFFFFACE1u;
   std::memcpy(&ir[kN], &marker, sizeof marker);
-  const auto one = dsp::conv::Convolver::create(ir);
+  const auto one = ConvolutionState::from_desc(conv_desc(ir));
   REQUIRE(one.has_value());
-  CHECK(one->partitions() == 1);
+  CHECK(one->num_partitions() == 1);
   // Only the last whole partition is looked at, and a marker alone is nothing.
-  CHECK(!dsp::conv::Convolver::create(std::span<const float>(ir.data() + kN, kN)).has_value());
-  const auto ragged = dsp::conv::Convolver::create(std::span<const float>(ir.data(), kN + 100));
+  CHECK(!ConvolutionState::from_desc(conv_desc(std::span<const float>(ir.data() + kN, kN))).has_value());
+  const auto ragged = ConvolutionState::from_desc(conv_desc(std::span<const float>(ir.data(), kN + 100)));
   REQUIRE(ragged.has_value());
-  CHECK(ragged->partitions() == 1);
+  CHECK(ragged->num_partitions() == 1);
 }
 
 TEST(dsp_convolver_delay_response) {
@@ -355,7 +395,7 @@ TEST(dsp_convolver_delay_response) {
   // of two. The input has no energy in the dropped bin 1024.
   std::vector<float> ir(kN, 0.0f);
   for (usize b = 0; b < kBlock; ++b) ir[2 * b] = (b % 2 == 0) ? 1.0f : -1.0f;
-  auto c = dsp::conv::Convolver::create(ir);
+  auto c = dsp::convolution::ConvolutionState::from_desc(conv_desc(ir));
   REQUIRE(c.has_value());
   std::vector<float> in(kBlock, 0.0f);
   in[5] = 1.0f;
@@ -363,7 +403,7 @@ TEST(dsp_convolver_delay_response) {
   in[700] = -0.5f;
   in[701] = -0.5f;
   std::vector<float> out(kBlock, 9.0f);
-  c->process(std::span<const float, kBlock>(in.data(), kBlock), {1.0f, 1.0f}, out);
+  c->process(in, out, {1.0f, 1.0f});
   double worst = 0.0;
   for (usize i = 0; i < kBlock; ++i) worst = std::max(worst, std::abs(static_cast<double>(out[i]) - 2.0 * in[i]));
   CHECK(worst < 1e-3);
@@ -372,7 +412,7 @@ TEST(dsp_convolver_delay_response) {
   std::vector<float> in2(kBlock, 0.0f);
   in2[512] = 1.0f;
   in2[513] = 1.0f;
-  c->process(std::span<const float, kBlock>(in2.data(), kBlock), {0.0f, 1.0f}, out);
+  c->process(in2, out, {0.0f, 1.0f});
   CHECK(std::abs(out[512] - 2.0f * 512.0f / 1024.0f) < 1e-3f);
   CHECK(std::abs(out[513] - 2.0f * 513.0f / 1024.0f) < 1e-3f);
   CHECK(std::abs(out[5]) < 1e-3f);
@@ -389,13 +429,13 @@ TEST(dsp_convolver_matches_direct_transform) {
   for (float& v : x0) v = rng.next();
   for (float& v : x1) v = rng.next();
 
-  auto c = dsp::conv::Convolver::create(ir);
+  auto c = dsp::convolution::ConvolutionState::from_desc(conv_desc(ir));
   REQUIRE(c.has_value());
-  REQUIRE(c->partitions() == 2);
+  REQUIRE(c->num_partitions() == 2);
   std::vector<float> out0(kBlock);
   std::vector<float> out1(kBlock);
-  c->process(std::span<const float, kBlock>(x0.data(), kBlock), {1.0f, 1.0f}, out0);
-  c->process(std::span<const float, kBlock>(x1.data(), kBlock), {0.5f, 1.5f}, out1);
+  c->process(x0, out0, {1.0f, 1.0f});
+  c->process(x1, out1, {0.5f, 1.5f});
 
   const auto s0 = spectrum(roots, x0);
   const auto s1 = spectrum(roots, x1);
@@ -410,6 +450,198 @@ TEST(dsp_convolver_matches_direct_transform) {
   double energy = 0.0;
   for (const float v : out1) energy += static_cast<double>(v) * v;
   CHECK(energy > 1.0);
+}
+
+// dsp/fft.rs `fft1024_roundtrip_and_skip_stage0_packing_match`.
+TEST(dsp_fft1024_roundtrip_and_skip_stage0) {
+  namespace fft = dsp::fft;
+  const fft::FftPlan& plan = fft::fft_plan();
+  auto buf = std::make_unique<fft::Spectrum>();
+  auto orig = std::make_unique<fft::Spectrum>();
+  for (usize i = 0; i < fft::kCfftSize; ++i) {
+    orig->re[i] = std::sin(static_cast<float>(i * 17) * 0.031f);
+    orig->im[i] = std::cos(static_cast<float>(i * 11) * 0.019f) * 0.5f;
+  }
+  *buf = *orig;
+  const float inv_cfft = 1.0f / static_cast<float>(fft::kCfftSize);
+  fft::bit_reverse_swap(*buf, plan);
+  fft::fft1024(*buf, plan, false, false);
+  fft::bit_reverse_swap(*buf, plan);
+  fft::fft1024(*buf, plan, true, false);
+  float worst = 0.0f;
+  for (usize i = 0; i < fft::kCfftSize; ++i) {
+    worst = std::max(worst, std::abs(buf->re[i] * inv_cfft - orig->re[i]));
+    worst = std::max(worst, std::abs(buf->im[i] * inv_cfft - orig->im[i]));
+  }
+  CHECK(worst < 1e-4f);
+
+  // Packing with stage 0 folded in equals the explicit zero-padded stage 0,
+  // bit for bit.
+  std::vector<float> samples(kBlock);
+  for (usize i = 0; i < kBlock; ++i) samples[i] = std::sin(static_cast<float>(i * 23) * 0.013f);
+  auto fast = std::make_unique<fft::Spectrum>();
+  fft::pack_zero_padded_input(std::span<const float, kBlock>(samples.data(), kBlock), *fast, plan);
+  fft::fft1024(*fast, plan, false, true);
+  auto full = std::make_unique<fft::Spectrum>();
+  for (usize j = 0; j < fft::kCfftHalf; ++j) {
+    full->re[j] = samples[2 * j];
+    full->im[j] = samples[2 * j + 1];
+  }
+  fft::bit_reverse_swap(*full, plan);
+  fft::fft1024(*full, plan, false, false);
+  CHECK(fast->re == full->re);
+  CHECK(fast->im == full->im);
+}
+
+// dsp/convolution.rs `convolution_bin_scale_and_gain_ramp`,
+// `ir_sentinel_skips_final_partition`, `spectrum_ring_delays_by_partition`.
+TEST(dsp_convolution_bin_scale_gain_and_ring) {
+  using dsp::convolution::ConvolutionState;
+  std::vector<float> impulse(kBlock, 0.0f);
+  impulse[0] = 1.0f;
+  const std::vector<float> zeros(kBlock, 0.0f);
+  {
+    std::vector<float> ir(kN, 0.0f);
+    ir[2 * 4] = 1.0f;
+    auto conv = ConvolutionState::from_desc(conv_desc(ir));
+    REQUIRE(conv.has_value());
+    std::vector<float> output(kBlock, 0.0f);
+    conv->process(impulse, output, {0.25f, 0.75f});
+    float worst = 0.0f;
+    for (usize i = 0; i < kBlock; ++i) {
+      const float gain = 0.25f + 0.5f * (static_cast<float>(i) / static_cast<float>(kBlock));
+      worst = std::max(worst, std::abs(output[i] - bin4_expected(i, gain)));
+    }
+    CHECK(worst < 1e-5f);
+  }
+  {
+    std::vector<float> ir(2 * kN, 0.0f);
+    const u32 marker = 0xFFFFACE1u;
+    std::memcpy(&ir[kN], &marker, sizeof marker);
+    ir[kN + 2 * 4] = 1.0f;
+    auto conv = ConvolutionState::from_desc(conv_desc(ir));
+    REQUIRE(conv.has_value());
+    CHECK(conv->num_partitions() == 1);
+    std::vector<float> output(kBlock, 1.0f);
+    conv->process(impulse, output, {1.0f, 1.0f});
+    CHECK(all_below(output, 1e-6f));
+    conv->process(zeros, output, {1.0f, 1.0f});
+    CHECK(all_below(output, 1e-6f));
+    std::vector<float> only_sentinel(kN, 0.0f);
+    std::memcpy(&only_sentinel[0], &marker, sizeof marker);
+    CHECK(!ConvolutionState::from_desc(conv_desc(only_sentinel)).has_value());
+  }
+  {
+    std::vector<float> ir(2 * kN, 0.0f);
+    ir[kN + 2 * 4] = 1.0f;
+    auto conv = ConvolutionState::from_desc(conv_desc(ir));
+    REQUIRE(conv.has_value());
+    std::vector<float> output(kBlock, 0.0f);
+    conv->process(impulse, output, {1.0f, 1.0f});
+    CHECK(all_below(output, 1e-6f));
+    conv->process(zeros, output, {1.0f, 1.0f});
+    float worst = 0.0f;
+    for (usize i = 0; i < kBlock; ++i) worst = std::max(worst, std::abs(output[i] - bin4_expected(i, 1.0f)));
+    CHECK(worst < 1e-5f);
+    conv->process(zeros, output, {1.0f, 1.0f});
+    CHECK(all_below(output, 1e-6f));
+  }
+}
+
+// dsp/convolution.rs `transient_nan_input_clears_after_num_partitions_blocks`:
+// a block with NaNs leaves the ring after as many blocks as there are
+// partitions, and the output is then what a stream that heard silence gives.
+TEST(dsp_convolution_nan_clears) {
+  using dsp::convolution::ConvolutionState;
+  Lcg rng{0x8765'4321u};
+  for (const usize partitions : {usize{1}, usize{2}, usize{7}}) {
+    std::vector<float> ir(partitions * kN);
+    for (float& v : ir) v = rng.next();
+    auto dirty = ConvolutionState::from_desc(conv_desc(ir));
+    auto clean_conv = ConvolutionState::from_desc(conv_desc(ir));
+    REQUIRE(dirty.has_value() && clean_conv.has_value());
+    std::vector<float> clean(kBlock);
+    for (float& v : clean) v = rng.next();
+    const std::vector<float> zeros(kBlock, 0.0f);
+    std::vector<float> want(kBlock);
+    std::vector<float> out(kBlock);
+    clean_conv->process(clean, want, {1.0f, 1.0f});
+    dirty->process(clean, out, {1.0f, 1.0f});
+    std::vector<float> nan_block = clean;
+    nan_block[0] = nan_block[511] = nan_block[1023] = std::numeric_limits<float>::quiet_NaN();
+    clean_conv->process(zeros, want, {0.5f, 0.75f});
+    dirty->process(nan_block, out, {0.5f, 0.75f});
+    for (usize i = 0; i < partitions; ++i) {
+      for (float& v : clean) v = rng.next();
+      clean_conv->process(clean, want, {0.25f, 0.9f});
+      dirty->process(clean, out, {0.25f, 0.9f});
+    }
+    bool finite = true;
+    for (const float v : out) finite = finite && std::isfinite(v);
+    CHECK(finite);
+    CHECK(std::memcmp(out.data(), want.data(), kBlock * sizeof(float)) == 0);
+  }
+}
+
+// dsp.rs `reverb_switch_defaults_on_and_accepts_off_values`,
+// `dry_bypass_preserves_input_and_gain_ramp`.
+TEST(dsp_reverb_switch_and_dry_bypass) {
+  using dsp::detail::reverb_enabled_value;
+  CHECK(reverb_enabled_value(std::nullopt));
+  CHECK(reverb_enabled_value("1"));
+  CHECK(reverb_enabled_value("true"));
+  CHECK(reverb_enabled_value(""));
+  CHECK(!reverb_enabled_value("0"));
+  CHECK(!reverb_enabled_value("off"));
+  CHECK(!reverb_enabled_value(" false "));
+  CHECK(!reverb_enabled_value("NO"));
+
+  const std::vector<float> input(kBlock, 1.0f);
+  std::vector<float> output(kBlock, 0.0f);
+  dsp::detail::dry_passthrough(input, output, {0.25f, 0.75f});
+  CHECK(std::abs(output[0] - 0.25f) < 1e-6f);
+  CHECK(std::abs(output[kBlock - 1] - (0.25f + 0.5f * 1023.0f / 1024.0f)) < 1e-6f);
+}
+
+// dsp.rs `unsupported_modes_output_silence_and_publish_completion`.
+TEST(dsp_unsupported_modes_are_silent) {
+  alignas(16) static char memory[16];
+  dsp::Dsp* connection = nullptr;
+  REQUIRE(dsp::XDspConnectWithMaximumStreamLimit(&memory, 0x10000, 1, 4, 2, &connection) == kOk);
+  const std::vector<float> dummy_ir(kN, 1.0f);
+  struct Case {
+    u32 kind, frames, channels;
+    bool with_ir;
+  };
+  for (const Case c : {Case{dsp::kConvolution, 0x400, 2, false}, Case{dsp::kConvolution, 0x200, 1, true},
+                       Case{2, 0x400, 1, false}}) {
+    const dsp::StreamDesc desc =
+        conv_desc(c.with_ir ? std::span<const float>(dummy_ir) : std::span<const float>(), c.kind, c.frames, c.channels);
+    const dsp::Status* status = nullptr;
+    dsp::Stream* stream = nullptr;
+    REQUIRE(dsp::XDspActivate(connection, &desc, &status, &stream) == kOk);
+    const usize samples = static_cast<usize>(c.frames) * c.channels;
+    const std::vector<float> input(samples, 1.0f);
+    std::vector<float> output(samples + 16, 1.0f);
+    dsp::Command cmd{};
+    cmd.gains[0] = cmd.gains[1] = 1.0f;
+    cmd.input = input.data();
+    cmd.output = output.data();
+    u32 ticket = 0;
+    CHECK(dsp::XDspSubmitCommand(stream, &cmd, &ticket) == kOk);
+    CHECK(ticket == 1);
+    bool silent = true;
+    for (usize i = 0; i < samples; ++i) silent = silent && output[i] == 0.0f;
+    bool untouched = true;
+    for (usize i = samples; i < output.size(); ++i) untouched = untouched && output[i] == 1.0f;
+    CHECK(silent);
+    CHECK(untouched);
+    CHECK(status->submitted == 1);
+    CHECK(status->completed == 1);
+    CHECK(status->result == kOk);
+    CHECK(dsp::XDspDeactivate(stream) == kOk);
+  }
+  CHECK(dsp::XDspDisconnect(connection) == kOk);
 }
 
 TEST(dsp_stream_descriptions) {
@@ -519,10 +751,10 @@ TEST(dsp_commands_and_status) {
   REQUIRE(dsp::XDspSubmitCommand(wet, &command, &ticket) == kOk);
   CHECK(ticket == 1);
   CHECK(reverb_status->completed == 1);
-  auto direct = dsp::conv::Convolver::create(ir);
+  auto direct = dsp::convolution::ConvolutionState::from_desc(reverb);
   REQUIRE(direct.has_value());
   std::vector<float> want(kBlock, 0.0f);
-  direct->process(std::span<const float, kBlock>(x.data(), kBlock), {0.25f, 0.75f}, want);
+  direct->process(x, want, {0.25f, 0.75f});
   CHECK(std::memcmp(wet_out.data(), want.data(), kBlock * sizeof(float)) == 0);
 
   // The connection's stream limit (2) is reached.
@@ -803,11 +1035,389 @@ TEST(audio_xma_context_without_input) {
   audio::ApuFree(ring);
 }
 
+// audio.rs `heap_range_check_rejects_overflow_and_out_of_bounds`,
+// `audio_lock_is_off_until_asked`, `each_unprocessed_audio_flowgraph_is_reported_once`.
+TEST(audio_small_rules) {
+  using audio::detail::env_switch_on_value;
+  using audio::detail::heap_range_fits;
+  CHECK(heap_range_fits(16, 8, 8));
+  CHECK(heap_range_fits(16, 16, 0));
+  CHECK(!heap_range_fits(16, 8, 9));
+  CHECK(!heap_range_fits(16, ~usize{0} - 7, 16));
+
+  CHECK(!env_switch_on_value(std::nullopt));
+  CHECK(!env_switch_on_value(""));
+  CHECK(!env_switch_on_value("0"));
+  CHECK(!env_switch_on_value(" off "));
+  CHECK(!env_switch_on_value("False"));
+  CHECK(env_switch_on_value("1"));
+  CHECK(env_switch_on_value("on"));
+  CHECK(env_switch_on_value("TRUE"));
+
+  std::set<u32> seen;
+  CHECK(audio::detail::should_report_flowgraph(seen, 0x1234));
+  CHECK(!audio::detail::should_report_flowgraph(seen, 0x1234));
+  CHECK(audio::detail::should_report_flowgraph(seen, 0x1235));
+
+  // A decoder thread that did start is one to wake.
+  CHECK(audio::detail::decoder_thread(true));
+}
+
+// audio.rs `the_coprocessor_table_has_room_after_its_last_method`.
+TEST(audio_coprocessor_table_has_spare_entries) {
+  audio::Acp* acp = nullptr;
+  REQUIRE(audio::AcpHalCreate(&acp) == kOk);
+  const audio::detail::AcpMethods* m = *reinterpret_cast<const audio::detail::AcpMethods* const*>(acp);
+  using Spare = audio::Hresult (*)(audio::Acp*);
+  const Spare* table = reinterpret_cast<const Spare*>(m);
+  std::vector<Spare> seen;
+  for (usize index = 6; index < 6 + 8; ++index) {
+    const Spare entry = table[index];
+    REQUIRE(entry != nullptr);
+    CHECK(std::find(seen.begin(), seen.end(), entry) == seen.end());
+    seen.push_back(entry);
+    CHECK(entry(nullptr) == audio::kNotImpl);
+  }
+  m->release(acp);
+}
+
+// audio.rs `heap_state_counts_each_heap`. (Other tests share the heap.)
+TEST(audio_heap_state_counts_each_heap) {
+  void* p = nullptr;
+  REQUIRE(audio::ApuAlloc(&p, nullptr, 100, 64, audio::kAllocNonCached) == kOk);
+  audio::ApuHeapState before{};
+  REQUIRE(audio::ApuHeapGetState(&before, audio::kAllocNonCached) == kOk);
+  CHECK(before.allocations >= 1 && before.bytes_allocated >= 100);
+  // The heap was made by an allocation, with no sizes: nothing is free.
+  CHECK(before.bytes_free == 0 && before.largest_free_block == 0);
+  audio::ApuHeapState cached{};
+  REQUIRE(audio::ApuHeapGetState(&cached, audio::kAllocCached) == kOk);
+  void* q = nullptr;
+  REQUIRE(audio::ApuAlloc(&q, nullptr, 1000, 16, audio::kAllocCached) == kOk);
+  audio::ApuHeapState after{};
+  REQUIRE(audio::ApuHeapGetState(&after, audio::kAllocCached) == kOk);
+  CHECK(after.allocations == cached.allocations + 1 && after.bytes_allocated == cached.bytes_allocated + 1000);
+  REQUIRE(audio::ApuHeapGetState(&after, audio::kAllocNonCached) == kOk);
+  CHECK(after == before);
+  CHECK(audio::ApuHeapGetState(&after, 3) == kInvalidArg);
+  CHECK(audio::ApuHeapGetState(&after, 0) == kInvalidArg);
+  CHECK(audio::ApuHeapGetState(nullptr, audio::kAllocCached) == kInvalidArg);
+  audio::ApuFree(q);
+  audio::ApuFree(p);
+  REQUIRE(audio::ApuHeapGetState(&after, audio::kAllocNonCached) == kOk);
+  CHECK(after.allocations == before.allocations - 1);
+}
+
+namespace {
+
+// audio.rs `silent_stream`: two packets of three silent mono frames each, a
+// fixed one-subframe layout, no transmitted coefficients.
+std::vector<u8> silent_stream() {
+  std::vector<u8> data(2 * xma::kPacketBytes, 0xff);
+  const auto put = [&](usize at, u32 value, usize width) {
+    for (usize i = 0; i < width; ++i) {
+      const usize p = at + i;
+      const u8 bit = static_cast<u8>((value >> (width - 1 - i)) & 1);
+      data[p / 8] = static_cast<u8>((data[p / 8] & ~(0x80u >> (p % 8))) | (bit << (7 - p % 8)));
+    }
+  };
+  for (usize packet = 0; packet < 2; ++packet) {
+    const usize base = packet * xma::kPacketBytes * 8;
+    put(base, 3u << 26, 32);
+    for (usize frame = 0; frame < 3; ++frame) {
+      const usize at = base + 32 + frame * 31;
+      put(at, 31, 15);                 // length
+      put(at + 15, 0b10, 2);           // fixed layout, one 512-sample subframe
+      put(at + 17, 0, 8 + 1 + 3 + 2);  // gain, no trim, empty subframe
+    }
+  }
+  return data;
+}
+
+// What the XMA tests share: four contexts, the silent stream as an input, an
+// output ring of `ring_bytes` filled with 0x55, and a connected coprocessor.
+struct XmaRig {
+  audio::ShapeContexts shape{};
+  void* input = nullptr;
+  u32 input_apu = 0;
+  u8* output = nullptr;
+  u32 output_apu = 0;
+  usize ring_bytes;
+  audio::Acp* acp = nullptr;
+  const audio::detail::AcpMethods* m = nullptr;
+  bool ok = false;
+
+  explicit XmaRig(usize ring) : ring_bytes(ring) {
+    shape.counts[4] = 4;
+    if (audio::AcpHalAllocateShapeContexts(&shape) != kOk) return;
+    if (audio::ApuAlloc(&input, &input_apu, 0x1000, 0x800, 1) != kOk) return;
+    const std::vector<u8> stream = silent_stream();
+    std::memcpy(input, stream.data(), stream.size());
+    void* out = nullptr;
+    if (audio::ApuAlloc(&out, &output_apu, static_cast<u32>(ring_bytes), 0x100, 2) != kOk) return;
+    output = static_cast<u8*>(out);
+    std::memset(output, 0x55, ring_bytes);
+    if (audio::AcpHalCreate(&acp) != kOk) return;
+    m = *reinterpret_cast<const audio::detail::AcpMethods* const*>(acp);
+    ok = m->connect(acp, 0x1000, 0x1000) == kOk;
+  }
+  ~XmaRig() {
+    if (acp != nullptr) m->release(acp);
+    audio::ApuFree(input);
+    audio::ApuFree(output);
+    (void)audio::AcpHalReleaseShapeContexts();
+  }
+
+  [[nodiscard]] audio::detail::Context context(u32 index) const {
+    return audio::detail::Context(static_cast<u32*>(shape.arrays[4]) + 16 * index);
+  }
+  void submit(u32 command, std::initializer_list<u32> words) const {
+    CHECK(m->submit(acp, command, 0xf1, UINT32_MAX, words.begin(), 0) == kOk);
+  }
+  [[nodiscard]] bool bytes_are(usize from, usize to, u8 value) const {
+    for (usize i = from; i < to; ++i) {
+      if (output[i] != value) return false;
+    }
+    return true;
+  }
+};
+
+}  // namespace
+
+// audio.rs `xma_contexts_decode_into_their_output_rings`.
+TEST(audio_xma_contexts_decode_into_their_output_rings) {
+  XmaRig rig(0x400);
+  REQUIRE(rig.ok);
+  const audio::detail::Context context = rig.context(1);
+  // As the title sets one up: two packets, input 0 valid, a ring of four
+  // blocks, writable, 48 kHz mono, reading from the first frame.
+  context.set(0, 2u | 1u << 20 | 4u << 22);
+  context.set(1, 1u << 31 | 3u << 27);
+  context.set(2, 32);
+  context.set(5, rig.input_apu);
+  context.set(7, rig.output_apu);
+  rig.submit(audio::detail::kEnableXma, {1});
+  audio::detail::pump_once();
+  // Full: all four blocks written (silence), the write block wrapped onto
+  // the read block, and the ring no longer writable.
+  CHECK(context.field(0, 27, 5) == 0);
+  CHECK(context.field(1, 31, 1) == 0);
+  CHECK(rig.bytes_are(0, 0x400, 0));
+
+  // Read four blocks at a time until the input has run out and the ring
+  // keeps room (the decoding thread may fill it too).
+  for (int i = 0; i < 20; ++i) {
+    rig.submit(audio::detail::kAdvanceXmaRead, {1, 4});
+    audio::detail::pump_once();
+    if (context.field(2, 31, 1) == 1 && context.field(1, 31, 1) == 1) break;
+  }
+  // Six frames and the flushed tail: 3,328 samples, 26 blocks.
+  CHECK(audio::detail::produced(1) == std::optional<usize>(26 * audio::detail::kSamplesPerBlock));
+  CHECK(context.field(0, 20, 2) == 0);
+  CHECK(context.field(2, 26, 5) == audio::detail::kInputInvalid);
+
+  // A count near the largest wraps the read block like any other (3 +
+  // 0xffffffff blocks on a ring of four is block 2).
+  context.set_field(9, 0, 5, 3);
+  rig.submit(audio::detail::kAdvanceXmaRead, {1, UINT32_MAX});
+  CHECK(context.field(9, 0, 5) == 2);
+
+  // The other input refilled without disabling the voice: the next block
+  // sees the new valid bit and packet count, and the marks of the input
+  // having run out are cleared.
+  context.set(6, rig.input_apu);
+  context.set_field(1, 0, 12, 2);
+  context.set_field(0, 21, 1, 1);
+  audio::detail::pump_once();
+  const auto refilled = audio::detail::produced(1);
+  CHECK(refilled.has_value() && *refilled > 26 * audio::detail::kSamplesPerBlock);
+  CHECK(context.field(4, 31, 1) == 1);
+  CHECK(context.field(2, 26, 6) == 0);
+
+  rig.submit(audio::detail::kDisableXma, {1});
+  CHECK(!audio::detail::produced(1).has_value());
+}
+
+// audio.rs `xma_read_blocks_past_the_ring_end_wrap` and
+// `xma_write_blocks_past_the_ring_end_wrap`: a block number past the end of
+// a ring of four (6) is block 2 of it.
+TEST(audio_xma_ring_blocks_past_the_end_wrap) {
+  {
+    XmaRig rig(0x400);
+    REQUIRE(rig.ok);
+    const audio::detail::Context context = rig.context(1);
+    // Looping forever from the first frame to the last, and read block 6.
+    context.set(0, 2u | 255u << 12 | 1u << 20 | 4u << 22);
+    context.set(1, 1u << 31 | 3u << 27);
+    context.set(2, 32);
+    context.set(3, 32);
+    context.set(4, static_cast<u32>(xma::kPacketBytes * 8 + 32 + 2 * 31));
+    context.set(5, rig.input_apu);
+    context.set(7, rig.output_apu);
+    context.set(9, 6);
+    rig.submit(audio::detail::kEnableXma, {1});
+    audio::detail::pump_once();
+    // Blocks 0 and 1 written (silence), 2 and 3 left for the title.
+    CHECK(context.field(0, 27, 5) == 2);
+    CHECK(context.field(1, 31, 1) == 0);
+    CHECK(rig.bytes_are(0, 0x200, 0));
+    CHECK(rig.bytes_are(0x200, 0x400, 0x55));
+    rig.submit(audio::detail::kDisableXma, {1});
+  }
+  {
+    XmaRig rig(0x800);
+    REQUIRE(rig.ok);
+    const audio::detail::Context context = rig.context(1);
+    // The same, with write block 6 and read block 1.
+    context.set(0, 2u | 255u << 12 | 1u << 20 | 4u << 22 | 6u << 27);
+    context.set(1, 1u << 31 | 3u << 27);
+    context.set(2, 32);
+    context.set(3, 32);
+    context.set(4, static_cast<u32>(xma::kPacketBytes * 8 + 32 + 2 * 31));
+    context.set(5, rig.input_apu);
+    context.set(7, rig.output_apu);
+    context.set(9, 1);
+    rig.submit(audio::detail::kEnableXma, {1});
+    audio::detail::pump_once();
+    // Blocks 2, 3 and 0 written (silence), 1 left for the title, and
+    // nothing past the ring.
+    CHECK(context.field(0, 27, 5) == 1);
+    CHECK(context.field(1, 31, 1) == 0);
+    CHECK(rig.bytes_are(0x400, 0x800, 0x55));
+    CHECK(rig.bytes_are(0, 0x100, 0));
+    CHECK(rig.bytes_are(0x100, 0x200, 0x55));
+    CHECK(rig.bytes_are(0x200, 0x400, 0));
+    rig.submit(audio::detail::kDisableXma, {1});
+  }
+}
+
+// audio.rs `consecutive_contexts_go_on_through_the_overlap_buffer` and
+// `releasing_the_contexts_drops_the_carries`, through the commands: a
+// context with an overlap buffer keeps its carry there when its input runs
+// out, instead of flushing it; the next context of the voice goes on from
+// it, once.
+TEST(audio_xma_overlap_buffer_carries_a_voice) {
+  const usize kRing = 31 * 0x100;
+  {
+    XmaRig rig(kRing);
+    REQUIRE(rig.ok);
+    // A small buffer in a block of its own, smaller than the whole carry.
+    void* overlap = nullptr;
+    u32 overlap_apu = 0;
+    REQUIRE(audio::ApuAlloc(&overlap, &overlap_apu, 0x100, 0x80, 2) == kOk);
+    u8* const kept = static_cast<u8*>(overlap);
+    std::memset(kept, 0x55, 0x100);
+    const usize carries_before = audio::detail::carries_kept();
+
+    const audio::detail::Context first = rig.context(0);
+    const auto set_up_first = [&] {
+      // Two packets, input 0 valid, a ring of 31 blocks, 48 kHz mono, an
+      // overlap buffer.
+      for (usize w = 0; w < 16; ++w) first.set(w, 0);
+      first.set(0, 2u | 1u << 20 | 31u << 22);
+      first.set(1, 1u << 31 | 3u << 27);
+      first.set(2, 32);
+      first.set(5, rig.input_apu);
+      first.set(7, rig.output_apu);
+      first.set(8, overlap_apu);
+    };
+    set_up_first();
+    rig.submit(audio::detail::kEnableXma, {0});
+    audio::detail::pump_once();
+    CHECK(first.field(2, 31, 1) == 1);
+    // Six frames, and no tail: it went to the buffer.
+    CHECK(audio::detail::produced(0) == std::optional<usize>(6 * xma::kFrameSamples));
+    CHECK(std::memcmp(kept, audio::detail::kCarryTag, 4) == 0 && kept[4] == 1);
+    bool past_untouched = true;
+    for (usize i = audio::detail::kCarryMarkBytes; i < 0x100; ++i) past_untouched = past_untouched && kept[i] == 0x55;
+    CHECK(past_untouched);
+    CHECK(audio::detail::carries_kept() == carries_before + 1);
+    rig.submit(audio::detail::kDisableXma, {0});
+
+    // A context of other channels does not take it.
+    const audio::detail::Context next = rig.context(1);
+    const auto set_up_next = [&](u32 buffer_apu, bool stereo) {
+      for (usize w = 0; w < 16; ++w) next.set(w, 0);
+      next.set(1, 3u << 27 | (stereo ? 1u << 29 : 0u));
+      next.set(8, buffer_apu);
+    };
+    set_up_next(overlap_apu, true);
+    rig.submit(audio::detail::kEnableXma, {1});
+    CHECK(audio::detail::carries_kept() == carries_before + 1);
+    CHECK(std::memcmp(kept, audio::detail::kCarryTag, 4) == 0);
+    rig.submit(audio::detail::kDisableXma, {1});
+    // The next context of the voice, given the same buffer, goes on from
+    // it; once: the marker is cleared and the carry gone.
+    set_up_next(overlap_apu, false);
+    rig.submit(audio::detail::kEnableXma, {1});
+    CHECK(audio::detail::carries_kept() == carries_before);
+    const u8 cleared[4] = {0, 0, 0, 0};
+    CHECK(std::memcmp(kept, cleared, 4) == 0);
+    rig.submit(audio::detail::kDisableXma, {1});
+
+    // A title that copies the buffer's bytes to another buffer: the marker
+    // goes with them, and the carry with it.
+    set_up_first();
+    std::memset(rig.output, 0x55, kRing);
+    rig.submit(audio::detail::kEnableXma, {0});
+    audio::detail::pump_once();
+    rig.submit(audio::detail::kDisableXma, {0});
+    CHECK(audio::detail::carries_kept() == carries_before + 1);
+    void* copy = nullptr;
+    u32 copy_apu = 0;
+    REQUIRE(audio::ApuAlloc(&copy, &copy_apu, 0x100, 0x80, 2) == kOk);
+    std::memcpy(copy, overlap, 0x100);
+    set_up_next(copy_apu, false);
+    rig.submit(audio::detail::kEnableXma, {1});
+    CHECK(audio::detail::carries_kept() == carries_before);
+    rig.submit(audio::detail::kDisableXma, {1});
+
+    // Releasing the contexts (the rig's end) drops every kept carry.
+    set_up_first();
+    rig.submit(audio::detail::kEnableXma, {0});
+    audio::detail::pump_once();
+    rig.submit(audio::detail::kDisableXma, {0});
+    CHECK(audio::detail::carries_kept() == carries_before + 1);
+    audio::ApuFree(copy);
+    audio::ApuFree(overlap);
+  }
+  CHECK(audio::detail::carries_kept() == 0);
+}
+
+// audio.rs `a_loop_skips_subframes_of_its_first_frame`, by the samples that
+// reach the ring: a loop over the first two frames, which ends after the
+// second frame's second subframe and starts two subframes into the first.
+TEST(audio_xma_loop_skips_subframes_of_its_first_frame) {
+  XmaRig rig(31 * 0x100);
+  REQUIRE(rig.ok);
+  const audio::detail::Context context = rig.context(2);
+  // Frames start at bits 32, 63 and 94 of each packet. Two packets, one
+  // loop, input 0 valid, a ring of 31 blocks; 48 kHz mono.
+  const u32 end_subframe = 1, skip_subframes = 2;
+  context.set(0, 2u | 1u << 12 | 1u << 20 | 31u << 22);
+  context.set(1, 1u << 31 | 3u << 27 | end_subframe << 12 | skip_subframes << 17);
+  context.set(2, 32);
+  context.set(3, 32);
+  context.set(4, 63);
+  context.set(5, rig.input_apu);
+  context.set(7, rig.output_apu);
+  rig.submit(audio::detail::kEnableXma, {2});
+  audio::detail::pump_once();
+  CHECK(context.field(2, 31, 1) == 1);
+  CHECK(context.field(0, 12, 8) == 0);
+  // The first frame whole (4 subframes), the loop's last frame cut after
+  // two, the loop's first frame again without its first two, then both
+  // whole, the third, the second packet's three, and the flushed tail of
+  // half a frame: 4 + 2 + 2 + 4 + 4 + 12 subframes and two more.
+  CHECK(audio::detail::produced(2) == std::optional<usize>(30 * xma::kSubframeSamples));
+  rig.submit(audio::detail::kDisableXma, {2});
+}
+
 TEST(audio_module_table) {
   const auto m = audio::module();
   CHECK(m.name == "audio");
   CHECK(m.serves("acphal.dll"));
-  CHECK(m.exports.size() == 9);
+  CHECK(m.exports.size() == 10);
   const auto d = dsp::module();
   CHECK(d.name == "dsp");
   CHECK(d.serves("chad.dll"));

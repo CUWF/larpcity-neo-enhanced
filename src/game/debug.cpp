@@ -180,6 +180,7 @@ void DebugWriter::write(const settings::Target& v) {
       return;
     case Tag::UpscalerScale: raw("UpscalerScale"); return;
     case Tag::Reflex: raw("Reflex"); return;
+    case Tag::AntiLag2: raw("AntiLag2"); return;
     case Tag::Upscaler: raw("Upscaler"); return;
     case Tag::Sharpening: raw("Sharpening"); return;
     case Tag::Exposure: raw("Exposure"); return;

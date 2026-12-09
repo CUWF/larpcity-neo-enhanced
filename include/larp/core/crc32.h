@@ -1,10 +1,13 @@
 // CRC-32 (IEEE 802.3, reflected, polynomial 0xEDB88320): zlib's crc32,
 // which the DirectStorage result store and the formats check against.
-// Slicing-by-8 with tables built at compile time.
+// Slicing-by-8 with tables built at compile time; at run time, 64 bytes or more go 64 at a time through
+// carry-less multiplication where the processor has it (PCLMULQDQ and SSE4.1; crc32.cpp), about ten times
+// as fast. Both make the same number.
 #pragma once
 
 #include <array>
 #include <span>
+#include <type_traits>
 
 #include "larp/core/base.h"
 
@@ -25,10 +28,10 @@ consteval std::array<std::array<u32, 256>, 8> tables() {
 inline constexpr auto kTables = tables();
 }  // namespace crc32_detail
 
-// zlib's crc32(crc, bytes): `crc` is a previous result (0 to start).
-[[nodiscard]] constexpr u32 crc32(u32 crc, std::span<const u8> bytes) noexcept {
-  const auto& t = crc32_detail::kTables;
-  u32 c = ~crc;
+namespace crc32_detail {
+// The table walk on the inverted state `c`.
+[[nodiscard]] constexpr u32 by_table(u32 c, std::span<const u8> bytes) noexcept {
+  const auto& t = kTables;
   usize i = 0;
   for (; i + 8 <= bytes.size(); i += 8) {
     const u32 lo = c ^ (u32{bytes[i]} | u32{bytes[i + 1]} << 8 | u32{bytes[i + 2]} << 16 | u32{bytes[i + 3]} << 24);
@@ -36,7 +39,16 @@ inline constexpr auto kTables = tables();
         t[2][bytes[i + 5]] ^ t[1][bytes[i + 6]] ^ t[0][bytes[i + 7]];
   }
   for (; i < bytes.size(); ++i) c = t[0][(c ^ bytes[i]) & 0xFF] ^ (c >> 8);
-  return ~c;
+  return c;
+}
+// crc32() of 64 bytes or more at run time (crc32.cpp).
+[[nodiscard]] u32 wide(u32 crc, std::span<const u8> bytes) noexcept;
+}  // namespace crc32_detail
+
+// zlib's crc32(crc, bytes): `crc` is a previous result (0 to start).
+[[nodiscard]] constexpr u32 crc32(u32 crc, std::span<const u8> bytes) noexcept {
+  if (!std::is_constant_evaluated() && bytes.size() >= 64) return crc32_detail::wide(crc, bytes);
+  return ~crc32_detail::by_table(~crc, bytes);
 }
 
 }  // namespace larp

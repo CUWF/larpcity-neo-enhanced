@@ -5,7 +5,8 @@
 // The unit of work is a Converter: bytes in, bytes out, deterministic.
 // Results live in a content-addressed Cache keyed by converter id, converter
 // version and input bytes, so a game update or a converter fix only redoes
-// what changed. Layout: <root>/<hex[0..2]>/<hex[2..]>, same as the Rust.
+// what changed. Layout: <root>/<hex[0..2]>/<hex[2..]>, same as the Rust
+// (cache.rs as released, commit 06c7b857).
 #pragma once
 
 #include <array>
@@ -43,7 +44,10 @@ class Cache {
   [[nodiscard]] static Result<Cache> open(Path root) noexcept;
   [[nodiscard]] Path path_for(const CacheKey& key) const;
   // The cached output for `input`, converting it first if needed. Written
-  // then renamed, so readers never see partial output.
+  // then renamed, so readers never see partial output. Callers that miss on
+  // the same key at once convert it once; other keys convert side by side.
+  // If the file cannot be put in place but is there (another process
+  // published the key meanwhile), that is a hit.
   [[nodiscard]] Result<Path> get_or_convert(const Converter& c, std::span<const u8> input) const noexcept;
   [[nodiscard]] const Path& root() const noexcept { return root_; }
 
@@ -51,5 +55,10 @@ class Cache {
   explicit Cache(Path root) : root_(std::move(root)) {}
   Path root_;
 };
+
+namespace detail {
+// Whether a conversion to `path` is under way in this process (for tests).
+[[nodiscard]] bool in_flight(const Path& path);
+}  // namespace detail
 
 }  // namespace larp::pipeline

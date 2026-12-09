@@ -1,25 +1,28 @@
 // `gameinput.dll`: input devices from the host (port of larp-hle
-// modules/gameinput.rs). The title gets two: one gamepad and the keyboard,
-// both connected from the start to the end.
+// modules/gameinput.rs at 06c7b857). The title gets six: a gamepad per host
+// slot (0-3), connected while the host lists a pad there; a stand-in gamepad
+// (FALLBACK), connected while no host slot has one; and the keyboard.
 //
-// The host's pads (host slots 0-3) come from SDL3 when its DLL is there and
-// starts (gameinput/sdl.h: XInput's pads and the DualShock 4 and DualSense
-// too), else from XInput (`host` below). Every poll they are joined into the
-// one gamepad (merged()), with the keyboard's and mouse's stand-in presses
-// on top (FALLBACK_BUTTONS, or `mnk` with a bindings file). The title is one
-// player's: which host slot a pad sits in, what else the host lists as a pad
-// ahead of it, and a pad that sleeps, goes and comes back in another slot
-// are then nothing the title has to follow: its device never changes.
+// The host's pads come from SDL3 when its DLL is there and starts
+// (gameinput/sdl.h: XInput's pads and the DualShock 4 and DualSense too),
+// else from XInput (`host` below). The keyboard and mouse press every pad
+// there is (gameinput/mouse.h, or the fixed table FALLBACK_BUTTONS with
+// mouse and keyboard off) while the keys are mapped (maps_keys()): under
+// `LARP_CONTROLS=auto`, while no host pad pressed anything in the last
+// 300 ms.
 //
 // A poll thread turns host state into readings (a new one per change).
 // `LARP_INPUT_SCRIPT` plays a script of presses on host slot 0
 // (gameinput/script.h).
 //
+// Not ported (the release's modules behind them are not): the PlayStation
+// HID pads of gameinput/playstation.rs (adaptive triggers, the touchpad,
+// the light bar) and gameinput/haptics.rs; the functions that only pass on
+// to them are declared here and answer "not there" (see each).
+//
 // Note for code inside this namespace: the nested namespace `host` (the
 // Rust's inner `mod host`) hides `larp::hle::host` (host.h) for unqualified
 // names; write `::larp::hle::host::function` (LARP_HLE_HOST already does).
-// The Rust's re-export `gameinput::aim_settings` is `mnk::aim_settings`
-// (gameinput/mnk.h includes this header, so it cannot be re-exported here).
 #pragma once
 
 #include <array>
@@ -30,6 +33,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -66,12 +70,13 @@ inline constexpr u32 RIGHT_SHOULDER = 0x800;
 inline constexpr u32 LEFT_STICK = 0x1000;
 inline constexpr u32 RIGHT_STICK = 0x2000;
 
-/// Host pad slots: what the host's source lists, joined into PAD.
+/// Host pad slots, each a device of the title's (devices 0..PADS).
 inline constexpr usize PADS = 4;
-/// The title's devices: the gamepad, the keyboard.
-inline constexpr usize PAD = 0;
-inline constexpr usize KEYBOARD = 1;
-inline constexpr usize DEVICES = 2;
+/// The title's other devices: the stand-in gamepad there is while no host
+/// slot has a pad, and the keyboard.
+inline constexpr usize FALLBACK = PADS;
+inline constexpr usize KEYBOARD = PADS + 1;
+inline constexpr usize DEVICES = PADS + 2;
 
 /// A virtual key and the pad button it presses.
 struct KeyButton {
@@ -154,6 +159,30 @@ class Source {
 /// A pad of the host's (not the script, not the keyboard) has pressed
 /// something since the start.
 extern std::atomic<bool> HOST_PAD_USED;
+
+/// Which controls the keys are mapped by (gameinput/controls.h's Mode; the
+/// header is not included here, it includes this one).
+namespace controls {
+enum class Mode : u8;
+}
+
+/// Per host slot, until when (now()'s clock) its pad's last press keeps the
+/// keyboard and mouse off the pads.
+struct PadActivity {
+  std::array<std::atomic<u64>, PADS> until{};
+
+  /// A read of `slot`: a pad pressing something has the pads for 300 ms.
+  void observe(usize slot, const PadState& pad, u64 now_us) noexcept;
+  /// `slot` was found empty.
+  void gone(usize slot) noexcept;
+  /// Whether the keyboard and mouse press the pads: always under `mnk`;
+  /// under `auto` while no pad is active; under `pad` (mouse and keyboard
+  /// off, the fixed table's keys) until a host pad was ever used.
+  [[nodiscard]] bool maps_keys(controls::Mode mode, bool ever_used, u64 now_us) const noexcept;
+};
+
+/// PadActivity's answer for the host's pads now.
+[[nodiscard]] bool maps_keys();
 /// Per host slot: the times the host's state for it changed (its packet
 /// number), since the last report.
 extern std::array<std::atomic<u64>, PADS> HOST_PACKETS;
@@ -164,7 +193,7 @@ extern std::array<std::atomic<u64>, PADS> HOST_PACKET_STEPS;
 
 /// What a read of a host slot with a pad feeds besides its state, for either
 /// host source: the counts of its packet number, a debug line per press and
-/// release, and HOST_PAD_USED.
+/// release, the pads' activity (maps_keys()) and HOST_PAD_USED.
 struct Packets {
   /// The packet number last seen per slot.
   std::array<std::optional<u32>, PADS> packet{};
@@ -184,27 +213,74 @@ struct Packets {
 
 /// The F10 settings menu has the input.
 [[nodiscard]] bool f10_open() noexcept;
+/// Tests: what f10_open() answers until the next poll.
+void set_f10_open_for_test(bool open) noexcept;
 
-/// The keyboard's stand-in pad from the keys held.
-[[nodiscard]] PadState fallback(std::span<const KeyState> keys) noexcept;
+/// The fixed table's stand-in pad from the keys held (FALLBACK_BUTTONS,
+/// W/A/S/D, I/J/K/L, Z and C).
+[[nodiscard]] PadState fallback_table(std::span<const KeyState> keys) noexcept;
 
-/// The host's pads as one: every button held on any of them, each trigger
-/// its furthest press, each stick the one pushed furthest. It is how the
-/// title itself joins the devices of one player.
-[[nodiscard]] PadState merged(const std::array<std::optional<PadState>, PADS>& pads) noexcept;
+/// The keyboard's (and mouse's) stand-in pad: mouse::mnk_pad when mouse and
+/// keyboard is on, else fallback_table.
+[[nodiscard]] PadState fallback(std::span<const KeyState> keys);
 
 /// A pad with the keyboard's stand-in state on top: its buttons added, and a
 /// trigger or stick the keys drive taking the keys' value while held.
 [[nodiscard]] PadState with_keys(PadState pad, const PadState& keys) noexcept;
 
-/// The settings menu's actions (pending.h's settings bits) held on the pad
-/// and the keyboard: F10, the arrows, Enter, Escape, Tab, Page Up/Down; the
-/// d-pad, A, B, the shoulders; the left stick past half way as a d-pad.
-[[nodiscard]] u32 menu_actions(const PadState& pad, std::span<const KeyState> keys) noexcept;
+/// A poll's share for the settings menu.
+struct MenuPoll {
+  /// The menu's actions (pending.h's settings bits) held on the pads and the
+  /// keyboard: F10, F7, the arrows, Enter, Escape, Tab, Page Up/Down, Q, E,
+  /// Space, F; the d-pad, A, B, X, Y, the shoulders; View + Menu or both
+  /// shoulders + View (the menu's switch on a pad); the left stick past half
+  /// way as a d-pad.
+  u32 held = 0;
+  /// The pads' digital buttons (no stick or trigger).
+  u32 pad_buttons = 0;
+  /// The keyboard's virtual keys.
+  std::vector<u8> raw_vks;
+};
+[[nodiscard]] MenuPoll menu_poll_state(const std::array<std::optional<PadState>, PADS>& pads,
+                                       std::span<const KeyState> keys);
 
-/// The settings menu's share of a poll: while the menu takes the input the
-/// title gets a pad at rest and no keys.
-[[nodiscard]] std::pair<PadState, std::vector<KeyState>> menu_input(PadState pad, std::vector<KeyState> keys);
+/// The settings menu's share of a poll: whether the menu takes the input
+/// (the title then gets pads at rest and no keys).
+[[nodiscard]] bool menu_input(const std::array<std::optional<PadState>, PADS>& pads, std::span<const KeyState> keys);
+
+/// `LARP_TRAINER=1` (or `DARNER_TRAINER`; off by default): whether `value`
+/// turns it on (trimmed, "1").
+[[nodiscard]] bool trainer_said(std::optional<std::string_view> value) noexcept;
+
+/// The release's modules behind these are not ported (see the header's
+/// note); each answers as with no PlayStation pad and its features off.
+/// Whether a PlayStation pad is connected over HID. Stand-in: no.
+[[nodiscard]] bool playstation_pad_present() noexcept;
+/// Whether the touchpad drives the world map under `LARP_CONTROLS=pad`.
+/// Stand-in: no.
+[[nodiscard]] bool playstation_touchpad_map_enabled() noexcept;
+/// Stops rumble and lets the adaptive triggers go. Stand-in: nothing, false.
+bool stop_playstation_rumble() noexcept;
+/// Installs the adaptive-trigger, rumble curve, light bar and haptics hooks.
+/// Stand-in: nothing.
+void install_dualsense_triggers() noexcept;
+/// The light bar's colour (nullopt or "dynamic": the title's). Stand-in:
+/// nothing.
+void set_dualsense_lightbar(std::optional<std::string_view> spec) noexcept;
+/// The haptics' mode; false: not hooked (needs a restart). Stand-in: false.
+bool set_dualsense_haptics(std::string_view mode) noexcept;
+[[nodiscard]] bool dualsense_haptics_live() noexcept;
+void set_dualsense_haptics_gain_db(float db) noexcept;
+void set_dualsense_trigger_intensity(std::string_view spec) noexcept;
+
+/// Whether an XInput pad is in any of the four slots right now. Asked once
+/// at the start for the prompt style: an empty slot can take up to ~67 ms.
+[[nodiscard]] bool xinput_pad_present();
+
+/// Stops the rumble motors of every connected pad (and, when they are
+/// ported, lets the adaptive triggers go and stops the haptics). For every
+/// way out of the process.
+void shutdown();
 
 /// The value of environment variable `name` as a path; nullopt when unset or
 /// empty.
@@ -241,6 +317,10 @@ static_assert(sizeof(XInputGamepad) == 12);
 [[nodiscard]] u16 xinput_buttons(u32 buttons) noexcept;
 /// Keys held down while our process has focus, none without it.
 [[nodiscard]] std::vector<KeyState> keys();
+/// `held` virtual keys as key states (their scan codes; no characters).
+[[nodiscard]] std::vector<KeyState> key_states(std::span<const u8> held);
+/// Stops the motors of every XInput pad that was connected.
+void stop_xinput_rumble();
 
 class Host final : public Source {
  public:

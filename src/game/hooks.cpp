@@ -312,7 +312,22 @@ constexpr Hooks HOOKS[] = {Hooks{
             {0x247'40EC, {{0x4C, 0x8D, 0x1D}}},
             {0x5EB'278D, {{0x4C, 0x8D, 0x05}}},
         }},
-        .backbuffer_budget = {{{0x247'AD45, 0xB8, 0x0520'0000}, {0x247'AD4A, 0xB9, 0x0400'0000}}},
+    },
+    // push rsi, rdi, rbp, rbx; sub rsp, 28h; mov ebp, [r8+4]; mov rdi, r8.
+    .range_allocator = RangeAllocator{
+        .slot_ensure = fn(0xBC'0380, B(0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x8B,
+                                       0x68, 0x04, 0x4C, 0x89, 0xC7)),
+        .lock_object = 0x76B'8E70,
+        .lock = 0x4B40,
+        .unlock = 0x4D9'DAB0,
+        // cmp word [908F030h], cx; je short (the free node's head check).
+        .is_free_node_head = Load{0xAD'52DB,
+                                  B(0x66, 0x39, 0x0D, 0x4E, 0x9D, 0x5B, 0x08, 0x74, 0x0A),
+                                  B(0x66, 0x39, 0x0D, 0x4E, 0x9D, 0x5B, 0x08, 0x76, 0x0A)},
+        .capacity = 0x908'F01C,
+        .watermark = 0x908'F02E,
+        .head_a = 0x908'F030,
+        .head_b = 0x908'F032,
     },
     .subrender = &::larp::game::subrender::SUBRENDER,
     .viewports = Viewports{
@@ -351,6 +366,10 @@ constexpr Hooks HOOKS[] = {Hooks{
         .restart_flag_at = 0x248B,
         .set_slot = 0x40,
     },
+    // The world LOD scale (a f32, reset to 1.0 at +0x1df504d and zeroed at
+    // +0x5c7c855) and the metres global it is made into. The latter is
+    // never clobbered: the hold does not write it.
+    .lod_scale = LodScale{.scale = 0x0A15'E200, .metres = 0x06B5'20B0},
     .copy_back = CopyBack{
         // push rsi, rdi, rbx; sub rsp, 20h.
         .view_init = fn(0x1FE'2E30, B(0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20)),
@@ -508,6 +527,13 @@ constexpr Hooks HOOKS[] = {Hooks{
             .lods = 4,
             .list_entry = 4,
             .record_count_at = 32,
+            .map = 0x876'FC48,
+            .map_group = 0x90,
+            .entry_object_at = 0,
+            .pool_at = 0x30,
+            .pools = 0xABB'E7C0,
+            .pool_stride_at = 8,
+            .pool_generations_at = 0x28,
         },
         .frame_heaps = FrameHeapGlobals{
             .base = 0x77A'E310,
@@ -586,6 +612,31 @@ constexpr Hooks HOOKS[] = {Hooks{
         .line_play = fn(0x1AA'9BB0, B(0x41, 0x57, 0x41, 0x56, 0x41, 0x55)),
         .prepare_sound = fn(0x2A9'B810, B(0x41, 0x57, 0x41, 0x56, 0x41, 0x54)),
         .prepare_with_dsp = fn(0x2A9'C100, B(0x41, 0x56, 0x56, 0x57, 0x55, 0x53)),
+    },
+    .audio_mix_unlock = AudioMixUnlock{
+        // je title+0x526_7CFB (the epilogue and ret that skip the unlock).
+        .rva = 0x526'7747,
+        .bytes = {{0x0F, 0x84, 0xAE, 0x05, 0x00, 0x00}},
+        // mov rcx, rdi; add rsp, 468h; pop rbx, rbp, rdi, rsi, r12, r13,
+        // r14, r15; vzeroupper; jmp title+0x4D9_DAB0 (the unlock).
+        .tail = 0x526'7C7F,
+        .tail_bytes = {{0x48, 0x89, 0xF9, 0x48, 0x81, 0xC4, 0x68, 0x04, 0x00, 0x00,
+                        0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E,
+                        0x41, 0x5F, 0xC5, 0xF8, 0x77, 0xE9, 0x13, 0x5E, 0xB3, 0xFF}},
+        // push rsi, rdi, rbx; sub rsp, 20h.
+        .no_output = fn(0x5A6'5430, B(0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20)),
+    },
+    .spatial_audio_init = SpatialAudioInit{
+        // push rbp; push r15; push r14; push r13; push r12; push rsi; push rdi; push rbx.
+        .init = fn(0x1E7'F580,
+                   B(0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53)),
+        .force_stereo_rva = 0x9AE'A534,
+    },
+    .first_person = FirstPerson{
+        // push r15, r14, rsi, rdi, rbx.
+        .select = fn(0x83'17A0, B(0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53)),
+        .view_state = 0x507'3C20,
+        .view_mode_at = 0x98,
     },
     .constant_alignments = U(0x4D9'F530, 0x4EE'CCD0, 0x3'78DD, 0x4'C11D, 0x248'D6ED, 0x248'D79D),
 }};

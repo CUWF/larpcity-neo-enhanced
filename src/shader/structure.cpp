@@ -73,7 +73,8 @@ class MaskOrder {
     u64 h = 0;
     for (const u64 n : {u64{k.first.id}, u64{k.second.id}})
       h = (((h << 5) | (h >> 59)) ^ n) * 0x517c'c1b7'2722'0a95ull;
-    return h;
+    // (the release's `Fx::finish`: the high bits, which the multiplications mix best, come down)
+    return std::rotl(h, 26);
   }
   static usize capacity(usize buckets) noexcept {
     if (buckets == 0) return 0;

@@ -603,7 +603,11 @@ Result<void> parse_tls(ImageInfo& info, View file, Arena& arena) noexcept {
     for (usize i = 0; i < slots; ++i) {
       const u64 va = field<u64>(*array, 8ULL * i);
       if (va == 0) break;
-      if (!va_to_rva(va, info.image_base)) return err(Errc::Malformed);  // "VA 0x{va:x} is outside the image"
+      const auto rva = va_to_rva(va, info.image_base);
+      if (!rva) return err(Errc::Malformed);  // "VA 0x{va:x} is outside the image"
+      // Header values are untrusted: the callback RVA must lie inside the
+      // image, not merely be convertible from a VA.
+      if (*rva >= info.size_of_image) return err(Errc::Malformed);  // "TLS callback RVA {rva:#x} is outside the image"
       cbs.push_back(va);
     }
     t.callback_vas = to_arena(arena, cbs);
@@ -749,7 +753,8 @@ Result<ImageInfo> ImageInfo::parse(std::span<const u8> file, Arena& arena) noexc
     info.dirs[i] = {field<u32>(*opt_rest, 8ULL * i), field<u32>(*opt_rest, 8ULL * i + 4)};
   }
 
-  // 4. Sections. Raw bounds are checked when the data is read, not here.
+  // 4. Sections. Raw bounds are checked when the data is read, not here; the
+  // mapped extent is checked against SizeOfImage below.
   std::vector<Section> secs;
   secs.reserve(nsec);
   for (u32 i = 0; i < nsec; ++i) {
@@ -765,6 +770,15 @@ Result<ImageInfo> ImageInfo::parse(std::span<const u8> file, Arena& arena) noexc
     s.file_offset = field<u32>(*sh, 20);
     s.characteristics = field<u32>(*sh, 36);
     secs.push_back(s);
+  }
+  // validate_section_ranges: as rva_to_file_offset, raw padding beyond a
+  // nonzero VirtualSize is not mapped, while a zero VirtualSize falls back to
+  // SizeOfRawData.
+  for (const Section& s : secs) {
+    const u32 mapped = s.virtual_size == 0 ? s.file_size : s.virtual_size;
+    const u64 end = u64{s.rva} + mapped;
+    if (end > 0xFFFFFFFFULL) return err(Errc::Malformed);    // "section {} RVA range ... overflows"
+    if (end > info.size_of_image) return err(Errc::Malformed);  // "section {} RVA range ... exceeds SizeOfImage"
   }
   info.sections = to_arena(arena, secs);
 

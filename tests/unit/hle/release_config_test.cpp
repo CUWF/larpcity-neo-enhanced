@@ -16,12 +16,13 @@
 
 #include "check.h"
 #include "larp/core/base.h"
+#include "larp/core/flavor.h"
 #include "larp/core/log.h"
 #include "larp/game/builds.h"
 #include "larp/game/settings.h"
 #include "larp/hle/modules/gameinput.h"
 #include "larp/hle/modules/gameinput/controls.h"
-#include "larp/hle/modules/gameinput/mnk.h"
+#include "larp/hle/modules/gameinput/mouse.h"
 #include "larp/hle/settings.h"
 #include "larp/hle/settings_file.h"
 
@@ -111,7 +112,18 @@ void clear_settings_env() {
 // ---- the settings table
 
 TEST(release_settings_table_has_the_released_options) {
-  CHECK(gs::SETTINGS.size() == 103);
+  // The AMD flavor has the AMD line's Anti-Lag 2 option too (core/flavor.h), after Reflex.
+  CHECK(gs::SETTINGS.size() == (larp::flavor::kAmd ? 104u : 103u));
+  {
+    const auto antilag = std::ranges::find_if(gs::SETTINGS, [](const gs::Setting& s) { return s.key == "antilag2"; });
+    CHECK((antilag != gs::SETTINGS.end()) == larp::flavor::kAmd);
+    if (antilag != gs::SETTINGS.end()) {
+      CHECK(antilag->env == std::string_view("LARP_ANTILAG2") && antilag->choices.size() == 2);
+      CHECK((antilag - 1)->key == "reflex" && antilag->target.layer_default() == std::string_view("off"));
+    }
+    const auto rate = std::ranges::find_if(gs::SETTINGS, [](const gs::Setting& s) { return s.key == "frame_rate"; });
+    CHECK(rate != gs::SETTINGS.end() && rate->choices.size() == (larp::flavor::kAmd ? 5u : 3u));
+  }
   CHECK(gs::SETTINGS[0].key == "language");
   CHECK(gs::SETTINGS[1].key == "resolution");
   for (const std::string_view key :
@@ -272,6 +284,43 @@ TEST(release_settings_resolution_comes_from_the_file) {
 
 // ---- controls.ini
 
+// settings.rs `the_lod_hold_corrects_only_a_differing_value_and_says_it_sixteen_times`,
+// `legacy_ui_size_only_uses_active_virtual_hud`.
+TEST(release_settings_lod_hold_and_legacy_ui_size) {
+  const auto bits = [](f32 v) {
+    u32 b = 0;
+    std::memcpy(&b, &v, 4);
+    return b;
+  };
+  u32 cell = bits(1.0f);
+  const uptr at = reinterpret_cast<uptr>(&cell);
+  // The title's LOD start-up stored 1.0: the asked 2.0 goes back, once.
+  CHECK(settings::detail::lod_hold(bits(2.0f), at) == bits(1.0f));
+  CHECK(cell == bits(2.0f));
+  // Already the asked value; nothing asked for; no global installed yet.
+  CHECK(!settings::detail::lod_hold(bits(2.0f), at).has_value());
+  CHECK(!settings::detail::lod_hold(0, at).has_value() && cell == bits(2.0f));
+  CHECK(!settings::detail::lod_hold(bits(2.0f), 0).has_value());
+  std::atomic<u8> said{0};
+  for (int i = 0; i < 16; ++i) CHECK(settings::detail::lod_say(said));
+  CHECK(!settings::detail::lod_say(said) && said.load() == 16);
+
+  // Through the calls the hooks make: the frame's ask holds the scale.
+  settings::detail::reset_for_test();
+  cell = bits(0.0f);
+  settings::lod_scale_at(at);
+  settings::lod_scale_once();
+  CHECK(cell == bits(0.0f));  // nothing asked
+  settings::detail::lod_want(1.5);
+  settings::asking(0);
+  CHECK(cell == bits(1.5f));
+  CHECK(!settings::live());
+  settings::detail::reset_for_test();
+
+  CHECK(settings::detail::legacy_ui_size(std::nullopt) == (std::pair<u32, u32>{3840, 2160}));
+  CHECK(settings::detail::legacy_ui_size(std::pair<u32, u32>{5120, 2160}) == (std::pair<u32, u32>{5120, 2160}));
+}
+
 TEST(release_controls_text_and_key_names) {
   // As the Rust's decode: UTF-16 by its mark, other bytes replaced.
   const std::vector<u8> wide = utf16le("sprint = Q\r\n");
@@ -384,16 +433,20 @@ TEST(release_controls_into_the_pad) {
   CHECK(c.enabled && c.profile == controls::Profile::Classic && c.keyboard_driving);
   CHECK(c.sensitivity == 1.0f && !c.invert_y && !c.wheel_invert);
   CHECK(c.keys.buttons.size() == 25);
-  // What the engine here has no part for is named, not dropped silently.
+  // What has no effect yet (the seat and weapon reads are not ported) is
+  // named, not dropped silently; what the engine does is not.
   CHECK(!c.not_applied.empty());
   const auto named = [&](std::string_view what) {
     return std::any_of(c.not_applied.begin(), c.not_applied.end(),
                        [&](const std::string& n) { return n.starts_with(what); });
   };
-  CHECK(named("walk") && named("keyboard_driving") && named("flight_") && named("right_stick_drag") &&
-        named("vehicle_auto_center"));
+  CHECK(named("keyboard_driving") && named("flight_") && named("vehicle_auto_center"));
+  CHECK(!named("walk") && !named("right_stick_drag") && !named("left_stick_drag") && !named("focus"));
+  CHECK(c.vehicle_auto_center == controls::AutoCenterMode::Off);
+  CHECK(c.mode == Mode::Auto && !c.lmb_melee && c.ads_sensitivity == 1.0f && !c.flight_mouse);
+  CHECK(c.walk_scale == controls::DEFAULT_WALK_SCALE && c.drag_range == controls::DEFAULT_DRAG_RANGE);
 
-  const gi::mnk::detail::Bindings b = controls::to_bindings(c);
+  const controls::Keys& b = c.keys;
   // Classic: Space A, B X, Shift the left stick's click, Ctrl B, F and E Y,
   // Tab LB, Q and the middle button RB, C RS, Caps Lock both clicks.
   CHECK(bits_of(b.buttons, 0x20) == gi::A && bits_of(b.buttons, 'B') == gi::X);
@@ -402,36 +455,30 @@ TEST(release_controls_into_the_pad) {
   CHECK(bits_of(b.buttons, 0x09) == gi::LEFT_SHOULDER);
   CHECK(bits_of(b.buttons, 'Q') == gi::RIGHT_SHOULDER && bits_of(b.buttons, 0x04) == gi::RIGHT_SHOULDER);
   CHECK(bits_of(b.buttons, 'C') == gi::RIGHT_STICK);
-  CHECK(bits_of(b.buttons, 0x14) == (gi::LEFT_STICK | gi::RIGHT_STICK));
+  CHECK(b.focus == std::vector<u8>{0x14});
   CHECK(bits_of(b.buttons, 0x0D) == gi::A && bits_of(b.buttons, 0x08) == gi::B);
   CHECK(bits_of(b.buttons, 0x1B) == gi::MENU && bits_of(b.buttons, 'V') == gi::VIEW);
   CHECK(bits_of(b.buttons, 'T') == gi::UP && bits_of(b.buttons, 0x26) == gi::UP);
   // The side buttons are the puzzle drag's in this profile: not LB and RB.
   CHECK(bits_of(b.buttons, 0x05) == 0 && bits_of(b.buttons, 0x06) == 0);
-  // The wheel: up D-pad left, down D-pad right.
-  CHECK(bits_of(b.buttons, gi::mnk::detail::WHEEL_UP) == gi::LEFT);
-  CHECK(bits_of(b.buttons, gi::mnk::detail::WHEEL_DOWN) == gi::RIGHT);
-  // Triggers: Z and the right button aim, X and the left button shoot.
-  CHECK((b.axes[0] == std::vector<u8>{'Z', 0x02}) && (b.axes[1] == std::vector<u8>{'X', 0x01}));
-  CHECK(b.axes[2] == std::vector<u8>{'A'} && b.axes[3] == std::vector<u8>{'D'});
-  CHECK(b.axes[4] == std::vector<u8>{'S'} && b.axes[5] == std::vector<u8>{'W'});
-  CHECK(b.sprint.empty());
-  // The released stick's scale in the engine's unit.
-  CHECK(b.sensitivity > 0.156f && b.sensitivity < 0.157f);
-  CHECK(!b.aim.sensitivity.has_value() && b.aim.native && !b.aim.invert_y);
+  CHECK(!b.left_drag.empty() && !b.right_drag.empty());
+  // Triggers: Z aims, X shoots (the mouse buttons are theirs by the engine).
+  CHECK(b.left_trigger == 'Z' && b.right_trigger == 'X');
+  CHECK(b.move_left == std::vector<u8>{'A'} && b.move_right == std::vector<u8>{'D'});
+  CHECK(b.move_down == std::vector<u8>{'S'} && b.move_up == std::vector<u8>{'W'});
 
-  // The pad those bindings make: W held with the left mouse button.
+  // The pad those bindings make in the engine (gameinput/mouse.h), on foot:
+  // W held with Shift and the left mouse button; the side buttons do not
+  // press the shoulders, Caps Lock clicks both sticks.
+  namespace md = gi::mouse::detail;
   const gi::KeyState keys[] = {gi::KeyState{.scan_code = 0, .code_point = 0, .virtual_key = 'W', .dead_key = false},
                                gi::KeyState{.scan_code = 0, .code_point = 0, .virtual_key = 0xA0, .dead_key = false}};
-  gi::mnk::detail::Inputs in;
-  in.mouse = 1u << 1;
-  in.stick = {0.5f, 0.0f};
-  gi::mnk::detail::Sprint sprint;
-  const gi::PadState pad = gi::mnk::detail::pad(b, keys, in, sprint, std::chrono::steady_clock::now());
-  CHECK(pad.left_y == 1.0f && pad.left_x == 0.0f);
-  CHECK(pad.right_trigger == 1.0f && pad.left_trigger == 0.0f);
-  CHECK(pad.buttons == gi::LEFT_STICK);
-  CHECK(pad.right_x == 0.5f);
+  CHECK(md::eval_buttons(b, keys, md::BUTTON_LEFT, false, false, false) == gi::LEFT_STICK);
+  CHECK(md::trigger_for_seat(keys, md::BUTTON_LEFT, b.right_trigger, md::BUTTON_LEFT, 0x01, false, b.flight) == 1.0f);
+  CHECK(md::trigger_for_seat(keys, md::BUTTON_LEFT, b.left_trigger, md::BUTTON_RIGHT, 0x02, false, b.flight) == 0.0f);
+  CHECK(md::eval_buttons(b, {}, md::BUTTON_X1 | md::BUTTON_X2, false, false, false) == 0);
+  const gi::KeyState caps[] = {gi::KeyState{.scan_code = 0, .code_point = 0, .virtual_key = 0x14, .dead_key = false}};
+  CHECK(md::eval_buttons(b, caps, 0, false, false, false) == (gi::LEFT_STICK | gi::RIGHT_STICK));
 
   // The file's options and the environment's; the file wins.
   controls::Env env;
@@ -443,14 +490,44 @@ TEST(release_controls_into_the_pad) {
   e["shoot_key"] = "MOUSE2";
   const controls::Controls o = controls::resolve(e, env);
   CHECK(o.sensitivity == 0.5f && o.invert_y && o.wheel_invert && o.profile == controls::Profile::Custom);
-  const gi::mnk::detail::Bindings ob = controls::to_bindings(o);
-  CHECK(bits_of(ob.buttons, gi::mnk::detail::WHEEL_UP) == gi::RIGHT);
   // A trigger on a mouse button frees its own hard button.
-  CHECK(ob.axes[1] == std::vector<u8>{0x02});
-  CHECK(ob.aim.invert_y && ob.aim.sensitivity.has_value());
+  CHECK(o.keys.right_trigger == 0x02);
+  CHECK(gi::mouse::detail::trigger_for_seat({}, gi::mouse::detail::BUTTON_LEFT, o.keys.right_trigger,
+                                            gi::mouse::detail::BUTTON_LEFT, 0x01, false, o.keys.flight) == 0.0f);
+  // The release's other options, from the file or the environment, clamped.
+  controls::Env more;
+  more.lmb_melee = "1";
+  more.ads_sens = "5";
+  more.walk_scale = "0.01";
+  more.flight_mouse = " on ";
+  more.stick_drag_range = "10";
+  more.vehicle_auto_center = "off";
+  more.controls = "pad";
+  const controls::Controls m = controls::resolve({}, more);
+  CHECK(m.lmb_melee && m.ads_sensitivity == 2.0f && m.walk_scale == 0.1f && m.flight_mouse);
+  CHECK(m.drag_range == 50.0f && m.vehicle_auto_center == controls::AutoCenterMode::Off);
+  CHECK(m.mode == Mode::Pad && !m.enabled);
+  controls::Entries f;
+  f["ads_sensitivity"] = "0.5";
+  f["walk_scale"] = "0.6";
+  f["stick_drag_range"] = "800";
+  f["vehicle_auto_center"] = "auto";
+  f["lmb_melee"] = "0";
+  const controls::Controls fm = controls::resolve(f, more);
+  CHECK(fm.ads_sensitivity == 0.5f && fm.walk_scale == 0.6f && fm.drag_range == 800.0f && !fm.lmb_melee);
+  CHECK(fm.vehicle_auto_center == controls::AutoCenterMode::Auto);
+  CHECK(controls::parse_auto_center(" PC ") == controls::AutoCenterMode::Auto &&
+        controls::parse_auto_center("no") == controls::AutoCenterMode::Off &&
+        controls::parse_auto_center("yes") == controls::AutoCenterMode::On && !controls::parse_auto_center("maybe"));
+  CHECK(controls::auto_center_name(controls::AutoCenterMode::Auto) == "auto" &&
+        controls::auto_center_ini_value(controls::AutoCenterMode::Off) == "0");
   // Nothing claims the side buttons: LB and RB, the middle one RS.
-  CHECK(bits_of(ob.buttons, 0x05) == gi::LEFT_SHOULDER && bits_of(ob.buttons, 0x06) == gi::RIGHT_SHOULDER);
-  CHECK(bits_of(ob.buttons, 0x04) == gi::RIGHT_STICK);
+  CHECK(gi::mouse::detail::eval_buttons(o.keys, {}, gi::mouse::detail::BUTTON_X1, false, false, false) ==
+        gi::LEFT_SHOULDER);
+  CHECK(gi::mouse::detail::eval_buttons(o.keys, {}, gi::mouse::detail::BUTTON_X2, false, false, false) ==
+        gi::RIGHT_SHOULDER);
+  CHECK(gi::mouse::detail::eval_buttons(o.keys, {}, gi::mouse::detail::BUTTON_MIDDLE, false, false, false) ==
+        gi::RIGHT_STICK);
 
   // Off: `enabled = 0`, or the pad asked for; `mnk` asked for wins over the file.
   controls::Entries off;

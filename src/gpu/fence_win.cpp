@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <vector>
 
@@ -21,6 +22,12 @@ struct Fence {
   // Events to set once the value reaches theirs.
   std::mutex mu;
   std::vector<std::pair<u64, HANDLE>> waiters;
+  // Notified whenever `set` publishes a value, so the blocking callers of
+  // SetEventOnCompletion (no event) wake with no signal lost.
+  std::condition_variable changed;
+  // Those callers inside the wait on `changed`, for tests to tell when one has
+  // blocked. Changed only while holding `mu`.
+  std::atomic<usize> blocked{0};
 };
 
 Fence& fence_of(This self) { return *reinterpret_cast<Fence*>(const_cast<object::Object*>(self)); }
@@ -40,32 +47,37 @@ u64 completed(This self) {
   return fence_of(self).value.load(std::memory_order_acquire);
 }
 
-Hresult refuse_blocking(u64 value) {
-  // shortcut: a null event means "block until reached"; nothing can reach it
-  // while no GPU work runs, so fail instead of hanging.
-  LARP_LOG(Warn, "gpu", "fence: a blocking wait (no event) is not implemented; refused", log_arg("value", value));
-  return object::kNotImpl;
+// Blocks until the value reaches `value` (SetEventOnCompletion with no
+// event). `settle` is called once, without `mu`, when the value is not
+// reached yet; the wait on `changed` is under `mu`, so no signal of `set` is
+// lost between the look and the wait.
+template <class Settle>
+Hresult wait_null_event_with(Fence& f, u64 value, Settle&& settle) {
+  if (f.value.load(std::memory_order_acquire) >= value) return object::kOk;
+  settle();
+  std::unique_lock lock(f.mu);
+  f.blocked.fetch_add(1, std::memory_order_relaxed);
+  f.changed.wait(lock, [&] { return f.value.load(std::memory_order_acquire) >= value; });
+  f.blocked.fetch_sub(1, std::memory_order_relaxed);
+  return object::kOk;
 }
 
 Hresult set_event_on_completion(This self, u64 value, HANDLE event) {
   LARP_ZONE("fence: SetEventOnCompletion");
   Fence& f = fence_of(self);
-  std::unique_lock lock(f.mu);
-  if (f.value.load(std::memory_order_acquire) >= value) {
-    if (event != nullptr) SetEvent(event);
-    return object::kOk;
-  }
   if (event == nullptr) {
-    // With submissions sent to the card and not waited for, the signal may
-    // be behind them: they are settled, which sets it.
-    const auto late = g_late.load(std::memory_order_acquire);
-    const auto settle = g_settle.load(std::memory_order_acquire);
-    if (late != nullptr && late() && settle != nullptr) {
-      lock.unlock();
-      settle();
-      if (f.value.load(std::memory_order_acquire) >= value) return object::kOk;
-    }
-    return refuse_blocking(value);
+    return wait_null_event_with(f, value, [] {
+      // With submissions sent to the card and not waited for, the signal may
+      // be behind them: they are settled, with `mu` not held, before blocking.
+      const auto late = g_late.load(std::memory_order_acquire);
+      const auto settle = g_settle.load(std::memory_order_acquire);
+      if (late != nullptr && late() && settle != nullptr) settle();
+    });
+  }
+  std::lock_guard lock(f.mu);
+  if (f.value.load(std::memory_order_acquire) >= value) {
+    SetEvent(event);
+    return object::kOk;
   }
   f.waiters.emplace_back(value, event);
   return object::kOk;
@@ -111,7 +123,7 @@ FenceHooks fence_hooks() noexcept {
 
 Hresult create(This, u64 initial, u32 flags, const Iid* iid, This* out) {
   LARP_LOG(Debug, "gpu", "fence: made", log_arg("initial", initial), log_arg("flags", flags));
-  auto* f = new Fence{object::Object(kFunctions.data()), initial, flags, {}, {}};
+  auto* f = new Fence{object::Object(kFunctions.data()), initial, flags, {}, {}, {}, {}};
   return object::hand_out(object::kFence, f, iid, kFenceIids, out);
 }
 
@@ -119,15 +131,41 @@ u64 value(This self) { return fence_of(self).value.load(std::memory_order_acquir
 
 void set(This self, u64 v) {
   Fence& f = fence_of(self);
-  std::lock_guard lock(f.mu);
-  f.value.store(v, std::memory_order_release);
-  if (const auto reached = g_reached.load(std::memory_order_acquire)) reached(reinterpret_cast<uptr>(self), v);
-  std::erase_if(f.waiters, [&](const std::pair<u64, HANDLE>& w) {
-    if (w.first > v) return false;
-    SetEvent(w.second);
-    return true;
-  });
+  {
+    std::lock_guard lock(f.mu);
+    f.value.store(v, std::memory_order_release);
+    if (const auto reached = g_reached.load(std::memory_order_acquire)) reached(reinterpret_cast<uptr>(self), v);
+    std::erase_if(f.waiters, [&](const std::pair<u64, HANDLE>& w) {
+      if (w.first > v) return false;
+      SetEvent(w.second);
+      return true;
+    });
+  }
+  f.changed.notify_all();
 }
+
+FenceRef FenceRef::retain(This fence) {
+  object::add_ref(fence);
+  return FenceRef(fence);
+}
+
+void FenceRef::reset() noexcept {
+  if (const This f = std::exchange(fence_, nullptr)) (void)object::release_owned<Fence>(f);
+}
+
+namespace detail {
+
+usize blocked(This self) {
+  Fence& f = fence_of(self);
+  std::lock_guard lock(f.mu);
+  return f.blocked.load(std::memory_order_relaxed);
+}
+
+Hresult wait_null_event_with(This self, u64 value, void (*settle)(void*), void* context) {
+  return fence::wait_null_event_with(fence_of(self), value, [&] { settle(context); });
+}
+
+}  // namespace detail
 
 Hresult signal(This self, u64 v) {
   set(self, v);

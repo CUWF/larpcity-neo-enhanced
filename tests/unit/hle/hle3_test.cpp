@@ -1,6 +1,7 @@
 // Third batch of the runtime: xsystem, xgame, lifecycle, storage, display,
 // xgamesave, xstore. Everything written goes under the current directory
 // and is removed again.
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -9,9 +10,12 @@
 #include <system_error>
 #include <vector>
 
+#include <windows.h>
+
 #include "check.h"
 #include "larp/core/base.h"
 #include "larp/gpu/console.h"
+#include "larp/hle/gpu_hooks.h"
 #include "larp/hle/modules/display.h"
 #include "larp/hle/modules/lifecycle.h"
 #include "larp/hle/modules/storage.h"
@@ -188,7 +192,7 @@ TEST(lifecycle_window_fit_and_module) {
   CHECK(lifecycle::RegisterAppStateChangeNotification(nullptr, nullptr, &registration) == 87);
   const hle::HleModule module = lifecycle::module();
   CHECK(module.name == "lifecycle");
-  CHECK(module.exports.size() == 4);
+  CHECK(module.exports.size() == 6);
 }
 
 TEST(storage_path_and_space) {
@@ -490,11 +494,6 @@ TEST(xgamesave_round_trip_on_disk) {
 }
 
 TEST(xstore_license_and_ownership_defaults) {
-  using xstore::detail::parse_owned;
-  CHECK(parse_owned("").empty());
-  CHECK(parse_owned(" , ,").empty());
-  CHECK(parse_owned(" 9pn4llbr8rch ,9ABC,, x ") == (std::vector<std::string>{"9PN4LLBR8RCH", "9ABC", "X"}));
-
   Scratch scratch("larp_hle3_store");
   runtime::Title title;
   title.id = 0x2468ace0;
@@ -589,4 +588,284 @@ TEST(query_api_impl_returns_the_ported_areas) {
   // An interface id of another area's provider is still refused.
   out = nullptr;
   CHECK(rt::QueryApiImpl(&xstore::kProvider, &xsystem::kIid, &out) != rt::kOk);
+}
+
+// ---- release 06c7b857 ----
+
+namespace {
+
+void put_file(const fs::path& path, std::string_view bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+// A committed version made by hand: the manifest and the blobs `0`, `1`, ...
+void put_version(const fs::path& dir, u64 number, std::string_view name,
+                 std::initializer_list<std::pair<std::string_view, std::string_view>> blobs) {
+  const fs::path version = dir / ("v" + std::to_string(number));
+  std::error_code ec;
+  fs::create_directories(version, ec);
+  std::vector<std::string_view> names;
+  usize i = 0;
+  for (const auto& [blob, data] : blobs) {
+    names.push_back(blob);
+    put_file(version / std::to_string(i++), data);
+  }
+  const std::vector<u8> manifest = gs::detail::manifest(name, "", names);
+  put_file(version / "manifest", std::string_view(reinterpret_cast<const char*>(manifest.data()), manifest.size()));
+}
+
+std::string text_of(const std::vector<u8>& bytes) { return std::string(bytes.begin(), bytes.end()); }
+
+}  // namespace
+
+// xgamesave.rs `a_bad_newer_version_does_not_displace_the_last_complete_save`.
+TEST(xgamesave_bad_newer_version_does_not_displace_the_last_complete_save) {
+  Scratch scratch("larp_hle3_recover");
+  const fs::path dir = gs::detail::container_dir(scratch.dir, "test");
+  put_version(dir, 1, "test", {{"checkpoint", "last good"}});
+  // A torn manifest, a version with a blob missing, another container's
+  // version, and a name that is no version's.
+  fs::create_directories(dir / "v2");
+  put_file(dir / "v2" / "manifest", "torn");
+  put_version(dir, 3, "test", {});
+  {
+    const std::string_view missing[] = {"missing"};
+    const std::vector<u8> manifest = gs::detail::manifest("test", "", missing);
+    put_file(dir / "v3" / "manifest", std::string_view(reinterpret_cast<const char*>(manifest.data()), manifest.size()));
+  }
+  put_version(dir, 4, "another slot", {{"checkpoint", "wrong slot"}});
+  fs::create_directories(dir / "v09");
+  fs::create_directories(dir / "v7.new");
+
+  const gs::detail::Container container{"test", dir};
+  auto blobs = gs::detail::read(container, std::nullopt);
+  REQUIRE(blobs.has_value() && blobs->size() == 1);
+  CHECK(text_of((*blobs)[0].second) == "last good");
+  // What a crash left of an unfinished version is gone; nothing else is.
+  CHECK(!fs::exists(dir / "v7.new") && fs::exists(dir / "v2") && fs::exists(dir / "v4"));
+
+  gs::detail::Update update;
+  update.name = "test";
+  update.dir = dir;
+  update.changes.push_back({"checkpoint", std::vector<u8>{'n', 'e', 'x', 't'}});
+  CHECK(update.submit() == rt::kOk);
+  // The next number is past every occupied one.
+  CHECK(fs::is_regular_file(dir / "v5" / "manifest"));
+  blobs = gs::detail::read(container, std::nullopt);
+  REQUIRE(blobs.has_value() && blobs->size() == 1);
+  CHECK(text_of((*blobs)[0].second) == "next");
+  // Older ones are pruned once a complete version is found; `v09` is no version.
+  CHECK(!fs::exists(dir / "v4") && !fs::exists(dir / "v2") && !fs::exists(dir / "v1"));
+  CHECK(fs::is_directory(dir / "v09"));
+}
+
+TEST(xgamesave_no_complete_version_is_an_error_not_an_empty_container) {
+  Scratch scratch("larp_hle3_broken");
+  const fs::path dir = gs::detail::container_dir(scratch.dir, "test");
+  fs::create_directories(dir / "v2");
+  put_file(dir / "v2" / "manifest", "torn");
+  const gs::detail::Container container{"test", dir};
+  const auto blobs = gs::detail::read(container, std::nullopt);
+  CHECK(!blobs.has_value() && blobs.error() == gs::kNoAccess);
+  // An update does not write over it either.
+  gs::detail::Update update;
+  update.name = "test";
+  update.dir = dir;
+  update.changes.push_back({"a", std::vector<u8>{1}});
+  CHECK(update.submit() == gs::kNoAccess);
+  CHECK(!fs::exists(dir / "v1") && !fs::exists(dir / "v3"));
+}
+
+// xgamesave.rs `a_blob_that_cannot_be_read_is_not_lost_when_the_old_layout_is_moved`.
+TEST(xgamesave_unreadable_blob_is_not_lost_when_the_old_layout_is_moved) {
+  Scratch scratch("larp_hle3_migrate");
+  auto provider = gs::detail::open_provider(scratch.dir, std::nullopt);
+  REQUIRE(provider.has_value());
+  const fs::path root = provider->root;
+  const fs::path old = root / gs::detail::file_name("slot");
+  fs::create_directories(old);
+  put_file(old / gs::detail::file_name("a"), "first");
+  put_file(old / gs::detail::file_name("b"), "second");
+  put_file(old / ".display", "Slot");
+  {
+    // Open with no sharing, as a scanner or a backup tool may hold it.
+    const HANDLE held = ::CreateFileW((old / gs::detail::file_name("b")).c_str(), GENERIC_READ, 0, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(held != INVALID_HANDLE_VALUE);
+    (void)gs::detail::open_provider(scratch.dir, std::nullopt);  // the move is tried, and refused
+    ::CloseHandle(held);
+    CHECK(fs::is_regular_file(old / gs::detail::file_name("b")));
+    CHECK(!fs::exists(gs::detail::container_dir(root, "slot") / "v1"));
+  }
+  (void)gs::detail::open_provider(scratch.dir, std::nullopt);  // now whole
+  const gs::detail::Container container{"slot", gs::detail::container_dir(root, "slot")};
+  const auto blobs = gs::detail::read(container, std::nullopt);
+  REQUIRE(blobs.has_value() && blobs->size() == 2);
+  CHECK((*blobs)[0].first == "a" && (*blobs)[1].first == "b" && text_of((*blobs)[1].second) == "second");
+  CHECK(!fs::exists(old));
+}
+
+// xgamesave.rs `crash_after_migration_commit_does_not_duplicate_container`.
+TEST(xgamesave_crash_after_migration_commit_does_not_duplicate_container) {
+  Scratch scratch("larp_hle3_dedup");
+  auto provider = gs::detail::open_provider(scratch.dir, std::nullopt);
+  REQUIRE(provider.has_value());
+  const fs::path root = provider->root;
+  const fs::path old = root / gs::detail::file_name("slot");
+  const fs::path dir = gs::detail::container_dir(root, "slot");
+  put_version(dir, 1, "slot", {{"a", "data"}});
+  // The state after the commit and before the old folder went; twice, as
+  // the first count's scan removes the old folder.
+  const u64 quota = u64{256} << 20;
+  for (int round = 0; round < 2; ++round) {
+    fs::create_directories(old);
+    put_file(old / gs::detail::file_name("a"), "data");
+    CHECK(provider->remaining() == quota - 4);
+    CHECK(!fs::exists(old));
+  }
+}
+
+// lifecycle.rs `suspend_tests`: constrained before quiesced, and a routine
+// can cancel a later one.
+namespace {
+struct SuspendState {
+  lifecycle::detail::Notifications suspend;
+  usize cancel = 0;
+  std::vector<u8> calls;
+};
+void suspend_prepare(u8 flag, void* context) {
+  auto* const s = static_cast<SuspendState*>(context);
+  s->calls.push_back(flag);
+  s->suspend.remove(s->cancel);
+}
+void suspend_save(u8 flag, void* context) {
+  static_cast<SuspendState*>(context)->calls.push_back(static_cast<u8>(1 + flag));
+}
+}  // namespace
+
+TEST(lifecycle_constrain_precedes_quiesce_and_can_cancel_a_later_callback) {
+  SuspendState s;
+  lifecycle::detail::Notifications constrained;
+  usize id = 0;
+  CHECK(constrained.add(&suspend_prepare, &s, &id) == 0);
+  CHECK(s.suspend.add(&suspend_save, &s, &s.cancel) == 0);
+  CHECK(s.suspend.add(&suspend_save, &s, &id) == 0);
+  CHECK(constrained.add(nullptr, &s, &id) == 87 && constrained.add(&suspend_save, &s, nullptr) == 87);
+  lifecycle::detail::constrain_then_suspend(constrained, s.suspend);
+  CHECK(s.calls == (std::vector<u8>{1, 2}));
+  // A routine that unregisters itself while it runs does not wait for itself.
+  s.calls.clear();
+  s.cancel = id;
+  lifecycle::detail::Notifications self;
+  usize own = 0;
+  CHECK(self.add(&suspend_prepare, &s, &own) == 0);
+  self.notify();
+  s.suspend.notify();
+  CHECK(s.calls == (std::vector<u8>{1}));
+
+  usize registration = 0;
+  CHECK(lifecycle::RegisterAppConstrainedChangeNotification(nullptr, nullptr, &registration) == 87);
+  CHECK(lifecycle::RegisterAppConstrainedChangeNotification(&suspend_save, &s, &registration) == 0);
+  CHECK(registration != 0);
+  lifecycle::UnregisterAppConstrainedChangeNotification(registration);
+}
+
+// theme.rs: the title bar's theme.
+TEST(lifecycle_title_bar_theme) {
+  using lifecycle::detail::theme_mode;
+  using lifecycle::detail::ThemeMode;
+  using lifecycle::detail::wants_dark;
+  CHECK(theme_mode(std::nullopt) == ThemeMode::Auto && theme_mode("auto") == ThemeMode::Auto);
+  CHECK(theme_mode(" 1 ") == ThemeMode::Dark && theme_mode("0") == ThemeMode::Off && theme_mode("2") == ThemeMode::Auto);
+  CHECK(!wants_dark(ThemeMode::Off, 0).has_value());
+  CHECK(wants_dark(ThemeMode::Dark, 1) == true);
+  CHECK(wants_dark(ThemeMode::Auto, 0) == true && wants_dark(ThemeMode::Auto, 1) == false);
+  CHECK(wants_dark(ThemeMode::Auto, std::nullopt) == false);
+}
+
+// lifecycle.rs `wndproc_tests`: a subclassed ANSI window forwards to the
+// title's procedure and is forgotten when destroyed, without window
+// properties. The window is never shown.
+namespace {
+std::atomic<int> g_paints{0};
+std::atomic<int> g_customs{0};
+constexpr UINT kCustomMessage = WM_APP + 0x42;
+LRESULT CALLBACK ansi_title_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_PAINT) {
+    ++g_paints;
+    PAINTSTRUCT ps{};
+    ::BeginPaint(hwnd, &ps);
+    ::EndPaint(hwnd, &ps);
+    return 0;
+  }
+  if (message == kCustomMessage) {
+    ++g_customs;
+    return 0x1234;
+  }
+  return ::DefWindowProcA(hwnd, message, wparam, lparam);
+}
+}  // namespace
+
+TEST(lifecycle_subclassed_ansi_window_forwards_and_cleans_up_without_window_props) {
+  g_paints = 0;
+  g_customs = 0;
+  const std::string class_name = "larp_lifecycle_test_" + std::to_string(::GetCurrentProcessId());
+  const HINSTANCE instance = ::GetModuleHandleA(nullptr);
+  WNDCLASSA wc{};
+  wc.lpfnWndProc = &ansi_title_proc;
+  wc.hInstance = instance;
+  wc.lpszClassName = class_name.c_str();
+  REQUIRE(::RegisterClassA(&wc) != 0);
+  // Hooked by `CreateWindowExA`; what `GetWindowLongPtrW` gave of an ANSI
+  // procedure is the system's call token.
+  const HWND hwnd = static_cast<HWND>(lifecycle::CreateWindowExA(0, class_name.c_str(), "larp-test",
+                                                                 WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr,
+                                                                 instance, nullptr));
+  REQUIRE(hwnd != nullptr);
+  CHECK(::GetPropW(hwnd, L"larp.wndproc") == nullptr);
+  CHECK(lifecycle::detail::keeps_title_proc(hwnd));
+
+  ::InvalidateRect(hwnd, nullptr, FALSE);
+  ::SendMessageW(hwnd, WM_PAINT, 0, 0);
+  CHECK(g_paints == 1);
+  RECT rect{};
+  CHECK(::GetUpdateRect(hwnd, &rect, FALSE) == 0);
+  CHECK(::SendMessageW(hwnd, kCustomMessage, 0, 0) == 0x1234);
+  CHECK(g_customs == 1);
+  // Hooking the same window again does nothing (no recursion).
+  lifecycle::detail::hook_window(hwnd);
+  CHECK(::SendMessageW(hwnd, kCustomMessage, 0, 0) == 0x1234);
+  CHECK(g_customs == 2);
+  CHECK(::DestroyWindow(hwnd) != 0);
+  CHECK(!lifecycle::detail::keeps_title_proc(hwnd));
+  ::UnregisterClassA(class_name.c_str(), instance);
+}
+
+// display.rs: HDR is on only when the GPU layer says the display shows it.
+namespace {
+bool hdr_on(f32 out[3]) {
+  out[0] = 0.01f;
+  out[1] = 1000.0f;
+  out[2] = 400.0f;
+  return true;
+}
+}  // namespace
+
+TEST(display_hdr_mode_follows_the_layer) {
+  using TryEnableHdr = u32(const Object*, u32, void*);
+  const hle::GpuHooks before = hle::gpu_hooks();
+  hle::GpuHooks hooks = before;
+  hooks.hdr_display_info = nullptr;
+  hle::set_gpu_hooks(hooks);
+  const Object* const object = &display::hdr_object;
+  const auto try_enable_hdr = slot<TryEnableHdr>(*object, 4);
+  f32 info[3] = {-1.0f, -1.0f, -1.0f};
+  CHECK(try_enable_hdr(object, 0, info) == 2 && info[0] == -1.0f);
+  hooks.hdr_display_info = &hdr_on;
+  hle::set_gpu_hooks(hooks);
+  CHECK(try_enable_hdr(object, 0, info) == 1);
+  CHECK(info[0] == 0.01f && info[1] == 1000.0f && info[2] == 400.0f);
+  CHECK(try_enable_hdr(object, 0, nullptr) == 1);
+  hle::set_gpu_hooks(before);
 }

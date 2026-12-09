@@ -173,6 +173,38 @@ auto with_gone(bool on, F&& f) {
   return f();
 }
 
+namespace detail {
+extern thread_local bool stall_guard_off;
+extern thread_local bool still_wide;
+}  // namespace detail
+// Whether without_skips leaves out the cautious half of its stall guard (the
+// skips kept in front of a region that reads lanes and has any loop): for a
+// console wave64 compute program that the guard leaves at 64 lanes on a host
+// of 32-lane waves, which refuses its pipeline, so the program would not run
+// at all (without_stall_guard). A skip in front of a loop that provably
+// never ends for a wave with no lane is kept either way.
+[[nodiscard]] inline bool stall_guard_off() noexcept { return detail::stall_guard_off; }
+// Runs `f` with stall_guard_off(); the second says whether the program was
+// still left at 64 lanes (note_still_wide). `f` must return a value.
+template <class F>
+auto without_stall_guard(F&& f) {
+  struct Restore {
+    bool before;
+    bool wide;
+    ~Restore() {
+      detail::stall_guard_off = before;
+      detail::still_wide = wide;
+    }
+  };
+  const bool before = std::exchange(detail::stall_guard_off, true);
+  const bool wide = std::exchange(detail::still_wide, false);
+  Restore restore{before, wide};
+  auto r = f();
+  return std::pair{std::move(r), detail::still_wide};
+}
+// The program translated under without_stall_guard is left at 64 lanes all the same.
+inline void note_still_wide() noexcept { detail::still_wide = true; }
+
 // The way out of a loop for a lane that has no part in it.
 struct Way {
   usize to = 0;      // the successor to take

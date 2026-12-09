@@ -6,7 +6,12 @@
 // standing at each wait until the value is in memory, with everything
 // recorded before the wait run and its bottom-of-pipe writes done, as on the
 // console. A present runs what queues still hold: a wait is not kept across
-// frames.
+// frames. A wait or a signal a queue holds keeps its fence (fence::FenceRef)
+// until it has run or the queue is freed.
+//
+// The title's PIX markers and events on a queue (gpu/pix.h) go to its host
+// queue where markers are forwarded, in their place behind what the queue
+// holds; Suspend settles what was sent to the card.
 //
 // What a queue asks of unported parts (the host device and its late
 // submissions, the lists' host sides, textures' host copies, statistics)
@@ -27,6 +32,7 @@
 
 #include "larp/gpu/object.h"
 #include "larp/gpu/pageable.h"
+#include "larp/gpu/pix.h"
 
 namespace larp::gpu::queue {
 
@@ -79,7 +85,9 @@ struct ValueWait {
   u64 address = 0;
   u32 comparison = 0;
   u64 reference = 0;
-  bool wide = false;
+  // A 32-bit wait: the word read is masked with this before it is compared
+  // (the reference is not). None: a 64-bit wait.
+  std::optional<u32> mask;
 
   // Whether the memory holds what is waited for now. The comparison codes
   // are taken to be the comparison functions' (1 never .. 8 always, value
@@ -87,15 +95,15 @@ struct ValueWait {
   // is not mapped (the value is read through the kernel, which reports
   // memory that is not there instead of faulting).
   [[nodiscard]] bool met() const;
-  // The value at the address now (its low half for a 32-bit wait), if the
-  // memory is there: for the stall report.
+  // The raw value at the address now (4 bytes of it for a 32-bit wait), if
+  // the memory is there: for the stall report.
   [[nodiscard]] std::optional<u64> now() const;
   // Where the value waited for is: address and bytes.
   [[nodiscard]] std::pair<uptr, usize> place() const noexcept {
-    return {static_cast<uptr>(address), wide ? usize{8} : usize{4}};
+    return {static_cast<uptr>(address), mask ? usize{4} : usize{8}};
   }
-  // Whether the wait is met with `value` at its address (its low half for a
-  // 32-bit wait).
+  // Whether the wait is met with `value` at its address (for a 32-bit wait
+  // its low half, masked).
   [[nodiscard]] bool holds_for(u64 value) const noexcept;
   // As the Rust's `{:?}` writes it.
   [[nodiscard]] std::string text() const;
@@ -174,20 +182,29 @@ struct QueueHooks {
   void (*host_execute_taken)(const Taken& taken) = nullptr;
   // host.execute_late(lists, order, queues::for_kind(kind), after): sent and not waited for.
   void (*host_execute_late)(Taken taken, u32 kind, std::array<u64, 2> after) = nullptr;
-  bool (*host_late_signal)(uptr fence, u64 value) = nullptr;  // host::late_signal
+  bool (*host_late_signal)(This fence, u64 value) = nullptr;  // host::late_signal
+  void (*host_settle_for_suspend)() = nullptr;                // host::settle_for_suspend
   std::optional<std::array<u64, 2>> (*host_late_met)(const ValueWait& wait) = nullptr;  // host::late_met
   // host::read_into; without it the kernel's read it comes down to.
   bool (*host_read_into)(const u8* from, std::span<u8> into) = nullptr;
   void (*host_frame_thread)() = nullptr;  // host::frame_thread
   // host.present(shown, over, frame).
   void (*host_present)(const HostTexture& shown, std::span<const HostTexture> over, u64 frame) = nullptr;
+  // host.queue_pix_set_marker(kind, name), queue_pix_begin_event(kind, owner,
+  // name), queue_pix_end_event(kind, owner): the title queue's marker and
+  // events on the host queue of its kind, `owner` the title queue's number.
+  void (*host_queue_pix_set_marker)(u32 kind, std::string_view name) = nullptr;
+  pix::BeginOutcome (*host_queue_pix_begin_event)(u32 kind, u64 owner, std::string_view name) = nullptr;
+  void (*host_queue_pix_end_event)(u32 kind, u64 owner) = nullptr;
+  // host.queue_pix_drop_owner(kind, owner) of the host if one has been made
+  // (host::initialized(host::host_cell()): a queue's end makes none).
+  void (*host_queue_pix_drop_owner)(u32 kind, u64 owner) = nullptr;
   // --- list.rs ---
   bool (*list_cut)(This list) = nullptr;                               // list::cut_list
   Taken (*list_detach)(std::span<const This> lists) = nullptr;         // list::detach
   std::vector<Part> (*list_detach_parts)(std::span<const This> lists) = nullptr;  // list::detach_parts
   void (*list_tables_done)(std::span<const This> lists) = nullptr;     // list::tables_done
   void (*list_recycle)(Taken taken) = nullptr;                         // list::recycle(lists, &order)
-  std::pair<u64, u64> (*list_take_counts)() = nullptr;                 // list::take_counts
   // --- resource.rs ---
   HostTexture (*resource_host_side)(This resource) = nullptr;  // resource::host_side's texture
   HostTexture (*resource_host_copy)(This resource) = nullptr;  // resource::host_copy
@@ -200,8 +217,6 @@ struct QueueHooks {
   // stall::doing(Doing::Idle, 0), from true to false.
   void (*stall_idle)(bool begins) = nullptr;
   u64 (*draw_drawn)() = nullptr;                         // draw::drawn
-  u64 (*draw_dispatched)() = nullptr;                    // draw::dispatched
-  std::pair<u64, u64> (*shader_cache_counts)() = nullptr;  // shader_cache::counts
   void (*capture_frame_drew)(u64 frame, u64 drawn) = nullptr;  // capture::frame_drew
   u64 (*reflex_present_begin)() = nullptr;               // reflex::present_begin
   void (*reflex_present_end)(u64 frame) = nullptr;       // reflex::present_end
@@ -221,6 +236,11 @@ Hresult create_x(This device, const DescX* desc, const Iid* iid, This* out);
 // fence may have moved: after a signal and after a submission (a list's
 // bottom-of-pipe write may be into a fence), never from inside one. `by`
 // says who calls, for the count of waits to take the pass's lock.
+//
+// With perf_flags::opt_release_held (on by default) a pass that need not run
+// (not `all`, and not a fence's or a present's) does not wait for a pass under
+// way: it leaves word and comes back, and the pass under way looks again when
+// it is done.
 void release_held(bool all, Releaser by);
 
 // For the frame-rate line: microseconds spent waiting to take the pass's
@@ -262,6 +282,10 @@ void on_present(void (*hook)());
 // Installs the queues into the fences (fence::FenceHooks's
 // queue_release_held), keeping the other hooks.
 void install() noexcept;
+
+// The plane of a present the others are laid over: the first in the HDR10
+// colour space (12) that has a resource, else the first.
+[[nodiscard]] usize base_plane(std::span<const Plane> planes) noexcept;
 
 namespace detail {
 // Tests: the watcher of memory values has looked this often.

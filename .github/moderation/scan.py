@@ -26,6 +26,10 @@ TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 # Hosts a link to a file may point at without being suspicious.
 ALLOWED_HOSTS = (
     "github.com/larpcity/",
+    # Files attached through GitHub's own upload (bug reports attach log zips).
+    "github.com/user-attachments/",
+    "user-images.githubusercontent.com",
+    "private-user-images.githubusercontent.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
     "nvidia.com",
